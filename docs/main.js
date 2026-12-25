@@ -118,12 +118,14 @@ description.className = 'description';
 description.setAttribute('aria-live', 'polite');
 $('.choices').append(description);
 const zoom = $('.zoom');
-const large = $('img', zoom);
+const large = $('picture', zoom);
 let current = 0;
 function loadLarge() {
   zoom.classList.remove('large');
-  large.src = images[current].src;
-  large.alt = images[current].alt;
+  const source = images[current];
+  large.classList.toggle('ghostty', source.parentElement.classList.contains('ghostty'));
+  $('img', large).src = source.src;
+  $('img', large).alt = source.alt;
 }
 function select(index) {
   current = (index + images.length) % images.length;
@@ -139,7 +141,7 @@ function select(index) {
   $('.count').textContent = [current + 1, images.length].map(n => String(n).padStart(2, '0')).join(' / ');
   if (dialog.open) loadLarge();
 }
-select(0);
+select(location.hash === '#terminal' ? images.indexOf($('.ghostty img')) : 0);
 choices.forEach((button,i) => button.onclick = () => select(i));
 all('.prev').forEach(btn => btn.onclick = () => select(current - 1));
 all('.next').forEach(btn => btn.onclick = () => select(current + 1));

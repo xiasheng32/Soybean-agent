@@ -15,8 +15,8 @@
   <link rel="icon" type="image/png" sizes="32x32" href="assets/soybean-32.png">
   <link rel="apple-touch-icon" href="assets/soybean.png">
   <link rel="preload" as="font" type="font/woff2" href="assets/JetBrainsMono.woff2" crossorigin>
-  <link rel="stylesheet" href="style.css">
-  <script type="module" src="main.js"></script>
+  <link rel="stylesheet" href="style.css?v=ghostty">
+  <script type="module" src="main.js?v=ghostty"></script>
 </head>
 <body>
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -100,7 +100,7 @@
         <div class="kicker">实机预览</div>
         <h2 id="preview-title">看看小豆芽能做什么</h2>
       </div>
-      <div class="tour">
+      <div class="tour" id="terminal">
         <div class="choices" aria-label="选择实机截图">
           <button class="choice" aria-pressed="true" data-pose="draw">
             <svg class="icon"><use href="#chart"/></svg>
@@ -125,7 +125,7 @@
             <img class="active" src="shots/chart.png" width="2280" height="1840" alt="在阅读计划里把每天阅读设为 20 页，第四周累计为 560 页">
             <img src="shots/sheet.png" width="2280" height="1840" alt="根据三天的 Excel 销量记录，汇总四种饮品的销量并给出备货建议" loading="lazy">
             <img src="shots/models.png" width="2280" height="1840" alt="网页端打开模型选择菜单，可选两款千问模型和一款 Kimi 模型" loading="lazy">
-            <img src="shots/terminal.png" width="2280" height="1840" alt="终端里运行 /help 后的命令列表与输入补全菜单" loading="lazy">
+            <picture class="ghostty"><img src="shots/ghostty.png" width="2008" height="1578" alt="Ghostty 中的 Soybean agent 欢迎页、/help 命令列表和一轮实际对话" loading="lazy"></picture>
             <span class="round"><svg class="icon"><use href="#expand"/></svg></span>
           </button>
           <figcaption>
@@ -218,7 +218,7 @@ python -m pip install -r requirements.txt</code></pre>
         <button class="round next" aria-label="下一张"><svg class="icon"><use href="#left"/></svg></button>
         <button class="round close" aria-label="关闭大图" autofocus><svg class="icon"><use href="#close"/></svg></button>
       </div>
-      <div class="zoom"><img alt=""></div>
+      <div class="zoom"><picture><img alt=""></picture></div>
     </div>
   </dialog>
 </body>

@@ -22,7 +22,7 @@
 - **看图提问**　把图片拖进网页输入框，或在终端输入 `/image "图片路径" 请提取主要信息`。
 - **终端操作**　输入 `/` 查看命令，输入 `@` 补全路径。支持切换模型、推理强度和权限模式。
 
-更多实机截图见[表格分析](docs/shots/sheet.png)、[模型选择](docs/shots/models.png)和[终端命令](docs/shots/terminal.png)。演示使用独立会话和示例数据。
+更多实机截图见[表格分析](docs/shots/sheet.png)、[模型选择](docs/shots/models.png)和[Ghostty 终端对话](https://xiasheng32.github.io/Soybean-agent/#terminal)。
 
 ## 快速开始
 

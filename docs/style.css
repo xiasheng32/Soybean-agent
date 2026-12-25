@@ -272,6 +272,7 @@ h1 {
 h2 { font-size: clamp(32px, 3.42vw, 52px); margin-top: 12px; line-height: 1.32; letter-spacing: -.04em; font-weight: 650 }
 .section-head p { margin-top: 20px; font-size: 17px; color: var(--muted); line-height: 1.9 }
 .tour {
+  scroll-margin-top: 32px;
   display: grid;
   grid-template-columns: 32% 1fr;
   align-items: center;
@@ -307,7 +308,7 @@ h2 { font-size: clamp(32px, 3.42vw, 52px); margin-top: 12px; line-height: 1.32; 
   background: #f6f6ef;
   cursor: zoom-in;
 }
-.shot img {
+.shot > img, .shot > picture {
   position: absolute;
   width: 100%;
   height: auto;
@@ -315,7 +316,24 @@ h2 { font-size: clamp(32px, 3.42vw, 52px); margin-top: 12px; line-height: 1.32; 
   transition: opacity .3s;
   pointer-events: none;
 }
-.shot img.active { opacity: 1 }
+.shot > img.active, .shot > picture:has(.active) { opacity: 1 }
+/* 原图保留在仓库中，两个预览框都取从 (72, 52) 开始的 1140 × 920 区域。 */
+.ghostty {
+  display: block;
+  position: relative;
+  overflow: hidden;
+  aspect-ratio: 114 / 92;
+  background: #282c34;
+}
+.ghostty img {
+  position: absolute;
+  width: calc(100% * 2008 / 1140);
+  height: auto;
+  left: calc(-100% * 72 / 1140);
+  top: calc(-100% * 52 / 920);
+  /* 隐藏 macOS 窗口投影，保留标题栏和左侧字符。 */
+  clip-path: inset(5.45% 0 0 5.73% round 1.3% 0 0 0);
+}
 .shot .round { position: absolute; top: 13px; right: 13px; color: var(--ink); background: #fffe }
 figcaption { display: flex; gap: 12px; align-items: center; margin-top: 22px; font-size: 14px; font-weight: 550 }
 .count { color: var(--muted); padding-right: 12px; border-right: 1px solid var(--line); font-size: 13px }
@@ -394,9 +412,11 @@ dialog[open] { animation: appear .2s }
 .viewer-bar button { background: #ffffff20; border-color: #ffffff50 }
 .close { margin-left: auto }
 .zoom { overflow: auto; max-width: 94vw; max-height: 84dvh; border-radius: 12px; cursor: zoom-in }
-.zoom img { width: min(94vw, 103dvh, 1350px); height: auto }
+.zoom picture { display: block; width: min(94vw, 103dvh, 1350px) }
+.zoom picture:not(.ghostty) img { width: 100%; height: auto }
+.zoom img { pointer-events: none }
 .zoom.large { cursor: zoom-out }
-.zoom.large img { width: max(1350px,120vw) }
+.zoom.large picture { width: max(1350px,120vw) }
 @media (hover: hover) {
   .repo:hover, .version:hover, .round:hover { background: white; border-color: transparent }
   .button:hover { transform: translateY(-3px); box-shadow: 0 7px 0 #142e242c }
@@ -455,6 +475,7 @@ dialog[open] { animation: appear .2s }
   .stage { width: min(24cqh,29vw) }
 }
 @media (min-width:861px) {
+  .tour:target { scroll-margin-top: clamp(78px, 6.6vw, 94px); margin-top: clamp(86px,7.5vw,112px) }
   .description { display: none }
 }
 @media (max-aspect-ratio: 9/10) {
