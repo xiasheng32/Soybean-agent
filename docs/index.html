@@ -15,8 +15,8 @@
   <link rel="icon" type="image/png" sizes="32x32" href="assets/soybean-32.png">
   <link rel="apple-touch-icon" href="assets/soybean.png">
   <link rel="preload" as="font" type="font/woff2" href="assets/JetBrainsMono.woff2" crossorigin>
-  <link rel="stylesheet" href="style.css?v=ghostty">
-  <script type="module" src="main.js?v=ghostty"></script>
+  <link rel="stylesheet" href="style.css?v=skate">
+  <script type="module" src="main.js?v=skate"></script>
 </head>
 <body>
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -203,10 +203,16 @@ python -m pip install -r requirements.txt</code></pre>
       </a>
     </section>
   </main>
-  <footer>
+  <footer id="footer">
+    <div class="skate-rail">
+      <button type="button" class="pet" id="skater" aria-label="让小豆芽表演滑板招式" disabled></button>
+    </div>
     <div class="wrap">
       <a class="brand" href="#top"><img src="assets/soybean.png" width="32" height="32" alt="">Soybean agent</a>
       <span>v0.1.0</span>
+      <button type="button" class="motion round" aria-label="暂停动效" title="暂停动效" hidden>
+        <svg class="icon" viewBox="0 0 24 24"><path class="pause" d="M8 6v12M16 6v12"/><path class="play" d="m7 4 12 8-12 8Z"/></svg>
+      </button>
       <a class="up" href="#top">回到顶部<svg class="icon"><use href="#down"/></svg></a>
     </div>
   </footer>

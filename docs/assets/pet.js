@@ -1030,9 +1030,10 @@ function surpriseBag() {
 }
 
 // Keep horizontal travel independent of the clip being painted, including in mid-air.
-function skateTrack(button, dock) {
+function skateTrack(button, dock, fromLeft) {
   const longestTrick = Math.max(...Object.values(trickClips).map(([length]) => length)) * 100;
-  let span = 0, x = 0, direction = -1, turn = null;
+  const initialDirection = fromLeft ? 1 : -1;
+  let span = 0, x = 0, direction = initialDirection, turn = null;
   // Keep a straight section between turns, even in a very narrow window.
   const scale = () => Math.min(1, span / (2 * turnSpace));
   const straight = () => span - turnSpace * scale();
@@ -1040,11 +1041,11 @@ function skateTrack(button, dock) {
 
   function position() {
     if (turn) x = (direction < 0 ? -span : 0) - direction * turn.offset * scale();
-    button.style.transform = 'translateX(' + x + 'px)';
+    button.style.transform = 'translateX(' + (fromLeft ? span + x : x) + 'px)';
   }
   new ResizeObserver(([entry]) => {
     const width = Math.max(0, entry.contentRect.width - 56);
-    x = span ? x * width / span : 0;
+    x = span ? x * width / span : (fromLeft ? -width : 0);
     span = width;
     if (button.hasAttribute('data-skating')) position();
   }).observe(dock);
@@ -1083,16 +1084,18 @@ function skateTrack(button, dock) {
       return false;
     },
     reset() {
-      x = 0;
-      direction = -1;
+      x = fromLeft ? -span : 0;
+      direction = initialDirection;
       turn = null;
       button.style.removeProperty('transform');
     },
   };
 }
 
-function animator(button, reduced, dock) {
-  const track = skateTrack(button, dock);
+function animator(button, reduced, dock, {
+  fromLeft = false, firstDelay, nextDelay = () => 12_000 + Math.random() * 12_000,
+} = {}) {
+  const track = skateTrack(button, dock, fromLeft);
   const canvas = document.createElement('canvas');
   canvas.width = 56 * 3;
   canvas.height = (49 + headroom) * 3;
@@ -1104,7 +1107,6 @@ function animator(button, reduced, dock) {
   button.disabled = false;
 
   const surprise = surpriseBag();
-  const nextDelay = () => 12_000 + Math.random() * 12_000;
   let base, started, reaction, tapped, timer, raf, lastTick, lastFrame;
   let visible = true, queued = 0, autoIn = 0;
 
@@ -1116,7 +1118,7 @@ function animator(button, reduced, dock) {
       return;
     }
     const now = performance.now();
-    const rolling = base === 'skate' && !reduced.matches;
+    const rolling = base === 'skate' && !reduced;
     const dt = lastTick == null ? 0 : Math.min(now - lastTick, 100);
     lastTick = rolling ? now : null;
     if (reaction && now - tapped >= clips[reaction][0] * 100) {
@@ -1151,7 +1153,7 @@ function animator(button, reduced, dock) {
     // During a pivot, draw at the same instant as the deck translation so the axle stays planted.
     const tick = pose === 'skate' || trickClips[pose] ? 50 : 100;
     const frame = turn ? turn.ms / 100
-      : reduced.matches ? still : Math.floor(elapsed / tick) * tick / 100 % length;
+      : reduced ? still : Math.floor(elapsed / tick) * tick / 100 % length;
     const action = turn ? 'turn' : pose;
     const changed = button.dataset.pose !== action;
     if (changed) button.dataset.pose = action;
@@ -1163,7 +1165,7 @@ function animator(button, reduced, dock) {
       raf = requestAnimationFrame(render);
       return;
     }
-    if (reduced.matches) {
+    if (reduced) {
       if (reaction) timer = setTimeout(render, length * 100 - elapsed);
       return;
     }
@@ -1186,7 +1188,7 @@ function animator(button, reduced, dock) {
     started = performance.now();
     lastTick = reaction = null;
     queued = 0;
-    if (pose === 'skate') autoIn = nextDelay();
+    if (pose === 'skate') autoIn = firstDelay ?? nextDelay();
     render();
   }
   function play(pose) {
@@ -1201,7 +1203,7 @@ function animator(button, reduced, dock) {
     if (base === 'skate' && event.isPrimary && event.button === 0) button.setPointerCapture(event.pointerId);
   };
   button.onclick = () => {
-    if (base === 'skate' && !reduced.matches) {
+    if (base === 'skate' && !reduced) {
       // Keep both taps if the first one arrived during a push or a turn.
       queued = Math.min(queued + 1, reaction ? 1 : 2);
       render();
@@ -1210,23 +1212,27 @@ function animator(button, reduced, dock) {
   button.onpointerenter = (event) => {
     if (event.pointerType === 'mouse' && !reaction && (base === 'wave' || base === 'idle')) play('wink');
   };
-  reduced.addEventListener('change', () => {
-    if (reduced.matches && base === 'skate') track.reset();
+  function motionChanged(value, resetTrack = true) {
+    if (reduced === value) return;
+    reduced = value;
+    if (resetTrack && reduced && base === 'skate') track.reset();
     queued = 0;
     lastTick = null;
-    autoIn = nextDelay();
+    autoIn = firstDelay ?? nextDelay();
     render();
-  });
+  }
   new IntersectionObserver((entries) => {
     visible = entries.at(-1).isIntersecting;
     render();
   }).observe(button);
   document.addEventListener('visibilitychange', render);
-  return { set, play };
+  return { set, play, motionChanged };
 }
 
 export function setupPet(button, dock) {
-  const main = animator(button, matchMedia('(prefers-reduced-motion: reduce)'), dock);
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  const main = animator(button, reduced.matches, dock);
+  reduced.addEventListener('change', event => main.motionChanged(event.matches));
   let pose, napTimer;
   function wake() {
     clearTimeout(napTimer);
@@ -1254,6 +1260,15 @@ export function setupPet(button, dock) {
       main.set(null);
     },
   };
+}
+
+// 官网页脚与聊天输入框共用蹬地、转向、随机招式和点击队列。
+export function setupFooterSkater(button, dock, paused) {
+  const rider = animator(button, paused, dock, {
+    fromLeft: true, firstDelay: 700, nextDelay: () => 2200 + Math.random() * 1800,
+  });
+  rider.set('skate');
+  return value => rider.motionChanged(value, false);
 }
 
 // 官网和聊天窗口使用同一个像素绘制器。

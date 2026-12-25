@@ -13,6 +13,7 @@
   --line: #d8e2d6;
   --paper: #fdfdf8;
   --width: min(1140px, 87vw);
+  --skate-scale: 1.5;
   --ease: cubic-bezier(.22,.75,.24,1);
   font: 16px/1.65 "JetBrains Mono", "PingFang SC", "苹方-简", "Microsoft YaHei", sans-serif;
   color: var(--ink);
@@ -401,10 +402,29 @@ pre code { display: block; overflow-x: auto; white-space: pre; scrollbar-width: 
 .switch { display: flex; border-radius: 80px; background: #edf1e9; padding: 4px; width: fit-content; margin-top: 16px }
 .switch button { padding: 6px 21px; border-radius: inherit; font-size: 14px; font-weight: 550 }
 .switch [aria-pressed=true] { background: #fff; box-shadow: 0 1px 4px #1121151c }
-footer { border-top: 1px solid var(--line) }
+footer { position: relative; border-top: 1px solid var(--line) }
+/* 轨道与像素角色一起缩放，让蹬地速度和轮子接触点与输入框一致。 */
+.skate-rail {
+  position: absolute;
+  left: calc((100% - var(--width)) / 2);
+  bottom: 100%;
+  width: calc(var(--width) / var(--skate-scale));
+  height: 54px;
+  transform: scale(var(--skate-scale));
+  transform-origin: bottom left;
+  pointer-events: none;
+}
+#skater {
+  width: 56px;
+  height: 56px;
+  pointer-events: auto;
+  will-change: transform;
+}
+#skater::before { content: ""; position: absolute; inset: -45% -6% 0 }
+footer .motion { position: static; margin-left: auto; width: 32px; height: 32px; font-size: 13px }
 footer .wrap { display: flex; align-items: center; gap: 20px; padding-block: 35px; font-size: 14px; color: var(--muted) }
 footer .brand { font-size: 18px; color: var(--ink) }
-.up { margin-left: auto; gap: 6px }
+.up { gap: 6px }
 dialog { border: 0; padding: 0; background: transparent; max-width: 96vw; max-height: 96dvh; overflow: visible }
 dialog::backdrop { background: #0c1714d9; backdrop-filter: blur(9px) }
 dialog[open] { animation: appear .2s }
@@ -429,7 +449,7 @@ dialog[open] { animation: appear .2s }
   .hero { height: max(690px, 47vw) }
 }
 @media (max-width: 1080px) {
-  :root { --width: 90vw }
+  :root { --width: 90vw; --skate-scale: 1.25 }
   .bar { width: var(--width); height: 80px }
   .brand { font-size: 19px }
   .tour { gap: 4%; grid-template-columns: 36% 1fr }
@@ -486,7 +506,7 @@ dialog[open] { animation: appear .2s }
   .breeze i:nth-child(5) { top: 65%; left: 23% }
 }
 @media (max-width: 600px) {
-  :root { --width: calc(100vw - 40px); scroll-padding-top: 60px }
+  :root { --width: calc(100vw - 40px); --skate-scale: 1; scroll-padding-top: 60px }
   .hero { height: clamp(640px,100svh,930px) }
   .bar, #head.scrolled .bar { height: 66px; gap: 10px }
   .brand { font-size: 17px; gap: 6px }
@@ -534,6 +554,7 @@ dialog[open] { animation: appear .2s }
   .choices { padding-bottom: 91px }
   .pet.small { width: 49px; top: -17px }
 }
+#start { padding-bottom: calc(94px * var(--skate-scale) + 18px) }
 @media (prefers-reduced-motion: reduce) {
   :root:not(.animate) { scroll-behavior: auto }
   :root:not(.animate) *, :root:not(.animate) *::after { animation: none !important; transition: none !important }

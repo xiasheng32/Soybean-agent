@@ -1,4 +1,4 @@
-import { clips, paint } from './assets/pet.js';
+import { clips, paint, setupFooterSkater } from './assets/pet.js?v=skate';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const all = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -44,8 +44,9 @@ updateNav();
 
 // 离屏时停止绘制，保留 48 像素网格上每个动作原有的节奏。
 const reduce = matchMedia('(prefers-reduced-motion: reduce)');
-const toggle = $('.motion');
+const toggles = all('.motion');
 let paused = reduce.matches;
+const pauseSkater = setupFooterSkater($('#skater'), $('.skate-rail'), paused);
 function mascot(button, initial, actions) {
   const canvas = document.createElement('canvas');
   canvas.width = 56;
@@ -93,14 +94,19 @@ function setMotion(value) {
   paused = value;
   document.documentElement.classList.toggle('still', paused);
   document.documentElement.classList.toggle('animate', !paused);
-  toggle.title = paused ? '开启动效' : '暂停动效';
-  toggle.setAttribute('aria-label', toggle.title);
+  for (const toggle of toggles) {
+    toggle.title = paused ? '开启动效' : '暂停动效';
+    toggle.setAttribute('aria-label', toggle.title);
+  }
+  pauseSkater(paused);
   sprout.draw();
   helper.draw();
   guide.draw();
 }
-toggle.hidden = false;
-toggle.onclick = () => setMotion(!paused);
+for (const toggle of toggles) {
+  toggle.hidden = false;
+  toggle.onclick = () => setMotion(!paused);
+}
 reduce.addEventListener('change', () => setMotion(reduce.matches));
 setMotion(paused);
 
@@ -141,7 +147,12 @@ function select(index) {
   $('.count').textContent = [current + 1, images.length].map(n => String(n).padStart(2, '0')).join(' / ');
   if (dialog.open) loadLarge();
 }
-select(location.hash === '#terminal' ? images.indexOf($('.ghostty img')) : 0);
+function selectLinkedShot() {
+  if (location.hash === '#terminal') select(images.indexOf($('.ghostty img')));
+}
+select(0);
+selectLinkedShot();
+window.addEventListener('hashchange', selectLinkedShot);
 choices.forEach((button,i) => button.onclick = () => select(i));
 all('.prev').forEach(btn => btn.onclick = () => select(current - 1));
 all('.next').forEach(btn => btn.onclick = () => select(current + 1));
