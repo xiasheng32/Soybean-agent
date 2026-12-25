@@ -1,0 +1,204 @@
+"""Pi 风格的本地工具。Runner 的 context 是本次会话的工作目录。"""
+
+import asyncio
+import os
+import re
+import signal
+import sys
+from contextlib import suppress
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+
+from agents import RunContextWrapper, ToolOutputImage, function_tool
+
+if __package__:
+    from .documents import is_document, extract_text
+    from .vision import IMAGE_TYPES, image_url, local_path
+else:
+    from documents import is_document, extract_text
+    from vision import IMAGE_TYPES, image_url, local_path
+
+DEFAULT_WORKSPACE = Path(__file__).resolve().parent / "workspace"
+MAX_OUTPUT = 16_000
+MAX_FILE = 2_000_000
+
+
+def _tool_error(ctx, error: Exception) -> str:
+    if isinstance(error, UnicodeError):
+        return "操作失败：请使用 UTF-8 文本。"
+    if type(error) is ValueError:
+        return f"操作失败：{error}"
+    if isinstance(error, OSError):
+        return f"操作失败：{error.strerror}"
+    return f"操作失败（{type(error).__name__}），请检查参数。"
+
+
+def _path(root: Path, path: str) -> Path:
+    target = local_path(root, path)
+    if target.exists() and not (target.is_dir() or target.is_file()):
+        raise ValueError("仅支持普通文件和目录。")
+    return target
+
+
+def _text(file: Path) -> str:
+    if not file.is_file() or file.stat().st_size > MAX_FILE:
+        raise ValueError("请指定一个存在且不超过 2 MB 的文本文件。")
+    data = file.read_bytes()
+    if b"\0" in data:
+        raise ValueError("不支持二进制文件。")
+    return data.decode("utf-8")
+
+
+def _save(file: Path, content: str) -> str:
+    data = content.encode("utf-8")
+    if len(data) > MAX_FILE or b"\0" in data:
+        raise ValueError("仅支持不超过 2 MB 的文本。")
+    if file.exists():
+        _text(file)
+    file.parent.mkdir(parents=True, exist_ok=True)
+    # 在同一目录原子替换，避免写入失败时破坏原文件。
+    with NamedTemporaryFile(dir=file.parent, delete=False) as temp:
+        tmp = Path(temp.name)
+        try:
+            temp.write(data)
+            temp.close()
+            if file.exists():
+                tmp.chmod(file.stat().st_mode & 0o777)
+            tmp.replace(file)
+        finally:
+            tmp.unlink(missing_ok=True)
+    return f"已写入 {file}（{len(data)} 字节）。"
+
+
+def _files(root: Path, path: str, glob: str):
+    start = _path(root, path)
+    # 绝对路径或跨目录查询保留完整路径，便于后续工具继续使用。
+    absolute = Path(path).expanduser().is_absolute() or not start.is_relative_to(root)
+    if start.is_file():
+        yield start if absolute else start.relative_to(root)
+        return
+    if not start.is_dir():
+        raise ValueError("目录不存在。")
+    pattern = glob if "/" in glob else "**/" + glob
+    for directory, dirs, names in start.walk(follow_symlinks=False):
+        dirs.sort()
+        for name in sorted(names):
+            file = directory / name
+            if file.relative_to(start).full_match(pattern) and file.is_file():
+                yield file if absolute else file.relative_to(root)
+
+
+def _clip(text: str) -> str:
+    # 防止读取配置文件时将明文密钥发送给模型。
+    text = re.sub(r"sk-[A-Za-z0-9_.-]{16,}", "[已隐藏密钥]", text)
+    text = re.sub(r"(?im)^(\s*[\w-]*(?:api_?key|token|password|secret)\s*=\s*).+", r"\1[已隐藏]", text)
+    return text if len(text) <= MAX_OUTPUT else text[:MAX_OUTPUT] + "\n[输出已截断]"
+
+
+@function_tool(failure_error_function=_tool_error)
+def ls(ctx: RunContextWrapper[Path], path: str = ".") -> str:
+    """列出指定目录的内容，支持绝对路径、~ 和相对路径，子目录以 / 结尾。"""
+    directory = _path(ctx.context, path)
+    entries = sorted(p.name + ("/" if p.is_dir() else "") for p in directory.iterdir())
+    return _clip("\n".join(entries)) or "目录为空。"
+
+
+@function_tool(failure_error_function=_tool_error)
+def find(ctx: RunContextWrapper[Path], pattern: str, path: str = ".") -> str:
+    """从指定目录递归查找文件，pattern 为通配符，例如 *.py 或 src/**/*.txt。"""
+    results = []
+    for file in _files(ctx.context, path, pattern):
+        if len(results) == 500:
+            results.append("[仅显示前 500 个文件]")
+            break
+        results.append(str(file))
+    return _clip("\n".join(results)) or "未找到文件。"
+
+
+@function_tool(failure_error_function=_tool_error)
+def read(ctx: RunContextWrapper[Path], path: str, offset: int = 1, limit: int = 200) -> str | ToolOutputImage:
+    """读取本地图片供视觉识别，或按行读取 UTF-8 文本，Word/Excel/PowerPoint/PDF 会先转成文本。支持绝对路径、~ 和相对路径。offset 从 1 开始。"""
+    file = _path(ctx.context, path)
+    if file.suffix.lower() in IMAGE_TYPES:
+        return ToolOutputImage(image_url=image_url(file), detail="auto")
+    if is_document(file):
+        return _clip(extract_text(file))
+    if offset < 1 or limit < 1:
+        return "offset 和 limit 必须为正整数。"
+    lines = _text(file).splitlines()
+    selected = lines[offset - 1:offset - 1 + limit]
+    if selected and offset - 1 + limit < len(lines):
+        selected.append(f"[下一行从 offset={offset + limit} 继续]")
+    return _clip("\n".join(selected)) if selected else "文件为空或已读到末尾。"
+
+
+@function_tool(needs_approval=True, failure_error_function=_tool_error)
+def write(ctx: RunContextWrapper[Path], path: str, content: str) -> str:
+    """新建或完整覆盖 UTF-8 文件，可自动创建父目录。修改已有片段请用 edit。"""
+    return _save(_path(ctx.context, path), content)
+
+
+@function_tool(needs_approval=True, failure_error_function=_tool_error)
+def edit(ctx: RunContextWrapper[Path], path: str, old_text: str, new_text: str) -> str:
+    """精确替换文件中唯一匹配的 old_text，保留其他内容。"""
+    file = _path(ctx.context, path)
+    text = _text(file)
+    if not old_text or old_text not in text or text.find(old_text) != text.rfind(old_text):
+        return "未修改。old_text 必须非空且在原文中恰好出现一次，请读取文件后补充上下文。"
+    return _save(file, text.replace(old_text, new_text, 1))
+
+
+async def _run(root: Path, argv: list[str], timeout: int) -> tuple[int, str]:
+    # 使用账号的主目录与工具搜索路径，不将 MCP 认证环境变量传入子进程。
+    env = {
+        "HOME": str(Path.home()),
+        "PATH": f"{Path(sys.executable).parent}:{os.environ.get('PATH', os.defpath)}",
+        "LANG": "en_US.UTF-8",
+        "PYTHONDONTWRITEBYTECODE": "1",
+    }
+    proc = await asyncio.create_subprocess_exec(
+        *argv, cwd=root, env=env, start_new_session=True, stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+    )
+    output = bytearray()
+    try:
+        async with asyncio.timeout(timeout):
+            while chunk := await proc.stdout.read(8192):
+                output.extend(chunk[:max(0, MAX_OUTPUT * 4 + 1 - len(output))])
+            code = await proc.wait()
+    except TimeoutError:
+        return 124, f"命令执行超时（{timeout} 秒），已终止。"
+    finally:
+        with suppress(ProcessLookupError):
+            os.killpg(proc.pid, signal.SIGKILL)
+        await proc.wait()
+    return code, _clip(output.decode("utf-8", errors="replace"))
+
+
+@function_tool(failure_error_function=_tool_error)
+async def grep(ctx: RunContextWrapper[Path], pattern: str, path: str = ".", glob: str = "*") -> str:
+    """用扩展正则表达式搜索文本，返回文件名、行号和匹配行。glob 可指定 *.py 等。"""
+    files = []
+    for file in _files(ctx.context, path, glob):
+        if len(files) == 500:
+            return "候选文件超过 500 个，请缩小 path 或 glob 范围。"
+        files.append(str(file))
+    if not files:
+        return "未找到文件。"
+    code, output = await _run(ctx.context, ["/usr/bin/grep", "-nIHE", "-e", pattern, "--", *files], 10)
+    if code == 1:
+        return "未找到匹配行。"
+    return output if code == 0 else f"搜索失败：{output}"
+
+
+@function_tool(needs_approval=True, failure_error_function=_tool_error)
+async def bash(ctx: RunContextWrapper[Path], command: str, timeout: int = 30) -> str:
+    """以当前账号运行非交互 Bash 命令，可使用绝对路径和网络。超时 1 到 60 秒。"""
+    if not 1 <= timeout <= 60:
+        return "超时必须在 1 到 60 秒之间。"
+    argv = ["/bin/bash", "--noprofile", "--norc", "-c", command]
+    code, output = await _run(ctx.context, argv, timeout)
+    return f"退出码 {code}\n{output}"
+
+
+CORE_TOOLS = [read, write, edit, bash, grep, find, ls]

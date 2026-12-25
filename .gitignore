@@ -1,0 +1,14 @@
+.env
+.env.*
+!.env.example
+settings.json
+workspace/
+*.key
+*.db*
+*.sqlite*
+.venv/
+__pycache__/
+*.py[cod]
+.ruff_cache/
+.pytest_cache/
+.DS_Store
