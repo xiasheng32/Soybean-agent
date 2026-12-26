@@ -645,10 +645,10 @@ class CoreToolsTest(unittest.IsolatedAsyncioTestCase):
         screen = output.getvalue()
         self.assertEqual(screen.count("/quit"), 1)
         self.assertEqual(screen.count("已连接 0/3"), 1)
-        self.assertEqual(screen.count("3 个自定义工具  ·  3 个 MCP 服务"), 2)
-        self.assertIn("自定义工具 · 3 个", screen)
+        self.assertEqual(screen.count("4 个自定义工具  ·  3 个 MCP 服务"), 2)
+        self.assertIn("自定义工具 · 4 个", screen)
         custom, operations = screen.split("本地操作")
-        for name in ("get_current_time", "generate_image", "generate_video"):
+        for name in ("get_current_time", "generate_image", "generate_video", "convert_live_photo"):
             self.assertIn(name, custom)
             self.assertNotIn(name, operations)
         for tool in CORE_TOOLS:

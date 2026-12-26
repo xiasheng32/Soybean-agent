@@ -6,6 +6,7 @@ export const actions = {
   web_search_exa: '搜索网页', web_fetch_exa: '读取页面',
   get_current_time: '查询时间', maps_weather: '查询天气',
   generate_image: '生成图片', generate_video: '生成视频',
+  convert_live_photo: '转换照片',
   maps_geo: '查询地址', maps_text_search: '搜索地点', maps_around_search: '查询周边',
   maps_direction_driving: '规划路线', 'notion-search': '搜索 Notion', 'notion-fetch': '读取 Notion',
   'notion-create-pages': '新建 Notion 页面', 'notion-update-page': '更新 Notion 页面',
@@ -20,6 +21,7 @@ function describe(block) {
   const match = label.match(/^([\w-]+)(?:\((.*?)\))?(?: · \d+(?:\.\d+)?s\s|$)/);
   const name = block.name || match?.[1];
   const arg = block.subject ?? match?.[2] ?? '';
+  if (name === 'convert_live_photo' && block.live) return ['转换实况照片', arg];
   if (!name && label.startsWith('已附加 ')) return ['附加文件', label.slice(4)];
   if (!name) return [block.failed ? '读取附件' : '调用工具', label];
   const subject = !block.subject && ['read', 'ls', 'write', 'edit'].includes(name)

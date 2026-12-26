@@ -4,19 +4,19 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#b3e5fb">
-  <title>Soybean agent v0.2.1</title>
+  <title>Soybean agent v0.2.2</title>
   <meta name="description" content="和小豆芽一起选豆种、查天气、读田间记录、找研究文献，还能在浏览器里生成大豆插画和视频。">
-  <meta property="og:title" content="Soybean agent v0.2.1 · 大豆种植与科研 AI 助手">
+  <meta property="og:title" content="Soybean agent v0.2.2 · 大豆种植与科研 AI 助手">
   <meta property="og:description" content="从选种到科研，看看小豆芽如何帮你读懂资料、整理田间记录，制作大豆图像与视频。">
-  <meta property="og:image" content="https://xiasheng32.github.io/Soybean-agent/shots/home.webp?v=0.2.1">
+  <meta property="og:image" content="https://xiasheng32.github.io/Soybean-agent/shots/home.webp?v=0.2.2">
   <meta property="og:url" content="https://xiasheng32.github.io/Soybean-agent/">
   <meta property="og:locale" content="zh_CN">
   <link rel="canonical" href="https://xiasheng32.github.io/Soybean-agent/">
   <link rel="icon" type="image/png" sizes="32x32" href="assets/soybean-32.png">
   <link rel="apple-touch-icon" href="assets/soybean.png">
   <link rel="preload" as="font" type="font/woff2" href="assets/JetBrainsMono.woff2" crossorigin>
-  <link rel="stylesheet" href="style.css?v=0.2.1">
-  <script type="module" src="main.js?v=0.2.1"></script>
+  <link rel="stylesheet" href="style.css?v=0.2.2">
+  <script type="module" src="main.js?v=0.2.2"></script>
 </head>
 <body>
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -132,11 +132,11 @@
           </div>
           <figure class="screen">
             <button class="shot" aria-label="放大当前网页截图" aria-haspopup="dialog">
-              <img class="active" src="shots/seed.webp" width="2032" height="1448" alt="小豆芽列出种子包装上值得核对的信息" loading="lazy">
-              <img src="shots/sowing.webp" width="2032" height="1448" alt="查询播种天气前，输入框上方提示补充地块所在的县或乡镇" loading="lazy">
-              <img src="shots/field.webp" width="2032" height="1448" alt="读取田间记录，比较北坡田、河西田和南沟田的打蔫株数" loading="lazy">
-              <img src="shots/pest.webp?v=0.2.1" width="2032" height="1448" alt="植保下的豆苗发黄、查蚜虫、除草、查虫路线图和剥荚查虫视频建议" loading="lazy">
-              <img src="shots/research.webp" width="2032" height="1448" alt="大豆蛋白和油分协同改良的中英文关键词与检索式" loading="lazy">
+              <img class="active" src="shots/seed.webp?v=0.2.2" width="2032" height="1448" alt="小豆芽列出种子包装上值得核对的信息" loading="lazy">
+              <img src="shots/sowing.webp?v=0.2.2" width="2032" height="1448" alt="查询播种天气前，输入框上方提示补充地块所在的县或乡镇" loading="lazy">
+              <img src="shots/field.webp?v=0.2.2" width="2032" height="1448" alt="读取田间记录，比较北坡田、河西田和南沟田的打蔫株数" loading="lazy">
+              <img src="shots/pest.webp?v=0.2.2" width="2032" height="1448" alt="植保下的豆苗发黄、查蚜虫、除草、查虫路线图和剥荚查虫视频建议" loading="lazy">
+              <img src="shots/research.webp?v=0.2.2" width="2032" height="1448" alt="大豆蛋白和油分协同改良的中英文关键词与检索式" loading="lazy">
               <span class="round"><svg class="icon"><use href="#expand"/></svg></span>
             </button>
             <figcaption>
@@ -171,7 +171,7 @@
           <article>
             <div class="film">
               <video controls playsinline preload="none" poster="media/seedling.webp" width="1280" height="720" aria-label="阳光下随风轻摇的大豆幼苗，有鸟鸣和树叶沙沙声" src="media/seedling.mp4">
-                <track kind="captions" srclang="zh" label="中文" src="media/seedling.vtt?v=0.2.1">
+                <track kind="captions" srclang="zh" label="中文" src="media/seedling.vtt?v=0.2.2">
               </video>
               <button class="watch" aria-label="播放 5 秒有声视频" hidden>
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8Z"/></svg>
@@ -204,7 +204,7 @@
         <div class="details">
           <details open data-pose="inspect">
             <summary>怎样让它看照片和田间记录？</summary>
-            <p>在输入框选择或拖入叶片、种子包装的照片。支持 iPhone 的 HEIC 和 HEIF 格式，实况照片会提取静态主图供识别。</p>
+            <p>在输入框选择或拖入叶片、种子包装的照片。用 iPhone 拍的实况照片可以直接从相册选取。「实况照片转换」会自动提取静态主图，转成 JPEG 供模型识别。支持 HEIC、HEIF 和 Safari 导出的多图层 JPEG。</p>
             <p>在本机网页输入 <code>@</code>，可以选择 <code>workspace/</code> 中的 Excel、PDF、Word 等文件。助手能读取当前账号有权访问的本地路径，问题和引用内容可能会发送给模型服务，请避开敏感信息。</p>
           </details>
           <details data-pose="browse">
@@ -217,7 +217,12 @@
           </details>
           <details data-pose="listen">
             <summary>能在手机上使用吗？</summary>
-            <p>电脑启动服务后，手机连入同一个可信局域网，打开启动时提供的完整局域网链接。手机能上传图片、提问和生成媒体，不能读写电脑上的文件。访问链接含有凭据，会用到电脑上配置的账号额度，请妥善保管。</p>
+            <p>手机和电脑连入同一个可信局域网后，在手机浏览器打开电脑启动服务时显示的完整局域网链接。手机可以上传照片、提问、生成图片和视频，也能搜索和读取已授权的 Notion 页面。请只向可信设备分享链接，生成内容会使用电脑上的账号额度。</p>
+            <p>输入 <code>/help</code> 查看自己的用户号。手机上输入 <code>/quit</code> 只退出当前标签页，其他人可以继续使用。只有运行服务的电脑能关闭整个服务。</p>
+          </details>
+          <details data-pose="browse">
+            <summary>怎样复制回答里的代码？</summary>
+            <p>点击灰色代码块右上角的复制按钮，即可复制整段代码并保留缩进。左上角显示语言名称，支持 Python、R、Go、JavaScript、SQL 等语言的语法高亮。</p>
           </details>
           <details data-pose="think">
             <summary>需要开启完全控制吗？</summary>
@@ -265,9 +270,9 @@ python -m pip install -r requirements.txt</code></pre>
     <div class="wrap">
       <a class="brand" href="#top"><img src="assets/soybean.png" width="32" height="32" alt="">Soybean agent</a>
       <details class="versions">
-        <summary aria-label="切换官网版本">v0.2.1<svg class="icon"><use href="#left"/></svg></summary>
+        <summary aria-label="切换官网版本">v0.2.2<svg class="icon"><use href="#left"/></svg></summary>
         <div>
-          <a href="#top" aria-current="page">v0.2.1 <small>当前版本</small></a>
+          <a href="#top" aria-current="page">v0.2.2 <small>当前版本</small></a>
           <a href="v0.1.0/">v0.1.0 <small>旧版官网</small></a>
         </div>
       </details>

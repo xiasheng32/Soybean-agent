@@ -17,11 +17,11 @@ from rich.text import Text
 if __package__:
     from .command_input import COMMANDS, MODEL_LABELS
     from .mcp_servers import ALLOWED_TOOLS, SERVICE_NAMES
-    from .tool_loader import CUSTOM_TOOLS, GROUPS, MODES, WRITE_GROUPS
+    from .tool_loader import CUSTOM_TOOLS, GROUPS, INPUT_TOOLS, MODES, WRITE_GROUPS
 else:
     from command_input import COMMANDS, MODEL_LABELS
     from mcp_servers import ALLOWED_TOOLS, SERVICE_NAMES
-    from tool_loader import CUSTOM_TOOLS, GROUPS, MODES, WRITE_GROUPS
+    from tool_loader import CUSTOM_TOOLS, GROUPS, INPUT_TOOLS, MODES, WRITE_GROUPS
 
 ACCENT = "#e48661"
 SOYBEAN = Path(__file__).resolve().parent / "docs" / "assets" / "soybean.png"
@@ -133,6 +133,8 @@ def show_tools(console: Console, connected: Collection[str], mode: str = "qa") -
             items = [name for name in names if (name in CUSTOM_TOOLS) == is_custom]
             if items:
                 table.add_row("  " + " / ".join(items), Text(label + mark, MUTED))
+    for label, tool in INPUT_TOOLS.items():
+        custom.add_row("  " + tool.__name__, Text(label + "（自动）", MUTED))
     console.print(Text(f"自定义工具 · {len(CUSTOM_TOOLS)} 个", "bold " + ACCENT))
     console.print(custom)
     console.print(Text("本地操作", "bold " + ACCENT))

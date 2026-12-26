@@ -4,6 +4,7 @@ import base64
 import importlib
 import json
 import os
+import struct
 import sys
 import tempfile
 import unittest
@@ -15,13 +16,30 @@ from unittest.mock import AsyncMock, patch
 import httpx
 from agents.mcp import MCPServerStreamableHttp
 from mcp.types import CallToolResult, TextContent, Tool
-from PIL import Image
+from PIL import ExifTags, Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 try:
     web = importlib.import_module("bot02-web")
 finally:
     sys.path.pop(0)
+
+
+def iphone_photo(fmt="MPO", *, live=True):
+    """无个人信息的合成样本。主图为红色，MPO 辅图为蓝色，方向标签要求旋转 90 度。"""
+    metadata = Image.Exif()
+    metadata[ExifTags.Base.Make] = "Apple"
+    metadata[ExifTags.Base.Model] = "iPhone"
+    metadata[ExifTags.Base.Orientation] = 6
+    metadata[ExifTags.IFD.GPSInfo] = {1: "N"}
+    identifier = b"00000000-1111-2222-3333-444444444444\0"
+    note = (b"Apple iOS\0\0\1MM" + struct.pack(">HHHIII", 1, 17 if live else 18, 2, len(identifier), 32, 0)
+            + identifier)
+    metadata[ExifTags.IFD.Exif] = {ExifTags.IFD.MakerNote: note}
+    buffer = BytesIO()
+    extra = dict(save_all=True, append_images=[Image.new("RGB", (40, 20), "blue")]) if fmt == "MPO" else {}
+    Image.new("RGB", (2800, 1400), "red").save(buffer, fmt, exif=metadata, **extra)
+    return base64.b64encode(buffer.getvalue()).decode()
 
 
 class WebTests(unittest.IsolatedAsyncioTestCase):
@@ -237,8 +255,9 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(set(lan["mcp"]), {"exa", "amap", "notion"})
             self.assertEqual(set(lan["mcp"]["notion"]["tools"]), {"notion-search", "notion-fetch"})
             self.assertEqual(sum(len(service["tools"]) for service in local["mcp"].values()), 11)
-            self.assertEqual(len({t for names in local["tools"]["full"].values() for t in names}), 21)
-            self.assertEqual(local["custom_tools"], ["get_current_time", "generate_image", "generate_video"])
+            self.assertEqual(len({t for names in local["tools"]["full"].values() for t in names}), 22)
+            self.assertEqual(local["custom_tools"], ["get_current_time", "generate_image", "generate_video",
+                                                     "convert_live_photo"])
             self.assertEqual(lan["custom_tools"], local["custom_tools"])
             lan_tools = {name for group in lan["tools"]["qa"].values() for name in group}
             self.assertEqual(lan_tools, set(lan["custom_tools"]) |
@@ -559,6 +578,7 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
             images = [dict(name=name, data=base64.b64encode(raw).decode())]
             preview = await client.post("/api/image-preview", json=dict(images=images))
             self.assertEqual(preview.headers["content-type"], "image/jpeg")
+            self.assertEqual(preview.headers["x-photo-kind"], "still")
             with Image.open(BytesIO(preview.content)) as image:
                 self.assertEqual(image.format, "JPEG")
                 self.assertEqual(image.size, (96, 128))
@@ -567,6 +587,8 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
             self.answers = ["已看图。"]
             events = await self.chat(client, chat, "", images=images)
             self.assertEqual(events[-1]["type"], "done", events)
+            self.assertEqual(events[1]["name"], "convert_live_photo")
+            self.assertFalse(events[1]["live"])
             block = events[0]["user"]["blocks"][0]
             self.assertEqual(block["name"], name)
             saved = await client.get(f"/images/{chat}/{block['id']}")
@@ -574,6 +596,48 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(saved.headers["content-type"], "image/jpeg")
             part = self.calls[-1]["messages"][-1]["content"][0]
             self.assertEqual(part["image_url"]["url"], "data:image/jpeg;base64," + base64.b64encode(saved.content).decode())
+
+    async def test_iphone_live_photo_safari_mpo(self):
+        # Safari 将实况照片作为 .jpeg 发来，文件实际包含两幅图。不能按扩展名或帧数判定实况。
+        upload = dict(name="IMG_0001.jpeg", data=iphone_photo())
+        for client in (self.local, self.lan):
+            chat = await self.new(client)
+            self.answers = ["红色主图"]
+            events = await self.chat(client, chat, "这是什么", images=[upload])
+            self.assertEqual(events[-1]["type"], "done", events)
+            self.assertEqual(events[1]["name"], "convert_live_photo")
+            self.assertTrue(events[1]["live"])
+            block = events[0]["user"]["blocks"][1]
+            saved = await client.get(f"/images/{chat}/{block['id']}")
+            with Image.open(BytesIO(saved.content)) as image:
+                self.assertEqual((image.format, image.size), ("JPEG", (1280, 2560)))
+                self.assertGreater(image.getpixel((0, 0))[0], 240)
+                self.assertFalse(image.getexif())
+            url = self.calls[-1]["messages"][-1]["content"][0]["image_url"]["url"]
+            self.assertEqual(url, "data:image/jpeg;base64," + base64.b64encode(saved.content).decode())
+            self.assertNotIn("00000000-1111", str(events))
+            self.assertNotIn("convert_live_photo", str(self.calls[-1]["tools"]))
+            self.answers = ["仍为红色"]
+            retry = await self.chat(client, chat, "重新识别", images=[{"id": block["id"]}])
+            self.assertFalse(any(e.get("name") == "convert_live_photo" for e in retry))
+            self.assertEqual(retry[-1]["type"], "done")
+
+    async def test_iphone_live_marker_and_preview_reuse(self):
+        chat = await self.new(self.lan)
+        for fmt, live in (("JPEG", True), ("HEIF", True), ("MPO", False), ("JPEG", False)):
+            with self.subTest(fmt=fmt, live=live):
+                preview = await self.lan.post("/api/image-preview", json={"images": [
+                    dict(name="image", data=iphone_photo(fmt, live=live))]})
+                self.assertEqual(preview.headers["x-photo-kind"], "live" if live else "still")
+                self.assertEqual(preview.headers["content-type"], "image/jpeg")
+                self.assertFalse(Image.open(BytesIO(preview.content)).getexif())
+                upload = dict(name="image", data=base64.b64encode(preview.content).decode(),
+                              photo=preview.headers["x-photo-kind"])
+                self.answers = ["收到"]
+                events = await self.chat(self.lan, chat, "", images=[upload])
+                self.assertEqual(events[1]["live"], live)
+                block = events[0]["user"]["blocks"][0]
+                self.assertEqual((await self.lan.get(f"/images/{chat}/{block['id']}")).content, preview.content)
 
     async def test_iphone_photo_without_webp_decoder(self):
         await self.new(self.lan)
@@ -640,6 +704,60 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
             saved = db.execute("SELECT blocks FROM messages WHERE id=?", (reply["id"],)).fetchone()
             self.assertEqual(json.loads(saved[0]), original)
 
+    async def test_presence_counts_browsers_and_tracks_tabs(self):
+        reports = []
+        online = self.server.presence
+        online.report = reports.append
+        self.assertEqual(online.summary(), "在线 0 人")
+        host = (await self.local.post("/api/index", json={})).json()
+        one = (await self.lan.post("/api/index", json={})).json()
+        tab = (await self.lan.post("/api/index", json={})).json()
+        other = await self.browser(False)
+        two = (await other.post("/api/index", json={})).json()
+        self.assertEqual([r["user_no"] for r in [host, one, tab, two]], ["#001", "#002", "#002", "#003"])
+        self.assertNotEqual(one["page"], tab["page"])
+        self.assertEqual(reports, [
+            "在线 1 人 · 本机 #001",
+            "在线 2 人 · 本机 #001 · 局域网 #002",
+            "在线 3 人 · 本机 #001 · 局域网 #002、#003",
+        ])
+        self.assertNotIn(two["user_no"], json.dumps(one))
+        for client, page in [(self.lan, one), (self.lan, one), (self.lan, two)]:
+            self.assertEqual((await client.post("/api/leave", json={"page": page["page"]})).status_code, 200)
+        self.assertEqual(len(reports), 3)
+        await self.lan.post("/api/leave", json={"page": tab["page"]})
+        self.assertEqual(online.summary(), "在线 2 人 · 本机 #001 · 局域网 #003")
+        self.assertEqual((await self.lan.post("/api/index", json={})).json()["user_no"], one["user_no"])
+        self.assertEqual(online.summary(), "在线 3 人 · 本机 #001 · 局域网 #002、#003")
+        self.server.close()
+        self.assertEqual(reports[-1], "在线 0 人")
+
+    async def test_presence_expires_and_reconnects(self):
+        online = self.server.presence
+        online.timeout = 0.01
+        info = (await self.lan.post("/api/index", json={})).json()
+        await asyncio.sleep(0.04)
+        self.assertEqual(online.summary(), "在线 0 人")
+        online.timeout = 60
+        watch = asyncio.create_task(self.lan.post("/api/watch", json={"page": info["page"]}))
+        await asyncio.sleep(0.02)
+        self.assertEqual(online.summary(), "在线 1 人 · 局域网 #001")
+        self.server.close()
+        self.assertTrue((await asyncio.wait_for(watch, 2)).json()["closed"])
+
+    async def test_lan_cannot_stop_service(self):
+        chat = await self.new(self.lan)
+        for path in ("/api/quit", "/chat"):
+            response = await self.lan.post(path, json={"chat": chat, "prompt": "  /QuIt ", "local": True})
+            self.assertEqual(response.status_code, 403)
+            self.assertFalse(self.server.closing.is_set())
+        # The LAN link is still restricted if opened from the host computer.
+        local_lan = await self.local.post("/api/quit", headers={"X-Soybean": self.server.lan_key}, json={})
+        self.assertEqual(local_lan.status_code, 403)
+        self.assertFalse(self.calls)
+        self.answers = ["仍然可以使用。"]
+        self.assertEqual((await self.chat(self.lan, chat, "你好"))[-1]["type"], "done")
+
     async def test_quit_while_paused(self):
         chat = await self.new(self.local)
         pending = asyncio.Event()
@@ -659,8 +777,13 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
                 state = (await other.post("/api/control", json=dict(
                     chat=chat, message=msg["id"], action=action))).json()
                 self.assertEqual(bool(state["pausedAt"]), action == "pause")
-            watch = asyncio.create_task(other.post("/api/watch", json={}))
-            self.assertTrue((await self.lan.post("/api/quit", json={})).json()["closed"])
+            watch = asyncio.create_task(other.post("/api/watch", json={"page": index["page"]}))
+            lan = (await self.lan.post("/api/index", json={})).json()
+            self.assertEqual((await self.lan.post("/api/quit", json={})).status_code, 403)
+            await self.lan.post("/api/leave", json={"page": lan["page"]})
+            self.assertFalse(watch.done())
+            self.assertFalse(stream.done())
+            self.assertTrue((await self.local.post("/api/quit", json={})).json()["closed"])
             self.assertTrue((await asyncio.wait_for(watch, 2)).json()["closed"])
             self.assertEqual((await asyncio.wait_for(stream, 2))[-1]["type"], "stopped")
             self.assertFalse(self.server.jobs)

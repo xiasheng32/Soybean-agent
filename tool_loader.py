@@ -11,14 +11,19 @@ if __package__:
     from .media_tools import generation_tools
     from .mcp_servers import MCPPool
     from .tools import get_current_time
+    from .vision import convert_live_photo
 else:
     from core_tools import CORE_TOOLS
     from media_tools import generation_tools
     from mcp_servers import MCPPool
     from tools import get_current_time
+    from vision import convert_live_photo
 
-CUSTOM_TOOLS = {get_current_time.name: get_current_time, **generation_tools()}
-LOCAL_TOOLS = CUSTOM_TOOLS | {t.name: t for t in CORE_TOOLS}
+# 输入工具先于模型执行，仅处理用户提交的附件，不给模型或局域网暴露文件路径参数。
+INPUT_TOOLS = {"实况照片转换": convert_live_photo}
+MODEL_TOOLS = {get_current_time.name: get_current_time, **generation_tools()}
+CUSTOM_TOOLS = MODEL_TOOLS | {tool.__name__: tool for tool in INPUT_TOOLS.values()}
+LOCAL_TOOLS = MODEL_TOOLS | {t.name: t for t in CORE_TOOLS}
 
 # 模型最初只看到分类，按需加载具体工具。
 GROUPS = {

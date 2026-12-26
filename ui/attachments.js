@@ -80,6 +80,33 @@ function heifType(file) {
   return match?.[1].toUpperCase();
 }
 
+// A canvas JPEG loses the Apple pairing tag. Check it on the device, never send the ID.
+// This is only a label for a locally prepared JPEG. Originals are checked by the host.
+async function nativePhotoKind(file) {
+  const limit = 256 * 1024;
+  const parts = file.size > limit * 2 ? [file.slice(0, limit), file.slice(-limit)] : [file];
+  for (const part of parts) {
+    const buffer = await part.arrayBuffer();
+    const text = new TextDecoder('latin1').decode(buffer);
+    const start = text.indexOf('Apple iOS\0');
+    if (start < 0 || start + 16 > buffer.byteLength) continue;
+    const order = text.slice(start + 12, start + 14);
+    if (order !== 'MM' && order !== 'II') continue;
+    const le = order === 'II';
+    const note = new DataView(buffer, start);
+    const end = 16 + 12 * note.getUint16(14, le);
+    if (end > note.byteLength) continue;
+    for (let p = 16; p < end; p += 12) {
+      if (note.getUint16(p, le) !== 0x11 || note.getUint16(p + 2, le) !== 2) continue;
+      const size = note.getUint32(p + 4, le);
+      const index = start + note.getUint32(p + 8, le);
+      if ((size === 36 || size === 37) && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\0?$/i.test(
+        text.slice(index, index + size))) return 'live';
+    }
+  }
+  return 'still';
+}
+
 // Safari can display a Live Photo even if the host cannot decode its HEIF variant.
 // Use the full, correctly oriented image behind the thumbnail, only on send.
 async function photoJPEG(file, maxEdge) {
@@ -105,14 +132,15 @@ async function photoJPEG(file, maxEdge) {
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
     const jpeg = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.92));
-    return jpeg?.size && jpeg.type === 'image/jpeg' ? jpeg : null;
+    if (!jpeg?.size || jpeg.type !== 'image/jpeg') return null;
+    return { blob: jpeg, photo: await nativePhotoKind(file).catch(() => 'still') };
   } finally {
     canvas.width = canvas.height = 0;
   }
 }
 
 function draftThumbnail(file, previewPhoto) {
-  const url = URL.createObjectURL(previews.get(file) || file);
+  const url = URL.createObjectURL(previews.get(file)?.blob || file);
   urls.push(url);
   const button = thumbnail(url, file.name);
   const img = button.querySelector('img');
@@ -218,15 +246,15 @@ export function setupImages(limits, activeDraft, update) {
 // The preview endpoint and browsers without native HEIF support can send the original.
 export async function imagePayload(image, maxEdge) {
   if (image.id) return { id: image.id };
-  let blob = previews.get(image);
-  if (!blob && maxEdge) blob = await photoJPEG(image, maxEdge).catch(() => null);
+  let preview = previews.get(image);
+  if (!preview && maxEdge) preview = await photoJPEG(image, maxEdge).catch(() => null);
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
       const data = reader.result.slice(reader.result.indexOf(',') + 1);
-      resolve({ name: image.name, data });
+      resolve({ name: image.name, data, photo: preview?.photo });
     };
     reader.onerror = reader.onabort = () => reject(Error('无法读取图片，请重新添加。'));
-    reader.readAsDataURL(blob || image);
+    reader.readAsDataURL(preview?.blob || image);
   });
 }

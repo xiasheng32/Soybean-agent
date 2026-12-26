@@ -10,7 +10,7 @@ export function commands(config) {
     ['/mode', '查看或切换权限模式'],
     ...(config.local ? [['/image', '选择本机图片并提问']] : []),
     ['/clear', '清空当前对话记录'],
-    ['/quit', '关闭页面并停止整个服务'],
+    ['/quit', config.local ? '关闭服务并退出所有页面' : '仅退出当前标签页'],
   ];
 }
 

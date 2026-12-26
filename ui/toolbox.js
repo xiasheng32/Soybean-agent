@@ -19,7 +19,7 @@ const states = {
   unknown: ['状态未知', 'muted', '暂时无法读取配置，请稍后刷新。'],
 };
 const shapes = { custom: 'toolbox', operations: 'terminal', exa: 'globe', amap: 'pin', notion: 'page' };
-const generationLabels = { generate_image: '文生图', generate_video: '文生视频' };
+const customLabels = { generate_image: '文生图', generate_video: '文生视频', convert_live_photo: '实况照片转换' };
 
 function group(key, title, tools) {
   const details = el('details', 'tool-group');
@@ -57,7 +57,7 @@ export function setupToolbox(config, getMode, readStatus) {
   for (const name of registered) {
     if (remote.has(name)) continue;
     const list = customNames.has(name) ? custom : operations;
-    list.push([name, generationLabels[name] || actions[name] || name]);
+    list.push([name, customLabels[name] || actions[name] || name]);
   }
   const groups = [group('custom', '自定义工具', custom)];
   if (operations.length) groups.push(group('operations', '本地操作', operations));

@@ -23,6 +23,100 @@ async function checkFonts(page) {
   }
 }
 
+async function checkCodeBlocks(page, fallback) {
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.locator('#new:visible, #new-mobile:visible').first().click();
+  await page.locator('#starter-topics button').first().waitFor();
+  const samples = [
+    ['golang', 'Go', 'package main\nimport "fmt"\n// 输出结果\nfunc main() {\n    nums := []int{5, 3, 1}\n    fmt.Println(nums, false)\n}'],
+    ['py', 'Python', 'print("中文 <tag> & English", 42)'],
+    ['JS', 'JavaScript', 'const name = "小豆芽";'],
+    ['ts', 'TypeScript', 'let count: number = 1;'],
+    ['c++', 'C++', 'int main() { return 0; }'],
+    ['html', 'HTML', '<span class="tag">标签</span>'],
+    ['sql', 'SQL', 'SELECT * FROM fields WHERE area > 10;'],
+    ['shell', 'Shell', 'echo "一段很长的文本 ' + '0123456789'.repeat(12) + '"'],
+    ['', 'Python', 'def square(n):\n    return n * n'],
+    ['custom', 'custom', '<img src=x onerror=alert(1)>'],
+  ];
+  const markdown = samples.map(([tag, , text]) => '```' + tag + '\n' + text + '\n```').join('\n\n');
+  await page.locator('#prompt').fill('代码示例\n' + markdown);
+  await page.locator('#send').click();
+  const blocks = page.locator('#conversation .code-block');
+  await blocks.nth(8).locator('code.hljs').waitFor();
+  assert.deepEqual(await blocks.locator('.code-language').allTextContents(), samples.map(([, name]) => name));
+  assert.deepEqual(await blocks.locator('pre code').allTextContents(), samples.map(([, , text]) => text + '\n'));
+  assert.equal(await blocks.locator('pre img, pre script').count(), 0);
+  assert.equal(await blocks.locator('code.hljs').count(), samples.length - 1);
+  const go = blocks.first();
+  const colors = await go.evaluate(block => ['keyword', 'string', 'variable', 'number', 'comment'].map(
+    name => getComputedStyle(block.querySelector('.hljs-' + name)).color));
+  assert.equal(new Set(colors).size, colors.length);
+  const wide = blocks.nth(7);
+  assert.ok(await wide.locator('pre').evaluate(pre => pre.scrollWidth > pre.clientWidth &&
+    document.documentElement.scrollWidth === innerWidth));
+  const copy = go.getByRole('button', {name: '复制代码', exact: true});
+  if (fallback) await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {value: undefined, configurable: true}));
+  await copy.click();
+  await go.getByRole('button', {name: '已复制代码'}).waitFor();
+  if (fallback) await page.evaluate(() => delete navigator.clipboard);
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), samples[0][2] + '\n');
+  await copy.waitFor();
+  await page.reload();
+  await go.locator('.hljs-operator').first().waitFor();
+  assert.equal(await go.locator('pre code').textContent(), samples[0][2] + '\n');
+}
+
+async function checkExit(browser, host, lanUrl, errors) {
+  const profile = await browser.newContext();
+  const guest = await profile.newPage();
+  const sibling = await profile.newPage();
+  const other = await browser.newPage();
+  async function connect(page) {
+    page.setDefaultTimeout(7000);
+    page.on('pageerror', error => errors.push(error.message));
+    // Exercise browsers that do not allow a script to close a user-opened tab.
+    await page.addInitScript(() => { window.close = () => {}; });
+    const index = page.waitForResponse(r => r.url().endsWith('/api/index'));
+    await page.goto(lanUrl);
+    await page.locator('#model-toggle:enabled').waitFor();
+    return (await index).json();
+  }
+  const first = await connect(guest);
+  const second = await connect(sibling);
+  const third = await connect(other);
+  assert.equal(first.user_no, second.user_no);
+  assert.notEqual(first.page, second.page);
+  assert.notEqual(first.user_no, third.user_no);
+  const prompt = guest.locator('#prompt');
+  await prompt.fill('/help');
+  await prompt.press('Enter');
+  const help = await guest.locator('#edit[open] #edit-text').innerText();
+  assert.ok(help.includes('仅退出当前标签页') && help.includes(first.user_no) && !help.includes(third.user_no));
+  await guest.keyboard.press('Escape');
+  const leaving = guest.waitForRequest(r => r.url().endsWith('/api/leave'));
+  guest.on('request', r => { if (r.url().endsWith('/api/quit')) errors.push('局域网页面请求关服'); });
+  await prompt.fill('/QUIT');
+  await prompt.press('Enter');
+  assert.equal((await leaving).postDataJSON().page, first.page);
+  assert.match(await guest.locator('#closed').innerText(), /已退出当前页面/);
+  assert.equal(await guest.evaluate(() => sessionStorage.getItem('soyagent02.access')), null);
+  await guest.setViewportSize({width: 375, height: 812});
+  await guest.keyboard.press('Escape');
+  for (const page of [sibling, other]) {
+    await page.locator('#prompt').fill('代码示例\n仍能正常回答');
+    await page.locator('#send').click();
+    await page.locator('.assistant').getByText('仍能正常回答').waitFor();
+  }
+  await host.evaluate(() => { window.close = () => {}; });
+  await host.locator('#prompt').fill('/quit');
+  await host.locator('#send').click();
+  for (const page of [host, sibling, other]) {
+    assert.match(await page.locator('#closed').innerText(), /服务已关闭/);
+  }
+  assert.match(await guest.locator('#closed').innerText(), /已退出当前页面/);
+}
+
 async function run() {
   const server = spawn(process.env.PYTHON || 'python', ['-B', join(__dirname, 'browser_fixture.py')], {
     stdio: ['ignore', 'pipe', 'inherit'],
@@ -66,9 +160,18 @@ async function run() {
       assert.ok(await toolbox.locator('.tools-head, .tools-scroll').evaluateAll(
         nodes => nodes.every(el => el.scrollWidth <= el.clientWidth)),
         '工具面板内容不应横向溢出');
+      const wrapped = await toolbox.locator('.tool-group[open] li').evaluateAll(rows =>
+        rows.filter(row => {
+          const [label, code] = row.children;
+          const left = label.getBoundingClientRect(), right = code.getBoundingClientRect();
+          return left.right > right.left || left.bottom <= right.top ||
+            [label, code].some(el => el.clientHeight > Math.ceil(parseFloat(getComputedStyle(el).lineHeight)) ||
+              el.scrollWidth > el.clientWidth);
+        }).map(row => row.textContent));
+      assert.deepEqual(wrapped, [], '工具名称和英文标识应在同一行完整显示');
     }
-    assert.equal(await page.locator('#tools-count').textContent(), '3 个工具 · 3 个 MCP');
-    assert.equal(await tools.getAttribute('aria-label'), '工具与 MCP，3 个自定义工具，3 个 MCP 服务');
+    assert.equal(await page.locator('#tools-count').textContent(), '4 个工具 · 3 个 MCP');
+    assert.equal(await tools.getAttribute('aria-label'), '工具与 MCP，4 个自定义工具，3 个 MCP 服务');
     assert.equal(await page.getByText('保存在服务端').count(), 0);
     assert.ok(await tools.evaluate(el => el.scrollWidth <= el.clientWidth));
     await page.emulateMedia({ reducedMotion: 'no-preference' });
@@ -84,14 +187,15 @@ async function run() {
     assert.equal(await tools.getAttribute('aria-expanded'), 'true');
     assert.deepEqual(await mcp.locator('.tool-name').allTextContents(), ['Exa', '高德地图', 'Notion']);
     assert.deepEqual(await mcp.locator('.tool-count').allTextContents(), ['2', '5', '4']);
-    assert.equal(await custom.locator('.tool-count').innerText(), '3');
+    assert.equal(await custom.locator('.tool-count').innerText(), '4');
     assert.equal(await custom.locator('.tool-status').innerText(), '可用');
     assert.equal(await operations.locator('.tool-count').count(), 0);
     assert.equal(await operations.locator('.tool-status').innerText(), '只读');
     await custom.locator('summary').click();
     assert.deepEqual(await custom.locator('li:visible code').allTextContents(),
-      ['get_current_time', 'generate_image', 'generate_video']);
-    assert.deepEqual(await custom.locator('li:visible span').allTextContents(), ['查询时间', '文生图', '文生视频']);
+      ['get_current_time', 'generate_image', 'generate_video', 'convert_live_photo']);
+    assert.deepEqual(await custom.locator('li:visible span').allTextContents(),
+      ['查询时间', '文生图', '文生视频', '实况照片转换']);
     await operations.locator('summary').click();
     assert.deepEqual(await operations.locator('li:visible code').allTextContents(),
       ['ls', 'read', 'find', 'grep', 'write', 'edit', 'bash']);
@@ -102,6 +206,9 @@ async function run() {
     assert.equal(await mcp.locator('li:visible').count(), 5);
     assert.ok(await mcp.getByText('maps_weather', {exact: true}).isVisible());
     assert.equal(await mcp.getByText('maps_geo', {exact:true}).count(), 1);
+    await mcp.getByText('Exa', {exact: true}).click();
+    await mcp.getByText('Notion', {exact: true}).click();
+    assert.equal(await toolbox.locator('.tool-group[open] li').count(), 22);
     await checkToolboxLayout();
     const refreshed = page.waitForResponse(response => response.url().endsWith('/api/mcp'));
     await page.locator('#tools-refresh').click();
@@ -124,7 +231,7 @@ async function run() {
     await runCommand('/tools');
     await toolbox.waitFor();
     assert.equal(await page.locator('#tools-mode').innerText(), 'Full Access');
-    assert.equal(await page.locator('#tools-count').textContent(), '3 个工具 · 3 个 MCP');
+    assert.equal(await page.locator('#tools-count').textContent(), '4 个工具 · 3 个 MCP');
     assert.equal(await operations.locator('.tool-status').innerText(), '完全访问');
     await checkToolboxLayout();
     assert.equal(await toolbox.locator('.restricted').count(), 0);
@@ -135,6 +242,8 @@ async function run() {
     await page.locator('#expand').click();
     await tools.click();
     await operations.locator('summary').click();
+    await custom.locator('summary').click();
+    await mcp.getByText('高德地图').click();
     await checkToolboxLayout();
     await page.keyboard.press('Escape');
     assert.ok(await tools.isVisible());
@@ -189,6 +298,7 @@ async function run() {
       ['/help', '/tools', '/mode', '/image', '/clear', '/quit']);
     assert.ok(await options.first().getByText('查看命令帮助').isVisible());
     assert.ok(await options.getByText('清空当前对话记录').isVisible());
+    assert.ok(await options.getByText('关闭服务并退出所有页面').isVisible());
     await input.press('ArrowDown');
     await input.press('Tab');
     assert.equal(await input.inputValue(), '/tools');
@@ -374,7 +484,7 @@ async function run() {
     assert.equal(await lan.locator('#tools-local details').count(), 1);
     await lan.locator('#tools-local summary').click();
     assert.deepEqual(await lan.locator('#tools-local code').allTextContents(),
-      ['get_current_time', 'generate_image', 'generate_video']);
+      ['get_current_time', 'generate_image', 'generate_video', 'convert_live_photo']);
     const notion = lan.locator('#tools-mcp details').filter({hasText: 'Notion'});
     await notion.locator('summary').click();
     assert.deepEqual(await notion.locator('code').allTextContents(), ['notion-search', 'notion-fetch']);
@@ -447,7 +557,10 @@ async function run() {
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       const blob = await new Promise(resolve => canvas.toBlob(resolve));
       const files = new DataTransfer();
-      files.items.add(new File([blob], 'IMG_LIVE.HEIC', {type: blob.type}));
+      // A local canvas strips this synthetic Apple MakerNote. Preserve the kind, never the UUID.
+      const note = new TextEncoder().encode('Apple iOS\0\x00\x01MM\x00\x01\x00\x11\x00\x02\x00\x00\x00\x25' +
+        '\x00\x00\x00\x20\x00\x00\x00\x00' + '00000000-1111-2222-3333-444444444444\0');
+      files.items.add(new File([blob, note], 'IMG_LIVE.HEIC', {type: blob.type}));
       const input = document.querySelector('#image-files');
       input.files = files.files;
       input.dispatchEvent(new Event('change', {bubbles: true}));
@@ -462,14 +575,19 @@ async function run() {
     assert.match(images[0].data, /^\/9j\//, '已经预览的照片应发送 JPEG');
     if (!native) assert.equal(images[1].data, photo.toString('base64'), '无法本地解码时保留原件交给服务端');
     assert.equal(images[3].name, 'IMG_LIVE.HEIC');
+    assert.equal(images[3].photo, 'live');
+    assert.ok(!Buffer.from(images[3].data, 'base64').includes('00000000-1111'));
     assert.match(images[3].data, /^\/9j\//, '可直接预览的实况照片应在发送前转为 JPEG');
     await lan.getByText('已收到照片。').waitFor();
+    await lan.locator('.activity-title').filter({hasText: '已转换实况照片'}).waitFor();
     await lan.reload();
     const savedPhotos = lan.locator('.message-images img');
     await savedPhotos.first().waitFor();
     assert.equal(await savedPhotos.count(), 4);
+    await lan.locator('.activity-title').filter({hasText: '已转换实况照片'}).waitFor();
     for (const img of await savedPhotos.all()) await img.evaluate(node => node.decode());
     assert.deepEqual(await savedPhotos.last().evaluate(img => [img.naturalWidth, img.naturalHeight]), [1280, 2560]);
+    await checkCodeBlocks(lan, true);
     await lan.close();
     await input.fill('');
     await topics.first().press('Enter');
@@ -745,8 +863,11 @@ async function run() {
     assert.equal(await page.locator('.generated-media').count(), 2);
     assert.ok(await page.locator('.generated-media').evaluateAll(cards =>
       cards.every(card => card.getBoundingClientRect().right <= innerWidth && card.scrollWidth <= card.clientWidth)));
+    await page.setViewportSize({width: 1360, height: 920});
+    await checkCodeBlocks(page, false);
+    await checkExit(browser, page, lanUrl, errors);
     assert.deepEqual(errors, []);
-    console.log('Chrome checks passed for fonts, completions, starters, the toolbox, chat, iPhone photos, media downloads, playback and history.');
+    console.log('Chrome checks passed for fonts, completions, starters, the toolbox, chat, code highlighting and copy, iPhone photos, media downloads, playback and history.');
   } finally {
     await browser?.close();
     server.kill();

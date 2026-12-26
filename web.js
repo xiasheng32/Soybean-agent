@@ -3,10 +3,11 @@ import { generatedMedia, imagePayload, messageImages, setupImages, showDraftImag
 import { answerText, saveDraft, syncClarification } from './clarification.js';
 import { linkCitations, rememberSources, showSourceFallback } from './citations.js';
 import { activityFor } from './activity.js';
+import { setupCodeBlocks, highlightCode } from './code.js';
 import { commands, setupCompletions } from './completions.js';
 
 // 链接中的凭据只在当前标签页使用，不进入请求地址或来源头。
-const access = location.hash.slice(1) || sessionStorage.getItem('soyagent02.access') || '';
+let access = location.hash.slice(1) || sessionStorage.getItem('soyagent02.access') || '';
 if (location.hash) {
   window.history.replaceState(null, '', location.pathname);
   sessionStorage.setItem('soyagent02.access', access);
@@ -29,23 +30,7 @@ const initialDraft = { images: [] };
 const activeDraft = () => current || initialDraft;
 const md = window.markdownit({ html: false, linkify: true, breaks: true }).disable('image');
 md.linkify.set({ fuzzyLink: false, fuzzyEmail: false });
-const renderFence = md.renderer.rules.fence,
-  renderIndentedCode = md.renderer.rules.code_block,
-  copyIcon = icon('copy').outerHTML;
-function codeBlock(markup, language = '') {
-  const label = md.utils.escapeHtml(language || '代码');
-  return (
-    '<div class="code-block"><div class="code-header"><span class="code-language">' + label +
-    '</span><button type="button" class="code-copy" title="复制代码" aria-label="复制代码">' +
-    copyIcon + '<span class="code-copy-label" aria-live="polite">复制</span></button></div>' + markup + '</div>\n'
-  );
-}
-md.renderer.rules.fence = (tokens, i, options, env, self) => {
-  const language = md.utils.unescapeAll(tokens[i].info).trim().split(/\s+/)[0].slice(0, 40);
-  return codeBlock(renderFence(tokens, i, options, env, self), language);
-};
-md.renderer.rules.code_block = (tokens, i, options, env, self) =>
-  codeBlock(renderIndentedCode(tokens, i, options, env, self));
+setupCodeBlocks(md, conversation);
 md.renderer.rules.link_open = (tokens, i, options, env, self) => {
   tokens[i].attrSet('target', '_blank');
   tokens[i].attrSet('rel', 'noopener noreferrer');
@@ -217,10 +202,11 @@ function setupModels(data) {
   selectModel(preferred || models.find((model) => model.id === data.model), !!saved && !preferred);
 }
 
-async function request(path, data = {}, stream = false) {
+async function request(path, data = {}, stream = false, options = {}) {
   let response;
   try {
     response = await fetch(path, {
+      ...options,
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Soybean': access },
       body: JSON.stringify(data),
@@ -230,14 +216,14 @@ async function request(path, data = {}, stream = false) {
   }
   if (!response.ok) {
     const e = await response.json().catch(() => ({}));
-    throw Error(e.error || '请求未完成，请重试。');
+    throw Object.assign(Error(e.error || '请求未完成，请重试。'), { status: response.status });
   }
   return stream ? response : response.json();
 }
-const api = (name, data) => request('/api/' + name, data);
+const api = (name, data, options) => request('/api/' + name, data, false, options);
 async function previewPhoto(file) {
   const response = await request('/api/image-preview', { images: [await imagePayload(file)] }, true);
-  return response.blob();
+  return { blob: await response.blob(), photo: response.headers.get('X-Photo-Kind') };
 }
 function run(action) {
   return (...args) =>
@@ -282,6 +268,7 @@ window.addEventListener(
   { passive: true },
 );
 function drawer(open) {
+  if (closed) return;
   if (narrow.matches) {
     document.body.classList.toggle('drawer', open);
     $('shade').hidden = !open;
@@ -292,6 +279,7 @@ $('collapse').onclick = () => drawer(false);
 $('expand').onclick = () => drawer(true);
 $('shade').onclick = () => drawer(false);
 narrow.addEventListener('change', () => {
+  if (closed) return;
   document.body.classList.remove('drawer', 'folded');
   $('shade').hidden = true;
 });
@@ -557,11 +545,11 @@ async function poll(c) {
   if (c.polling) return;
   c.polling = true;
   try {
-    while (c.busy && !c.deleted && !c.stream) {
+    while (!closed && c.busy && !c.deleted && !c.stream) {
       await new Promise((resolve) => setTimeout(resolve, 1200));
-      if (c.deleted || c.stream) break;
+      if (closed || c.deleted || c.stream) break;
       const response = await api('open', { chat: c.id, select: false });
-      if (c.deleted || c.stream) break;
+      if (closed || c.deleted || c.stream) break;
       c.updated = response.chat.updated;
       const last = response.messages.at(-1);
       c.busy = last?.status === 'streaming';
@@ -572,7 +560,7 @@ async function poll(c) {
       history();
     }
   } catch (e) {
-    if (!c.deleted) toast(e.message);
+    if (!closed && !c.deleted) toast(e.message);
   } finally {
     c.polling = false;
   }
@@ -636,75 +624,6 @@ input.addEventListener('keydown', (e) => {
 });
 let closeStarters;
 
-const highlightTimers = new WeakMap(), copyTimers = new WeakMap();
-function scheduleHighlight(div) {
-  clearTimeout(highlightTimers.get(div));
-  if (!window.hljs) return;
-  highlightTimers.set(div, setTimeout(() => {
-    highlightTimers.delete(div);
-    if (!div.isConnected) return;
-    for (const code of div.querySelectorAll('.code-block pre > code')) {
-      const language = [...code.classList].find((name) => name.startsWith('language-'))?.slice(9);
-      const source = code.textContent;
-      if (!language || !window.hljs.getLanguage(language)) continue;
-      try {
-        code.innerHTML = window.hljs.highlight(source, { language, ignoreIllegals: true }).value;
-        code.classList.add('hljs');
-      } catch (_) {
-        // Keep the escaped, readable code if a language grammar cannot handle it.
-      }
-    }
-  }, 150));
-}
-async function copyText(value) {
-  if (navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(value);
-      return;
-    } catch (_) {
-      // Try the browser's selection-based copy when clipboard access is denied.
-    }
-  }
-  const previous = document.activeElement, field = el('textarea');
-  field.value = value;
-  field.readOnly = true;
-  field.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
-  document.body.append(field);
-  try {
-    field.focus({ preventScroll: true });
-    field.select();
-    if (!document.execCommand('copy')) throw Error('无法复制代码，请手动选择后复制。');
-  } finally {
-    field.remove();
-    previous?.focus?.({ preventScroll: true });
-  }
-}
-conversation.addEventListener('click', async (event) => {
-  const button = event.target.closest('.code-copy');
-  if (!button || !conversation.contains(button)) return;
-  const code = button.closest('.code-block')?.querySelector('pre > code');
-  if (!code) return;
-  try {
-    await copyText(code.textContent);
-    if (!button.isConnected) {
-      toast('已复制代码');
-      return;
-    }
-    const label = button.querySelector('.code-copy-label');
-    label.textContent = '已复制';
-    button.title = '已复制代码';
-    button.setAttribute('aria-label', button.title);
-    clearTimeout(copyTimers.get(button));
-    copyTimers.set(button, setTimeout(() => {
-      label.textContent = '复制';
-      button.title = '复制代码';
-      button.setAttribute('aria-label', button.title);
-      copyTimers.delete(button);
-    }, 1800));
-  } catch (_) {
-    toast('无法复制代码，请手动选择后复制。');
-  }
-});
 // Keep old Markdown data readable as plain lists, including inline links and code.
 function renderMarkdown(text) {
   const template = document.createElement('template');
@@ -741,7 +660,7 @@ function drawText(div, text, sources) {
     });
   }
   linkCitations(div, sources);
-  scheduleHighlight(div);
+  highlightCode(div);
 }
 function addBlock(view, b) {
   if (['text', 'archive', 'media'].includes(b.type)) view.activity?.finish();
@@ -904,7 +823,7 @@ async function send(c, prompt, { typed = false, images = [] } = {}) {
       payload.images = [];
       for (const image of images) payload.images.push(await imagePayload(image, config.image_limits.edge));
     }
-    if (c.deleted) return;
+    if (closed || c.deleted) return;
     const response = await request('/chat', payload, true);
     delete payload.images;
     for await (const e of events(response)) {
@@ -976,7 +895,7 @@ async function send(c, prompt, { typed = false, images = [] } = {}) {
     }
     if (!ended) throw Error('连接已中断，请重试。');
   } catch (e) {
-    if (c.deleted) return;
+    if (closed || c.deleted) return;
     if (msg) {
       msg.status = 'error';
       msg.error = e.message;
@@ -996,35 +915,61 @@ async function send(c, prompt, { typed = false, images = [] } = {}) {
   }
 }
 const isQuit = () => input.value.trim().toLowerCase() === '/quit';
-let closed = false;
-function closePage() {
+let closed = false, watcher;
+function leavePage() {
+  if (!watcher) return;
+  watcher.abort();
+  watcher = null;
+  // pagehide 可能紧接着卸载页面。保留同一浏览器其他标签页使用的 Cookie。
+  api('leave', { page: config.page }, { keepalive: true }).catch(() => {});
+}
+function closePage(serviceClosed) {
   if (closed) return;
   closed = true;
+  if (serviceClosed) watcher?.abort();
+  else leavePage();
+  watcher = null;
+  access = '';
   sessionStorage.removeItem('soyagent02.access');
+  // A queued dialog close event must not restore focus after the page has exited.
+  $('edit').onclose = null;
   window.close();
   // 有些浏览器只允许脚本关闭由脚本打开的窗口。
-  const note = el('div', '', 'Soybean agent 服务已关闭，可以关闭此标签页。');
+  const note = el('div', '', serviceClosed ? 'Soybean agent 服务已关闭，可以关闭此标签页。' : '已退出当前页面，可以关闭此标签页。');
   note.id = 'closed';
   for (const view of views.values()) clearTimeout(view.thinkingTimer);
   document.body.hidden = false;
   document.body.replaceChildren(note);
-  document.title = 'Soybean agent · 已关闭';
+  document.title = serviceClosed ? 'Soybean agent · 已关闭' : 'Soybean agent · 已退出';
 }
 async function watchShutdown() {
-  while (!closed) {
+  if (closed || watcher || !config) return;
+  watcher = new AbortController();
+  const { signal } = watcher;
+  while (!signal.aborted) {
     try {
-      if ((await api('watch')).closed) closePage();
-    } catch {
-      if (!closed) $('connection-notice').textContent = '聊天服务已断开';
-      return;
+      const state = await api('watch', { page: config.page }, { signal });
+      if (signal.aborted) return;
+      if (state.closed) return closePage(true);
+      $('connection-notice').textContent = '';
+    } catch (error) {
+      if (signal.aborted) return;
+      $('connection-notice').textContent = '聊天服务已断开';
+      if (error.status === 403) return;
+      await new Promise(resolve => setTimeout(resolve, 3000));
     }
   }
 }
+window.addEventListener('pagehide', leavePage);
+window.addEventListener('pageshow', event => {
+  if (event.persisted) watchShutdown();
+});
 async function command(question) {
   const [name, value, ...extra] = question.toLowerCase().split(/\s+/);
   if (name === '/quit') {
+    if (!config?.local) return closePage(false);
     await api('quit');
-    closePage();
+    closePage(true);
     return;
   }
   if (name === '/clear') return clearChat(current);
@@ -1052,6 +997,7 @@ async function command(question) {
     ? Object.entries(config.tools[mode]).map(([k,v]) => k + ' · ' + v.join(', '))
     : commands(config).map(([key, label]) => key + '   ' + label + (key === '/mode' ? '（当前 ' + config.modes[mode] + '）' : ''));
   if (name !== '/tools' && config.local) lines.push('@文件   引用工作目录中的文件或目录');
+  if (name !== '/tools' && config.user_no) lines.push('\n我的用户号 ' + config.user_no);
   const dialog = $('edit');
   dialog.onclose = null;
   $('edit-heading').textContent = name === '/tools' ? '可用工具' : '命令';
@@ -1106,6 +1052,7 @@ form.addEventListener('submit', (e) => {
 });
 async function start() {
   const data = config = await api('index');
+  if (closed) return;
   closeStarters = setupStarters(input, updateForm, data);
   mode = data.mode;
   watchShutdown();
@@ -1131,6 +1078,7 @@ async function start() {
   for (const c of chats.values()) if (c.busy) poll(c);
 }
 start().catch((e) => {
+  if (closed) return;
   toast(e.message);
   $('connection-notice').textContent = '聊天服务未连接';
 });

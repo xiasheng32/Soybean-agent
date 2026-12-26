@@ -23,11 +23,12 @@ from starlette.routing import Route
 import bot02 as bot
 from mcp_servers import ALLOWED_TOOLS, SERVICE_NAMES, configuration_status
 from tool_calls import primary, summarize_result
-from tool_loader import CUSTOM_TOOLS, groups_for
+from tool_loader import CUSTOM_TOOLS, INPUT_TOOLS, groups_for
 from vision import IMAGE_TYPES
 
 from ui.resources import FILES, MAX_CHAT_BYTES, PAGE_CSP, decode_images
 from ui.chat_store import MAX_IMAGE_BYTES, MAX_IMAGE_EDGE, MAX_IMAGES, RequestError, Store, encode, field
+from ui.presence import Presence
 from ui.sources import SourceIndex
 
 ROOT = Path(__file__).resolve().parent
@@ -368,13 +369,14 @@ def static_page(request):
 
 
 class Web:
-    def __init__(self, data=DATA):
+    def __init__(self, data=DATA, report_online=None):
         self.data = data
         self.local_key = secrets.token_urlsafe(24)
         self.lan_key = secrets.token_urlsafe(24)
         self.stores = {}
         self.browsers = {}
         self.jobs = {}
+        self.presence = Presence(report_online)
         self.closing = asyncio.Event()
         self.app = Starlette(routes=[
             Route("/api/{action}", self.post, methods=["POST"]),
@@ -390,6 +392,7 @@ class Web:
 
     def close(self):
         self.closing.set()
+        self.presence.clear()
         for job in self.jobs.values():
             job.control("stop")
 
@@ -443,15 +446,13 @@ class Web:
         except (ValueError, RecursionError):
             raise RequestError("请求内容无效。") from None
         if action == "quit" or (action == "chat" and str(data.get("prompt")).strip().lower() == "/quit"):
+            if not local:
+                raise RequestError("只有本机可以关闭服务。局域网用户可在页面输入 /quit 退出当前标签页。", 403)
             self.close()
             return JSONResponse({"closed": True})
-        if action == "watch":
-            try:
-                await asyncio.wait_for(self.closing.wait(), 20)
-            except TimeoutError:
-                pass
-            return JSONResponse({"closed": self.closing.is_set()})
         if self.closing.is_set():
+            if action == "watch":
+                return JSONResponse({"closed": True})
             raise RequestError("服务正在关闭。", 503)
 
         # 本机和局域网分库存储。远程浏览器只访问自己的会话。
@@ -467,10 +468,13 @@ class Web:
             models = [dict(id=m, label=bot.MODEL_LABELS[m], efforts=bot.EFFORT_LEVELS[m], effort=bot.load_effort(m))
                       for m in bot.MODELS]
             modes = bot.MODES if local else {"qa": bot.MODES["qa"]}
-            tools = {m: available(m, local) for m in modes}
+            automatic = {label: (tool.__name__,) for label, tool in INPUT_TOOLS.items()}
+            tools = {m: available(m, local) | automatic for m in modes}
             visible = {name for names in tools.get("full", tools["qa"]).values() for name in names}
+            user_no, page = self.presence.join((local, key))
             response = JSONResponse(dict(
                 db.index(), models=models, model=bot.load_choice("model", bot.MODELS, bot.DEFAULT_MODEL),
+                user_no=user_no, page=page,
                 efforts=bot.EFFORT_LEVELS, mode=bot.load_choice("mode", modes, "qa") if local else "qa",
                 modes=modes, local=local, tools=tools, mcp=mcp_catalog(local),
                 custom_tools=[name for name in CUSTOM_TOOLS if name in visible],
@@ -483,6 +487,19 @@ class Web:
         db = self.browsers.get(key)
         if db is None or (db.path.stem == "local") != local:
             raise RequestError("请刷新页面重新连接。", 403)
+        if action in ("watch", "leave"):
+            page = field(data, "page", 32)
+            if not re.fullmatch(r"[0-9a-f]{32}", page):
+                raise RequestError("页面标识无效，请刷新页面。")
+            if action == "leave":
+                self.presence.leave((local, key), page)
+                return JSONResponse({"ok": True})
+            self.presence.touch((local, key), page)
+            try:
+                await asyncio.wait_for(self.closing.wait(), 20)
+            except TimeoutError:
+                pass
+            return JSONResponse({"closed": self.closing.is_set()})
         if action == "image-preview":
             items = data.get("images")
             if not isinstance(items, list) or len(items) != 1:
@@ -490,7 +507,10 @@ class Web:
             image, = await asyncio.to_thread(decode_images, items)
             if "id" in image:
                 raise RequestError("请选择要预览的照片。")
-            return Response(image["data"], media_type=image["mime"], headers={"Cache-Control": "no-store"})
+            headers = {"Cache-Control": "no-store"}
+            if image.get("photo"):
+                headers["X-Photo-Kind"] = image["photo"]
+            return Response(image["data"], media_type=image["mime"], headers=headers)
         if action == "files":
             if not local:
                 raise RequestError("文件补全仅限本机。", 403)
@@ -558,6 +578,12 @@ class Web:
         job = Reply(db, start, model, effort, mode, local, web)
         db.set_scope(chat, job.msg["id"], "allow")
         job.send("start", chat=job.chat, user=job.user, message=dict(job.msg, **job.state))
+        for image in images:
+            if image.get("photo"):
+                live = image["photo"] == "live"
+                job.emit(dict(type="tool", name="convert_live_photo", live=live,
+                              subject="静态主图 · JPEG" if live else "JPEG",
+                              label="已提取静态主图并移除拍摄位置等信息，模型只接收 JPEG。"))
         self.jobs[db.path, chat] = job
         job.task = asyncio.create_task(job.run())
         def finished(task):
@@ -590,7 +616,7 @@ async def main():
     if bot.DEFAULT_WORKSPACE.is_symlink():
         parser.error("默认工作目录不能为符号链接。")
     bot.DEFAULT_WORKSPACE.mkdir(exist_ok=True)
-    web = Web()
+    web = Web(report_online=lambda line: print(line, flush=True))
     config = uvicorn.Config(web.app, host="0.0.0.0", port=args.port, proxy_headers=False,
                             log_level="warning", access_log=False, timeout_graceful_shutdown=3,
                             headers=[("Cache-Control", "no-store"), ("Referrer-Policy", "no-referrer"),
@@ -606,8 +632,8 @@ async def main():
             print("本机", url)
             for ip in lan_addresses():
                 print("局域网", f"http://{ip}:{port}/#{web.lan_key}")
-            print("局域网设备可使用本机额度生成图片和视频，也能搜索和读取已授权的 Notion 页面。"
-                  "请仅向可信设备分享链接。输入 /quit 关闭所有页面和服务。", flush=True)
+            print("仅限可信设备（共享生成额度和 Notion 读取权限） · 本机 /quit 关服")
+            print(web.presence.summary(), "· /online 查看在线用户", flush=True)
             if not args.no_browser:
                 asyncio.create_task(asyncio.to_thread(webbrowser.open_new_tab, url))
 
@@ -628,6 +654,8 @@ async def main():
             loop.remove_reader(sys.stdin)
         elif line.strip().lower() == "/quit":
             web.close()
+        elif line.strip().lower() == "/online":
+            print(web.presence.summary(), flush=True)
 
     if sys.stdin.isatty():
         loop.add_reader(sys.stdin, terminal_input)

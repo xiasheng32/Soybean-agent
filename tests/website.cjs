@@ -1,9 +1,15 @@
 // Local GitHub Pages checks. No model service or API keys are used.
 const assert = require('node:assert/strict');
 const {spawn} = require('node:child_process');
+const {readFileSync} = require('node:fs');
 const {createInterface} = require('node:readline');
 const {join} = require('node:path');
 const {chromium} = require('playwright-core');
+
+const local = readFileSync(join(__dirname, '..', 'web.html'), 'utf8');
+const [, version] = local.match(/<title>Soybean agent (v\d+\.\d+\.\d+)<\/title>/);
+const readme = readFileSync(join(__dirname, '..', 'README.md'), 'utf8');
+assert.ok(readme.includes('/releases/tag/' + version + '">' + version + '</a>'));
 
 async function check(browser, url, width, height) {
   const page = await browser.newPage({
@@ -21,12 +27,16 @@ async function check(browser, url, width, height) {
     await page.waitForFunction(expected => navigator.clipboard.readText().then(text => text === expected),
       await source.textContent());
   }
-  const version = 'v0.2.1';
   assert.equal(await page.title(), 'Soybean agent ' + version);
   assert.ok((await find('meta[property="og:title"]').getAttribute('content')).includes(version));
   assert.equal(await find('.versions summary').textContent(), version);
   assert.equal(await find('.versions [aria-current="page"]').textContent(), version + ' 当前版本');
+  const assets = await find('meta[property="og:image"], .shot img, video track, link[rel="stylesheet"], script[src]')
+    .evaluateAll(nodes => nodes.map(el => new URL(el.content || el.src || el.href, document.baseURI).searchParams.get('v')));
+  assert.ok(assets.every(value => value === version.slice(1)), '官网资源版本应与本地网页同步');
   assert.match(await find('#tools').textContent(), /实况照片.*静态主图/);
+  assert.match(await find('#tools').textContent(), /\/quit.*只退出当前标签页/);
+  assert.match(await find('#tools').textContent(), /复制按钮.*语法高亮/);
   assert.doesNotMatch(await find('body').textContent(), /终端|Ghostty|命令行/);
   assert.match(await find('.meadow img').evaluate(img => img.currentSrc), /meadow(-mobile)?\.webp$/);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);

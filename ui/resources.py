@@ -5,7 +5,7 @@ import re
 
 from PIL import Image
 
-from vision import encode_image
+from vision import convert_live_photo
 from .chat_store import MAX_IMAGE_BYTES, MAX_IMAGE_EDGE, MAX_IMAGES, RequestError, field
 
 IMAGE_FORMATS = {"JPEG": "image/jpeg", "PNG": "image/png", "GIF": "image/gif", "WEBP": "image/webp"}
@@ -21,6 +21,7 @@ FILES = {
     "/chat.css": ("chat.css", "text/css"),
     "/pet.js": ("../docs/assets/pet.js", "text/javascript"),
     "/attachments.js": ("attachments.js", "text/javascript"),
+    "/code.js": ("code.js", "text/javascript"),
     "/completions.js": ("completions.js", "text/javascript"),
     "/activity.js": ("activity.js", "text/javascript"),
     "/toolbox.js": ("toolbox.js", "text/javascript"),
@@ -39,18 +40,18 @@ PAGE_CSP = (
 )
 
 
-def prepare_image(raw):
+def prepare_image(raw, prepared=""):
     try:
         # Pillow 缺少可选的 WebP 插件时会在尝试该格式时中断，先识别 HEIF 主图。
         with Image.open(io.BytesIO(raw), formats=("HEIF", *IMAGE_FORMATS)) as image:
             if max(image.size) > MAX_IMAGE_EDGE:
                 raise RequestError(f"图片宽高均不能超过 {MAX_IMAGE_EDGE} 像素。")
-            if image.format == "HEIF":
-                # 浏览器预览、历史记录和模型共用同一张 JPEG。
-                return encode_image(image)
+            photo = convert_live_photo(image, raw=raw, prepared=prepared)
+            if photo:
+                return dict(mime="image/jpeg", data=photo.jpeg, photo="live" if photo.live else "still")
             mime = IMAGE_FORMATS[image.format]
             image.verify()
-            return mime, raw
+            return dict(mime=mime, data=raw)
     except RequestError:
         raise
     except Exception:
@@ -85,6 +86,7 @@ def decode_images(items):
         if remaining < 0:
             raise RequestError(f"图片合计不能超过 {MAX_IMAGE_BYTES // 1024**2} MiB。", 413)
         name = name.replace("\\", "/").split("/")[-1].strip() or "图片"
-        mime, content = prepare_image(raw)
-        images.append({"name": name, "mime": mime, "data": content})
+        # 兼容已在 Safari 草稿中转为 JPEG、仍沿用原文件名的照片。
+        prepared = item.get("photo") or ("still" if re.search(r"\.hei[cf]s?$", name, re.I) else "")
+        images.append({"name": name, **prepare_image(raw, prepared)})
     return images

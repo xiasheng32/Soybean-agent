@@ -22,6 +22,9 @@ async def generate(job):
         job.emit(dict(type="text", text="已收到照片。"))
         return
     prompt = job.user["blocks"][0]["text"]
+    if prompt.startswith("代码示例\n"):
+        job.emit(dict(type="text", text=prompt.split("\n", 1)[1]))
+        return
     if prompt.startswith(("画一张", "生成一段")):
         source, tool, model = ((image, "generate_image", "qwen-image-3.0-pro") if prompt.startswith("画")
                                else (video, "generate_video", "wan3.0-video"))
