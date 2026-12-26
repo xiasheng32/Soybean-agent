@@ -24,16 +24,17 @@ COMMANDS = {
     "/effort": "查看或切换推理强度",
     "/mode": "查看或切换权限模式",
     "/image": "拖入图片或输入图片路径和问题",
-    "/clear": "清空对话，返回欢迎页",
+    "/clear": "清空当前对话记录",
     "/quit": "退出程序",
 }
 # 需要跟参数的命令，补全后自动补一个空格。
 ARGUMENT_COMMANDS = frozenset({"/model", "/effort", "/mode", "/image"})
 EFFORT_LABELS = {
-    "default": "平台默认", "off": "关闭思考", "low": "低", "high": "高", "xhigh": "极高", "max": "最高",
+    "off": "关闭思考", "low": "低", "high": "高", "xhigh": "极高", "max": "最高",
 }
 MODEL_LABELS = {
-    "qwen4-max": "千问旗舰", "kimi-k3.1-pro": "Kimi 旗舰", "qwen4-35b-a3b": "千问 35B MoE",
+    "qwen4-35b-a3b": "Qwen4-35B-A3B",
+    "deepseek-v4.1-flash-1214": "DeepSeek-V4.1-Flash",
 }
 MAX_ENTRIES = 200
 
@@ -111,7 +112,10 @@ class SlashCompleter(Completer):
             return
         for name, description in options.items():
             if name.startswith(prefix):
-                yield Completion(name, start_position=-len(prefix), display_meta=description)
+                if match and match[1] == "/model" and description:
+                    yield Completion(name, start_position=-len(prefix), display=description)
+                else:
+                    yield Completion(name, start_position=-len(prefix), display_meta=description)
 
 
 def command_session(arguments: dict[str, dict[str, str]], accent: str,

@@ -17,7 +17,7 @@ ERROR_COLOR = "#e06c60"
 # 正文类参数不展示。
 SKIP_KEYS = frozenset({"content", "new_text", "old_text", "body"})
 # 优先展示的主参数，按工具习惯排序。
-PRIMARY_KEYS = ("path", "command", "pattern", "group", "query", "url", "city", "timezone", "expression")
+PRIMARY_KEYS = ("path", "command", "pattern", "group", "query", "url", "city", "timezone")
 MAX_ARGUMENT = 60
 MAX_RESULT = 100
 # 工具返回的失败提示前缀。
@@ -39,8 +39,6 @@ def primary(arguments: str | None) -> str:
         return ""
     if not isinstance(data, dict):
         return ""
-    if {"left", "op", "right"} <= data.keys():
-        return _short(f"{data['left']} {data['op']} {data['right']}")
     for key in PRIMARY_KEYS:
         if key in data:
             return _short(data[key])

@@ -8,20 +8,23 @@ from pydantic import Field
 
 if __package__:
     from .core_tools import CORE_TOOLS
+    from .media_tools import generation_tools
     from .mcp_servers import MCPPool
-    from .tools import calculate, get_current_time, get_weather
+    from .tools import get_current_time
 else:
     from core_tools import CORE_TOOLS
+    from media_tools import generation_tools
     from mcp_servers import MCPPool
-    from tools import calculate, get_current_time, get_weather
+    from tools import get_current_time
 
-LOCAL_TOOLS = {t.name: t for t in (get_weather, get_current_time, calculate, *CORE_TOOLS)}
+CUSTOM_TOOLS = {get_current_time.name: get_current_time, **generation_tools()}
+LOCAL_TOOLS = CUSTOM_TOOLS | {t.name: t for t in CORE_TOOLS}
 
-# 模型最初只看到分类，不需要接收 21 份参数和工具说明。
+# 模型最初只看到分类，按需加载具体工具。
 GROUPS = {
-    "计算": (None, ("calculate",)),
     "日期时间": (None, ("get_current_time",)),
-    "当前天气": (None, ("get_weather",)),
+    "文生图": (None, ("generate_image",)),
+    "文生视频": (None, ("generate_video",)),
     "浏览目录与读取文件或图片": (None, ("ls", "read")),
     "查找文件与搜索文本": (None, ("find", "grep")),
     "写入与编辑文件": (None, ("write", "edit")),
@@ -41,7 +44,7 @@ MAX_ACTIVE = 5
 WRITE_GROUPS = frozenset({"写入与编辑文件", "执行命令", "Notion新建与编辑"})
 MODES = {"qa": "Q&A", "full": "Full Access"}
 MODE_HINTS = {
-    "qa": "当前为问答模式：只能查询和读取，不能写入、编辑文件、执行命令或修改 Notion 页面。",
+    "qa": "当前为问答模式：本地操作只允许查询和读取，不能写入、编辑用户文件、执行命令或修改 Notion 页面。",
     "full": "当前为完全控制模式：写入、编辑文件、执行命令和修改 Notion 页面会直接执行，无需用户确认。",
 }
 
@@ -55,14 +58,29 @@ def groups_for(mode: str) -> dict:
     return {name: value for name, value in GROUPS.items() if name not in WRITE_GROUPS}
 
 
-def for_question(base: Agent, pool: MCPPool, mode: str = "qa", *, allowed_groups=None) -> Agent:
+def for_question(base: Agent, pool: MCPPool, mode: str = "qa", *, allowed_groups=None, media_dir=None) -> Agent:
     """每个问题独立创建工具列表，审批恢复时继续使用同一个 Agent。"""
     groups = groups_for(mode)
     if allowed_groups is not None:
         groups = {k: v for k, v in groups.items() if k in allowed_groups}
+    local_tools = LOCAL_TOOLS
     # 枚举按当前模式生成，模型只会看到本模式下允许的分类。
     Allowed = Annotated[str, Field(json_schema_extra={"enum": list(groups)})]
     assistant = base.clone(tools=[], instructions=f"{base.instructions}\n{MODE_HINTS[mode]}")
+    if "Exa网页搜索与读取" in groups:
+        assistant.instructions += (
+            "用户要求联网检索、阅读网页，或需要核实时效性信息时，按需加载「Exa网页搜索与读取」。"
+            "普通问答、仅需处理已有资料或用户要求不联网时，不要调用网页工具。"
+        )
+    if "文生图" in groups or "文生视频" in groups:
+        if media_dir is not None:
+            local_tools = LOCAL_TOOLS | generation_tools(media_dir)
+        assistant.instructions += (
+            "当前会话支持文生图和文生视频，生成结果由应用自行保存。"
+            "仅当用户明确要求实际生成图片或视频时才加载对应工具，按用户要求描述画面。"
+            "介绍模型、撰写提示词或分析附件时不要调用。生成会计费，不要自行重复提交或重试。"
+            "成功后简短说明结果，不编造链接或画面细节。"
+        )
     active = {}
 
     @function_tool
@@ -72,7 +90,7 @@ def for_question(base: Agent, pool: MCPPool, mode: str = "qa", *, allowed_groups
             return "未知工具分类，请从可选分类中选择。"
         service, names = groups[group]  # 按当前模式的分类表取值
         if service is None:
-            selected = [LOCAL_TOOLS[name] for name in names]
+            selected = [local_tools[name] for name in names]
         else:
             try:
                 server = await pool.get(service)

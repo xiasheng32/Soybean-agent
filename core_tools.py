@@ -88,11 +88,34 @@ def _files(root: Path, path: str, glob: str):
                 yield file if absolute else file.relative_to(root)
 
 
-def _clip(text: str) -> str:
+def _redact(text: str) -> str:
     # 防止读取配置文件时将明文密钥发送给模型。
     text = re.sub(r"sk-[A-Za-z0-9_.-]{16,}", "[已隐藏密钥]", text)
-    text = re.sub(r"(?im)^(\s*[\w-]*(?:api_?key|token|password|secret)\s*=\s*).+", r"\1[已隐藏]", text)
+    return re.sub(r"(?im)^(\s*[\w-]*(?:api_?key|token|password|secret)\s*=\s*).+", r"\1[已隐藏]", text)
+
+
+def _clip(text: str) -> str:
+    text = _redact(text)
     return text if len(text) <= MAX_OUTPUT else text[:MAX_OUTPUT] + "\n[输出已截断]"
+
+
+def document_page(file: Path, offset: int = 1, limit: int | None = None) -> str:
+    """附件和 read 使用同一套文本行号。为续读提示预留空间，超长单行也能分段读完。"""
+    text = _redact(extract_text(file))
+    width = MAX_OUTPUT - 80
+    lines = (line[i:i + width] for line in text.splitlines()
+             for i in range(0, max(1, len(line)), width))
+    selected = []
+    remaining = width
+    for number, line in enumerate(lines, 1):
+        if number < offset:
+            continue
+        if (limit is not None and len(selected) >= limit) or len(line) > remaining:
+            selected.append(f"[内容已截断，可用 read 从 offset={number} 继续]")
+            break
+        selected.append(line)
+        remaining -= len(line) + 1
+    return "\n".join(selected) if selected else "文件为空或已读到末尾。"
 
 
 @function_tool(failure_error_function=_tool_error)
@@ -117,14 +140,14 @@ def find(ctx: RunContextWrapper[Path], pattern: str, path: str = ".") -> str:
 
 @function_tool(failure_error_function=_tool_error)
 def read(ctx: RunContextWrapper[Path], path: str, offset: int = 1, limit: int = 200) -> str | ToolOutputImage:
-    """读取本地图片供视觉识别，或按行读取 UTF-8 文本，Word/Excel/PowerPoint/PDF 会先转成文本。支持绝对路径、~ 和相对路径。offset 从 1 开始。"""
+    """读取本地图片，或按行读取 UTF-8 文本、Word、Excel、PowerPoint 和 PDF。支持新旧 Office 格式及绝对路径、~ 和相对路径。offset 从 1 开始，长文档按返回的 offset 续读。"""
     file = _path(ctx.context, path)
     if file.suffix.lower() in IMAGE_TYPES:
         return ToolOutputImage(image_url=image_url(file), detail="auto")
-    if is_document(file):
-        return _clip(extract_text(file))
     if offset < 1 or limit < 1:
         return "offset 和 limit 必须为正整数。"
+    if is_document(file):
+        return document_page(file, offset, limit)
     lines = _text(file).splitlines()
     selected = lines[offset - 1:offset - 1 + limit]
     if selected and offset - 1 + limit < len(lines):

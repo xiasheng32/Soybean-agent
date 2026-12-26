@@ -3,15 +3,16 @@
 import asyncio
 import logging
 import os
+import time
 from contextlib import AsyncExitStack, asynccontextmanager
 from urllib.parse import urlencode
 
 from agents.mcp import MCPServerManager, MCPServerStreamableHttp, create_static_tool_filter
 
 if __package__:
-    from .notion_oauth import NOTION_URL, mcp_notice, notion_auth
+    from .notion_oauth import NOTION_URL, NotionStore, mcp_notice, notion_auth
 else:
-    from notion_oauth import NOTION_URL, mcp_notice, notion_auth
+    from notion_oauth import NOTION_URL, NotionStore, mcp_notice, notion_auth
 
 # 白名单同时提供终端显示的功能名称。
 ALLOWED_TOOLS = {
@@ -36,12 +37,35 @@ ALLOWED_TOOLS = {
 SERVICE_NAMES = {"exa": "Exa", "amap": "高德地图", "notion": "Notion"}
 
 
+def amap_key():
+    return os.getenv("AMAP_MAPS_API_KEY") or os.getenv("AMAP_API_KEY")
+
+
+def configuration_status(service):
+    """查看配置时不连接服务，不返回密钥、令牌或异常内容。"""
+    if service == "exa":
+        return "configured" if os.getenv("EXA_API_KEY") else "optional"
+    if service == "amap":
+        return "configured" if amap_key() else "missing"
+    if service == "notion":
+        try:
+            store = NotionStore.load()
+            if not store.tokens:
+                return "unauthorized"
+            if store.expires_at is not None and store.expires_at <= time.time():
+                return "refresh" if store.tokens.refresh_token else "expired"
+            return "authorized"
+        except Exception:
+            return "unknown"
+    return "unknown"
+
+
 def server_config(service):
     if service == "exa":
         key = os.getenv("EXA_API_KEY")
         return "https://mcp.exa.ai/mcp", {"x-api-key": key} if key else {}
     if service == "amap":
-        key = os.getenv("AMAP_MAPS_API_KEY") or os.getenv("AMAP_API_KEY")
+        key = amap_key()
         if not key:
             mcp_notice("未配置 AMAP_MAPS_API_KEY，跳过高德。")
             return None

@@ -2,13 +2,13 @@
 
 import base64
 import json
+import re
+import shutil
 import sqlite3
 import time
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
-
-from .intelligent_ui import ui_source
 
 MAX_IMAGES = 8
 MAX_IMAGE_BYTES = 32 * 1024 * 1024
@@ -36,17 +36,10 @@ def field(data, key, limit=64):
     return value.strip()
 
 
-def validate_state(state):
-    if not isinstance(state, dict) or len(encode(state).encode()) > 32768:
-        raise RequestError("图表参数过大或格式错误。")
-    return state
-
-
-def context(messages, target=None, load_image=None, *, approved_only=False):
+def context(messages, load_image=None, *, approved_only=False):
     """Keep recent turns, budgeting original images separately from the text."""
     history, remaining = [], 24000
     slots, available = MAX_IMAGES, MAX_IMAGE_BYTES
-    selected = None
     skip_prompt = False
     for msg in reversed(messages):
         if skip_prompt and msg["role"] == "user":
@@ -61,10 +54,6 @@ def context(messages, target=None, load_image=None, *, approved_only=False):
         if msg["status"] not in ("done", "stopped"):
             continue
         if approved_only and msg["role"] == "assistant" and msg.get("scope") not in ("allow", "clarify"):
-            # A selected legacy figure is separately reviewed as part of the new request.
-            for block in msg["blocks"]:
-                if block["type"] == "visual" and block["id"] == target:
-                    selected = block
             skip_prompt = True
             continue
         parts, images, sources = [], [], []
@@ -75,10 +64,12 @@ def context(messages, target=None, load_image=None, *, approved_only=False):
                 images.append(block)
             elif block["type"] == "sources":
                 sources.extend(block["items"])
-            elif block["type"] == "visual":
-                parts.append("[交互图表：" + block["title"] + "]")
-                if block["id"] == target:
-                    selected = block
+            elif block["type"] == "clarified":
+                parts.append(f"追问：{block['question']}\n用户补充：{block['answer']}")
+            elif block["type"] == "archive":
+                parts.append("[历史图表：" + block["title"] + "]")
+            elif block["type"] == "media":
+                parts.append("[已生成视频]" if block["file"].endswith(".mp4") else "[已生成图片]")
         if sources and parts:
             # Resolve follow-ups such as “read source 2” without replaying the retrieved pages.
             links = []
@@ -109,21 +100,6 @@ def context(messages, target=None, load_image=None, *, approved_only=False):
     ):
         history.pop()
     history.reverse()
-    if selected and history:
-        # A serialized snapshot is context, never additional system instructions.
-        data = {
-            "标题": selected["title"],
-            "当前参数": selected["state"],
-            "原始界面": (
-                ui_source(selected["ui"]) if "ui" in selected else selected["html"]
-            )[:32000],
-        }
-        history[-1]["content"] = (
-            "以下是用户引用的图表数据，仅供参考。请根据本轮问题决定是否需要绘图，解读原图无需重绘。\n"
-            + encode(data)
-            + "\n\n用户本次提问：\n"
-            + history[-1]["content"]
-        )
     for turn in history:
         images = turn.pop("images")
         if images:
@@ -150,7 +126,7 @@ class Store:
                     seq INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL,
                     chat TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
                     role TEXT NOT NULL, blocks TEXT NOT NULL, status TEXT NOT NULL,
-                    error TEXT DEFAULT '', target TEXT, target_title TEXT DEFAULT ''
+                    error TEXT DEFAULT ''
                 );
                 CREATE INDEX IF NOT EXISTS chat_messages ON messages(chat,seq);
                 CREATE UNIQUE INDEX IF NOT EXISTS one_reply ON messages(chat)
@@ -160,10 +136,6 @@ class Store:
                     name TEXT NOT NULL, mime TEXT NOT NULL, data BLOB NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS chat_images ON images(chat);
-                CREATE TABLE IF NOT EXISTS states (
-                    id TEXT PRIMARY KEY, message TEXT REFERENCES messages(id) ON DELETE CASCADE,
-                    value TEXT NOT NULL
-                );
                 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY,value TEXT);
                 CREATE TABLE IF NOT EXISTS reply_scope (
                     message TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
@@ -187,7 +159,7 @@ class Store:
 
     @staticmethod
     def _chat(db, chat):
-        row = db.execute("SELECT id,title,updated FROM chats WHERE id=?", (chat,)).fetchone()
+        row = db.execute("SELECT id,title,updated,manual FROM chats WHERE id=?", (chat,)).fetchone()
         if not row:
             raise RequestError("该对话已删除或不存在。", 404)
         return dict(row)
@@ -201,7 +173,7 @@ class Store:
             chats = [
                 dict(r)
                 for r in db.execute("""
-                SELECT id,title,updated, EXISTS
+                SELECT id,title,updated,manual, EXISTS
                     (SELECT 1 FROM messages m WHERE m.chat=c.id AND m.status='streaming') AS busy
                 FROM chats c ORDER BY updated DESC""")
             ]
@@ -215,12 +187,21 @@ class Store:
             return {"chats": chats, "selected": selected}
 
     def create(self):
-        chat = new_id()
         with self.connection(True) as db:
-            db.execute(
-                "INSERT INTO chats(id,title,updated) VALUES(?,?,?)",
-                (chat, "新对话", time.time_ns() // 1000),
-            )
+            # Check and insert under the same write lock, including across browser tabs.
+            empty = db.execute("""
+                SELECT id FROM chats c WHERE manual=0 AND title='新对话'
+                AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.chat=c.id)
+                ORDER BY updated DESC LIMIT 1
+            """).fetchone()
+            if empty:
+                chat = empty["id"]
+            else:
+                chat = new_id()
+                db.execute(
+                    "INSERT INTO chats(id,title,updated) VALUES(?,?,?)",
+                    (chat, "新对话", time.time_ns() // 1000),
+                )
             self._select(db, chat)
             return self._chat(db, chat)
 
@@ -229,32 +210,38 @@ class Store:
             db.execute("UPDATE chats SET title=?,manual=1 WHERE id=?", (title, chat))
             return self._chat(db, chat)
 
+    def media_dir(self, chat):
+        if not re.fullmatch(r"[0-9a-f]{32}", chat):
+            raise RequestError("无效的对话编号。", 404)
+        return self.path.parent / "media" / self.path.stem / chat
+
+    def clear(self, chat):
+        with self.connection(True) as db:
+            self._chat(db, chat)
+            db.execute("DELETE FROM messages WHERE chat=?", (chat,))
+            db.execute("DELETE FROM images WHERE chat=?", (chat,))
+        shutil.rmtree(self.media_dir(chat), ignore_errors=True)
+
     def delete(self, chat):
         with self.connection(True) as db:
-            db.execute("DELETE FROM chats WHERE id=?", (chat,))
+            removed = db.execute("DELETE FROM chats WHERE id=?", (chat,)).rowcount
+        if removed:
+            shutil.rmtree(self.media_dir(chat), ignore_errors=True)
 
     @staticmethod
     def _messages(db, chat, tail=False):
-        states = {
-            r[0]: json.loads(r[1])
-            for r in db.execute(
-                """
-            SELECT states.id,states.value FROM states JOIN messages ON states.message=messages.id
-            WHERE messages.chat=?""",
-                (chat,),
-            )
-        }
-        sql = """SELECT m.id,m.role,m.blocks,m.status,m.error,m.target,m.target_title,s.decision AS scope
+        sql = """SELECT m.id,m.role,m.blocks,m.status,m.error,s.decision AS scope
                  FROM messages m LEFT JOIN reply_scope s ON s.message=m.id
                  WHERE m.chat=? ORDER BY m.seq"""
         rows = db.execute(sql + (" DESC LIMIT 40" if tail else ""), (chat,))
         messages = []
         for row in rows:
             msg = dict(row)
-            msg["blocks"] = json.loads(msg["blocks"])
-            for block in msg["blocks"]:
-                if block["type"] == "visual":
-                    block["state"] = states.get(block["id"], {})
+            # Keep old records intact. Only return the title of retired chart blocks.
+            msg["blocks"] = [
+                {"type": "archive", "title": block.get("title") or "图表"} if block["type"] == "visual" else block
+                for block in json.loads(msg["blocks"])
+            ]
             messages.append(msg)
         return messages[::-1] if tail else messages
 
@@ -264,20 +251,6 @@ class Store:
             if select:
                 self._select(db, chat)
             return {"chat": info, "messages": self._messages(db, chat)}
-
-    @staticmethod
-    def _update_state(db, chat, visual, state):
-        cursor = db.execute(
-            """UPDATE states SET value=? WHERE id=? AND message IN
-            (SELECT id FROM messages WHERE chat=?)""",
-            (encode(validate_state(state)), visual, chat),
-        )
-        if not cursor.rowcount:
-            raise RequestError("找不到本对话中的图表。", 404)
-
-    def save_state(self, chat, visual, state):
-        with self.connection(True) as db:
-            self._update_state(db, chat, visual, state)
 
     @staticmethod
     def _image(db, chat, image_id):
@@ -320,7 +293,7 @@ class Store:
             blocks.append({"type": "image", **info})
         return blocks
 
-    def begin(self, chat, prompt, target=None, state=None, images=()):
+    def begin(self, chat, prompt, images=()):
         with self.connection(True) as db:
             self._chat(db, chat)
             messages = self._messages(db, chat, tail=True)
@@ -330,39 +303,13 @@ class Store:
             blocks.extend(self._attach_images(db, chat, images))
             if not blocks:
                 raise RequestError("请输入文字或添加图片。")
-            title, snapshot = "", {}
-            if target:
-                found = db.execute(
-                    """SELECT blocks FROM messages m JOIN states s ON s.message=m.id
-                    WHERE m.chat=? AND s.id=? AND m.status IN ('done','stopped')""",
-                    (chat, target),
-                ).fetchone()
-                if not found:
-                    raise RequestError("请重新选择当前对话中的图表。")
-                block = next(b for b in json.loads(found[0]) if b.get("id") == target)
-                title = block["title"]
-                if state is not None:
-                    self._update_state(db, chat, target, state)
-                    snapshot = state
-                else:
-                    snapshot = json.loads(
-                        db.execute("SELECT value FROM states WHERE id=?", (target,)).fetchone()[0]
-                    )
-                block["state"] = snapshot
-                # Include a target older than the recent text window, without replaying the thread.
-                if not any(b.get("id") == target for m in messages for b in m["blocks"]):
-                    messages.insert(0, {"role": "assistant", "blocks": [block], "status": "done"})
-                for m in messages:
-                    for b in m["blocks"]:
-                        if b.get("id") == target:
-                            b["state"] = snapshot
             if not messages:
                 short = " ".join(prompt.split()) or "图片对话"
                 clause = short.replace("。", "，").split("，")[0]
                 if len(clause) >= 5:
                     short = clause
                 db.execute(
-                    "UPDATE chats SET title=? WHERE id=? AND manual=0",
+                    "UPDATE chats SET title=? WHERE id=? AND manual=0 AND title='新对话'",
                     (short[:25] + ("…" if len(short) > 25 else ""), chat),
                 )
             db.execute("UPDATE chats SET updated=? WHERE id=?", (time.time_ns() // 1000, chat))
@@ -370,16 +317,13 @@ class Store:
                 "role": "user",
                 "id": new_id(),
                 "status": "done",
-                "target": target,
-                "target_title": title,
                 "blocks": blocks,
             }
             reply = {"role": "assistant", "id": new_id(), "status": "streaming", "blocks": []}
             for msg in (user, reply):
                 db.execute(
-                    """INSERT INTO messages(id,chat,role,blocks,status,target,target_title)
-                    VALUES(?,?,?,?,?,?,?)""",
-                    (msg["id"], chat, msg["role"], encode(msg["blocks"]), msg["status"], target, title),
+                    "INSERT INTO messages(id,chat,role,blocks,status) VALUES(?,?,?,?,?)",
+                    (msg["id"], chat, msg["role"], encode(msg["blocks"]), msg["status"]),
                 )
 
             def load_image(image_id):
@@ -393,8 +337,8 @@ class Store:
                     },
                 }
 
-            history = context(messages + [user], target, load_image, approved_only=True)
-            return self._chat(db, chat), user, reply, history, snapshot
+            history = context(messages + [user], load_image, approved_only=True)
+            return self._chat(db, chat), user, reply, history
 
     def set_scope(self, chat, reply, decision):
         if decision not in ("allow", "deny", "clarify"):
@@ -417,10 +361,4 @@ class Store:
             )
             if not cursor.rowcount:
                 return False  # deleted or cancelled while a token was in flight
-            for block in blocks:
-                if block["type"] == "visual":
-                    db.execute(
-                        "INSERT OR IGNORE INTO states VALUES (?,?,?)",
-                        (block["id"], reply, encode(block.get("state", {}))),
-                    )
             return True

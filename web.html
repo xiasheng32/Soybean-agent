@@ -8,18 +8,9 @@
     <link rel="icon" type="image/png" sizes="32x32" href="/assets/soybean-32.png" />
     <link rel="apple-touch-icon" href="/assets/soybean.png" />
     <link rel="stylesheet" href="/chat.css" />
-    <link rel="stylesheet" href="/ui-runtime.css" />
     <style>
-      .tool-log { font: 12px/1.7 var(--sans); color: var(--muted); overflow-wrap: anywhere; }
-      .tool-log + .markdown { margin-top: 10px; }
-      .tool-log.failed { color: var(--rust); }
       #closed { margin: auto; text-align: center; padding: 2em; }
-      @media (max-width: 450px) {
-        #model-toggle { max-width: 30vw; }
-        #model { text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
-      }
     </style>
-    <script defer src="/jsep.js"></script>
     <script defer src="/markdown-it.js"></script>
     <script defer src="/highlight.js"></script>
     <script defer src="/katex.js"></script>
@@ -42,10 +33,26 @@
       <button id="new"><span data-icon="plus"></span>新建对话</button>
       <div class="caption">最近对话</div>
       <nav id="history" aria-label="对话历史"></nav>
-      <div class="storage" id="storage">
-        <span data-icon="database"></span><span id="saved">保存在服务端</span>
-      </div>
+      <div id="connection-notice" role="status"></div>
+      <button type="button" id="tools-toggle" aria-controls="toolbox" aria-expanded="false" disabled>
+        <span data-icon="toolbox"></span><span id="tools-count">工具与 MCP</span><span data-icon="chevron"></span>
+      </button>
     </aside>
+    <section id="toolbox" aria-labelledby="tools-heading" inert>
+      <div class="tools-head">
+        <h2 id="tools-heading">工具与 MCP</h2>
+        <span id="tools-mode"></span>
+        <button class="icon" id="tools-close" type="button" aria-label="关闭工具面板" data-icon="close"></button>
+      </div>
+      <div class="tools-scroll">
+        <div id="tools-local"></div>
+        <div class="tools-services">
+          <span>MCP 服务 · 按需连接</span>
+          <button class="icon" id="tools-refresh" type="button" aria-label="刷新 MCP 状态" title="刷新 MCP 状态" data-icon="refresh"></button>
+        </div>
+        <div id="tools-mcp"></div>
+      </div>
+    </section>
     <main>
       <header class="top">
         <button class="icon" id="expand" data-icon="panel" aria-label="打开侧栏" title="打开侧栏"></button>
@@ -70,23 +77,36 @@
         <section id="conversation" aria-label="对话内容"></section>
         <div class="input-area">
           <div id="pet-dock"></div>
+          <section id="clarify" aria-labelledby="clarify-question" inert>
+            <div class="clarify-card">
+              <div class="clarify-heading">
+                <span data-icon="reply"></span>
+                <h2 id="clarify-question" aria-live="polite"></h2>
+                <button type="button" class="icon" aria-controls="clarify-options" id="clarify-toggle"></button>
+              </div>
+              <div id="clarify-options" role="group" aria-labelledby="clarify-question">
+                <div class="clarify-list"></div>
+              </div>
+            </div>
+          </section>
           <form class="composer" id="form">
-            <div id="reference" hidden>
-              <span data-icon="chart"></span><span id="ref-name"></span>
-              <button
-                type="button"
-                class="icon"
-                id="clear-reference"
-                data-icon="close"
-                aria-label="取消引用"
-              ></button>
+            <div id="completions" hidden>
+              <div class="completion-head">
+                <span id="completion-title"></span>
+                <span aria-hidden="true">↑↓ 选择 · Tab 补全</span>
+              </div>
+              <div id="completion-list" role="listbox" aria-labelledby="completion-title"></div>
+              <div id="completion-note" role="status" hidden></div>
             </div>
             <div id="attachments" aria-label="待发送的图片" role="group" hidden></div>
             <textarea
               id="prompt"
               rows="2"
-              placeholder="输入问题，或输入 /help 查看命令"
+              placeholder="今天有什么可以帮您？"
               aria-label="输入问题"
+              aria-autocomplete="list"
+              aria-controls="completion-list"
+              aria-haspopup="listbox"
               maxlength="20000"
             ></textarea>
             <div class="composer-bottom">
@@ -100,16 +120,6 @@
                 title="添加图片，也可粘贴或拖入图片"
                 disabled
               ></button>
-              <button
-                type="button"
-                id="web-toggle"
-                aria-label="按需联网"
-                aria-pressed="false"
-                title="正在读取联网配置"
-                disabled
-              >
-                <span data-icon="globe"></span>
-              </button>
               <div class="picker model-picker" id="model-picker">
                 <button id="model-toggle" type="button" aria-expanded="false" aria-controls="model-panel" disabled>
                   <span id="model"></span>
@@ -123,7 +133,7 @@
                 <div id="effort-panel" class="picker-panel" inert>
                   <span id="effort-preview" aria-hidden="true"></span>
                   <span class="effort-range">
-                    <input id="effort" type="range" min="0" max="3" step="1" value="3" aria-label="推理强度" />
+                    <input id="effort" type="range" min="0" step="1" aria-label="推理强度" />
                     <span class="effort-track" aria-hidden="true">
                       <span id="effort-stops"></span>
                     </span>
@@ -146,11 +156,18 @@
               </div>
             </div>
           </form>
-          <div id="starters" aria-label="试一试">
-            <button data-prompt="请查询今天的天气，给我一些出行建议。所在地是" data-icon="globe">查询天气</button>
-            <button data-prompt="请用一个可交互的图表对比每月储蓄金额和一年后的存款总额。" data-icon="bars">交互图表</button>
-            <button data-prompt="/help" data-icon="page">查看命令</button>
-          </div>
+          <section id="starters" aria-label="大豆种植与科研提问建议">
+            <div id="starter-topics"></div>
+            <div id="starter-panel" role="group" aria-labelledby="starter-title" hidden>
+              <div class="starter-card">
+                <div class="starter-head">
+                  <span id="starter-title"></span>
+                  <button type="button" class="icon" id="starter-close" aria-label="关闭建议" data-icon="close"></button>
+                </div>
+                <div id="starter-questions"></div>
+              </div>
+            </div>
+          </section>
         </div>
       </div>
     </main>

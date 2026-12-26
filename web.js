@@ -1,5 +1,9 @@
-import { el, icon, tool, toast, setupPicker } from './ui.js';
-import { imagePayload, messageImages, setupImages, showDraftImages } from './attachments.js';
+import { el, icon, tool, toast, setupPicker, setupStarters } from './ui.js';
+import { generatedMedia, imagePayload, messageImages, setupImages, showDraftImages } from './attachments.js';
+import { answerText, saveDraft, syncClarification } from './clarification.js';
+import { linkCitations, rememberSources, showSourceFallback } from './citations.js';
+import { activityFor } from './activity.js';
+import { commands, setupCompletions } from './completions.js';
 
 // 链接中的凭据只在当前标签页使用，不进入请求地址或来源头。
 const access = location.hash.slice(1) || sessionStorage.getItem('soyagent02.access') || '';
@@ -7,24 +11,24 @@ if (location.hash) {
   window.history.replaceState(null, '', location.pathname);
   sessionStorage.setItem('soyagent02.access', access);
 }
-let config, mode;
+let config, mode, toolbox;
 const $ = (id) => document.getElementById(id);
 const form = $('form'),
   input = $('prompt'),
+  welcomePlaceholder = input.placeholder,
   conversation = $('conversation');
 const narrow = matchMedia('(max-width:760px)');
 const chats = new Map(),
-  views = new Map(),
-  dirty = new Map();
+  views = new Map();
 let current = null,
-  visualRenderer = null,
   menu = null,
   navigation = 0,
   autoscroll = true,
   creating = null;
 const initialDraft = { images: [] };
 const activeDraft = () => current || initialDraft;
-const md = window.markdownit({ html: false, linkify: false, breaks: true }).disable('image');
+const md = window.markdownit({ html: false, linkify: true, breaks: true }).disable('image');
+md.linkify.set({ fuzzyLink: false, fuzzyEmail: false });
 const renderFence = md.renderer.rules.fence,
   renderIndentedCode = md.renderer.rules.code_block,
   copyIcon = icon('copy').outerHTML;
@@ -47,56 +51,14 @@ md.renderer.rules.link_open = (tokens, i, options, env, self) => {
   tokens[i].attrSet('rel', 'noopener noreferrer');
   return self.renderToken(tokens, i, options);
 };
-md.renderer.rules.table_open = () => '<div class="table-wrap"><table>';
-md.renderer.rules.table_close = () => '</table></div>';
-for (const b of document.querySelectorAll('[data-icon]')) b.prepend(icon(b.dataset.icon));
-
-const webToggle = $('web-toggle');
-let webAccess = { available: false, reason: '正在读取联网配置' };
-let allowWeb = true, lastWebFailed = false;
-try {
-  allowWeb = localStorage.getItem('soyagent02.web') !== 'off';
-} catch {
-  // The switch also works without persistent storage.
-}
-const canUseWeb = () => webAccess.available && navigator.onLine && allowWeb;
-function updateWeb() {
-  const msg = streamingReply(current);
-  const phase = !msg?.pausedAt && msg?.web?.phase;
-  const live = phase === 'web_search' || phase === 'web_fetch';
-  const available = webAccess.available && navigator.onLine;
-  const enabled = available && (msg?.webEnabled ?? allowWeb);
-  let hint = 'Exa 已启用，模型按需搜索或读取网页';
-  if (!webAccess.available) {
-    hint = webAccess.reason;
-  } else if (!navigator.onLine) {
-    hint = '当前设备离线';
-  } else if (!enabled) {
-    hint = current?.busy ? '本轮已关闭联网' : '联网已关闭，点击允许按需搜索和读取网页';
-  } else if (live) {
-    hint = phase === 'web_search' ? '正在通过 Exa 搜索' : '正在通过 Exa 读取网页';
-  } else if (lastWebFailed) {
-    hint = '上次 Exa 请求失败，后续问题仍可重试';
-  }
-  webToggle.disabled = !available || !!current?.busy;
-  webToggle.setAttribute('aria-pressed', String(enabled));
-  webToggle.classList.toggle('live', live && available);
-  webToggle.classList.toggle('failed', !live && enabled && lastWebFailed);
-  const action = available && current?.busy ? '，回答结束后可切换' : enabled ? '，点击关闭' : '';
-  webToggle.title = hint + action;
-  webToggle.setAttribute('aria-label', webToggle.title);
-}
-webToggle.onclick = () => {
-  allowWeb = !allowWeb;
-  try {
-    localStorage.setItem('soyagent02.web', allowWeb ? 'on' : 'off');
-  } catch {
-    // Use the current page's setting.
-  }
-  updateWeb();
+// Keep dollar prices out of KaTeX without touching code or paired math delimiters.
+md.renderer.rules.text = (tokens, i) => {
+  const text = md.utils.escapeHtml(tokens[i].content);
+  if (!text.includes('$')) return text;
+  return text.replace(/\$\$.*?\$\$|\$[^\s$](?:[^$]*?[^\s$])?\$(?!\d)|\$(\d[\d,]*(?:\.\d+)?)/g,
+    (match, price) => price ? '<span>' + match + '</span>' : match);
 };
-window.addEventListener('online', updateWeb);
-window.addEventListener('offline', updateWeb);
+for (const b of document.querySelectorAll('[data-icon]')) b.prepend(icon(b.dataset.icon));
 
 let selectedModel, selectedEffort, chooseModel, chooseEffort;
 function setupEffort(defaultModel) {
@@ -105,7 +67,7 @@ function setupEffort(defaultModel) {
     toggle = $('effort-toggle'),
     panel = $('effort-panel'),
     stops = $('effort-stops'),
-    names = { default: '默认', off: 'Off', low: 'Low', high: 'High', xhigh: 'XHigh', max: 'Max' };
+    names = { off: 'Off', low: 'Low', high: 'High', xhigh: 'XHigh', max: 'Max' };
   const preferences = new Map();
   let pointer = null, levels = [], dots = [], modelId;
   function showSelection() {
@@ -194,11 +156,13 @@ function setupEffort(defaultModel) {
       saved ||= localStorage.getItem('soyagent02.effort.' + modelId);
       if (!saved && modelId === defaultModel) {
         saved = localStorage.getItem('soyagent02.effort');
-        if (saved === 'max') saved = 'xhigh';
+        if (saved === 'max' && levels.includes('xhigh')) saved = 'xhigh';
       }
     } catch {
       // Keep separate preferences in memory when localStorage is unavailable.
     }
+    // Both models previously used High for the old platform-default setting.
+    if (saved === 'default') saved = 'high';
     selectedEffort = levels.includes(saved) ? saved : model.effort;
     preferences.set(modelId, selectedEffort);
     slider.max = levels.length - 1;
@@ -209,9 +173,7 @@ function setupEffort(defaultModel) {
 }
 
 function setupModels(data) {
-  const models = data.models || [{
-    id: data.model, label: data.model, efforts: data.efforts, effort: data.effort,
-  }];
+  const models = data.models;
   const panel = $('model-panel'), toggle = $('model-toggle');
   const configureEffort = setupEffort(data.model);
   const buttons = new Map();
@@ -221,7 +183,7 @@ function setupModels(data) {
   function selectModel(model, persist = false) {
     selectedModel = model.id;
     $('model').textContent = model.label;
-    toggle.title = '选择下条消息使用的模型 · ' + model.id;
+    toggle.title = '选择下条消息使用的模型 · ' + model.label;
     toggle.setAttribute('aria-label', '切换模型，当前 ' + model.label);
     for (const [id, button] of buttons) button.setAttribute('aria-pressed', String(id === model.id));
     configureEffort(model);
@@ -233,11 +195,11 @@ function setupModels(data) {
       }
     }
   }
-  chooseModel = (value) => selectModel(models.find(m => m.id === value), true);
+  chooseModel = (model) => selectModel(model, true);
   for (const model of models) {
     const button = el('button', '', model.label);
     button.type = 'button';
-    button.title = model.id;
+    button.title = model.label;
     button.onclick = () => {
       selectModel(model, true);
       closePicker(true);
@@ -249,19 +211,19 @@ function setupModels(data) {
   try {
     saved = localStorage.getItem('soyagent02.model');
   } catch {
-    // Default to the existing Qwen model.
+    // Use the server preference when browser storage is unavailable.
   }
-  selectModel(models.find((model) => model.id === saved) || models.find((model) => model.id === data.model));
+  const preferred = models.find((model) => model.id === saved);
+  selectModel(preferred || models.find((model) => model.id === data.model), !!saved && !preferred);
 }
 
-async function request(path, data = {}, stream = false, keepalive = false) {
+async function request(path, data = {}, stream = false) {
   let response;
   try {
     response = await fetch(path, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Soybean': access },
       body: JSON.stringify(data),
-      keepalive,
     });
   } catch (_) {
     throw Error('无法连接聊天服务，请确认服务正在运行。');
@@ -286,7 +248,6 @@ function chatData(info) {
     busy: !!info.busy,
     draft: '',
     images: [],
-    ref: null,
     deleted: false,
     stream: false,
   };
@@ -298,14 +259,15 @@ function scrollDown() {
   if (!autoscroll || scrollFrame) return;
   scrollFrame = requestAnimationFrame(() => {
     scrollFrame = 0;
-    if (autoscroll && !document.body.classList.contains('full'))
-      window.scrollTo(0, document.body.scrollHeight);
+    if (autoscroll) window.scrollTo(0, document.body.scrollHeight);
   });
 }
+// Follow the expanding panel only when the reader was already at the bottom.
+new ResizeObserver(scrollDown).observe($('clarify'));
 // Keep the control under the pointer when new UI or prose arrives underneath it.
 for (const type of ['pointerdown', 'keydown', 'input']) {
   conversation.addEventListener(type, (e) => {
-    if (e.target.closest('.iui')) autoscroll = false;
+    if (e.target.closest('.activity')) autoscroll = false;
   });
 }
 window.addEventListener(
@@ -333,16 +295,12 @@ function closeMenu() {
   menu?.remove();
   menu = null;
 }
-function exitFull() {
-  visualRenderer?.exitFull();
-}
 document.addEventListener('pointerdown', (e) => {
   if (!menu?.contains(e.target) && !e.target.closest('.more')) closeMenu();
 });
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape' || document.querySelector('dialog[open]')) return;
   if (menu) closeMenu();
-  else if (document.body.classList.contains('full')) exitFull();
   else if (narrow.matches) drawer(false);
 });
 function history() {
@@ -354,7 +312,9 @@ function history() {
     choose.title = c.title;
     item.classList.toggle('current', c === current);
     item.classList.toggle('busy', c.busy);
-    item.classList.toggle('paused', !!streamingReply(c)?.pausedAt);
+    const reply = streamingReply(c);
+    item.classList.toggle('paused', !!(reply?.pausedAt || reply?.clarification));
+    if (reply?.clarification) choose.title = '等待补充信息 · ' + c.title;
     if (c === current) choose.setAttribute('aria-current', 'page');
     choose.onclick = run(() => openChat(c));
     const more = tool('管理对话 ' + c.title, 'more', () => actions(c, more));
@@ -393,7 +353,7 @@ function editChat(c, remove) {
     name = $('edit-name');
   $('edit-heading').textContent = remove ? '删除对话？' : '重命名对话';
   $('edit-text').textContent = remove
-    ? '将删除“' + c.title + '”和其中的消息、图片、图表与参数。此操作无法撤销。'
+    ? '将删除“' + c.title + '”和其中的消息和图片。此操作无法撤销。'
     : '';
   $('confirm').textContent = remove ? '删除' : '保存';
   $('confirm').classList.toggle('delete', remove);
@@ -408,17 +368,12 @@ function editChat(c, remove) {
       const title = name.value.trim();
       if (!title) throw Error('请输入对话名称。');
       const info = await api('title', { chat: c.id, title });
-      c.title = info.title;
+      Object.assign(c, info);
     } else {
       await api('delete', { chat: c.id });
       c.deleted = true;
       c.images = [];
       chats.delete(c.id);
-      for (const [id, row] of dirty)
-        if (row.c === c) {
-          clearTimeout(row.timer);
-          dirty.delete(id);
-        }
       if (c === current) {
         const next = [...chats.values()].sort((a, b) => b.updated - a.updated)[0];
         activate(null);
@@ -449,15 +404,14 @@ function updatePet() {
   if (pet.parentElement !== home) home.prepend(pet);
   let pose = 'idle';
   if (msg?.pausedAt) pose = 'sleep';
+  else if (msg?.clarification) pose = 'listen';
   else if (msg?.web?.phase === 'web_search' || msg?.web?.phase === 'web_fetch') pose = 'browse';
   else if (msg?.web?.phase === 'reading') pose = 'inspect';
-  else if (msg?.building || msg?.liveUI) pose = 'draw';
   else if (msg?.blocks.length) pose = 'write';
   else if (msg) pose = msg.effort === 'off' ? 'wait' : 'computer';
   else if (current?.busy) pose = 'wait';
   else if (last?.role === 'assistant' && last.status === 'done') pose = 'skate';
   else if (activeDraft().images.length) pose = 'photo';
-  else if (current?.ref) pose = 'inspect';
   else if (input.value) pose = 'listen';
   else if (home === greeting) pose = 'wave';
   companion?.set(pose);
@@ -470,15 +424,15 @@ import('./pet.js').then(({ setupPet }) => {
 });
 
 function updateControls() {
-  updateWeb();
   const msg = streamingReply(current),
     pause = $('pause'),
     paused = !!msg?.pausedAt;
   const active = !!current?.busy && !!selectedEffort && !isQuit();
-  $('send').hidden = active;
+  $('send').hidden = active && !msg?.clarification;
   $('generation-actions').hidden = !active;
   $('send').parentElement.classList.toggle('busy', active);
   pause.disabled = $('stop').disabled = !msg || !!msg.pendingAction;
+  pause.hidden = !!msg?.clarification;
   if (pause.classList.contains('resume') !== paused) {
     pause.classList.toggle('resume', paused);
     pause.replaceChildren(icon(paused ? 'resume' : 'pause'));
@@ -511,31 +465,41 @@ $('pause').onclick = () => controlReply(streamingReply(current)?.pausedAt ? 'res
 $('stop').onclick = () => controlReply('stop');
 
 function updateForm() {
+  const pending = streamingReply(current)?.clarification;
+  if (pending) completions.close();
+  syncClarification(current, pending, updateForm);
   updateControls();
   updatePet();
   const draft = activeDraft();
+  const reply = draft.clarifyDraft;
   showDraftImages(draft, updateForm);
+  if (config?.image_limits) $('add-image').disabled = !!reply;
+  $('attachments').hidden = !draft.images.length || !!reply;
+  input.readOnly = !!reply?.sending;
+  input.maxLength = reply ? 3600 : 20000;
+  input.setAttribute('aria-label', reply ? '补充回答' : '输入问题');
+  $('send').title = reply ? '提交补充，继续回答' : '发送';
+  $('send').setAttribute('aria-label', $('send').title);
   input.style.height = 'auto';
   input.style.height = Math.min(192, input.scrollHeight) + 'px';
-  $('send').disabled = (!!current?.busy && !isQuit()) || (!input.value.trim() && !draft.images.length);
-  $('reference').hidden = !current?.ref;
-  $('ref-name').textContent = current?.ref?.title || '';
-  if (draft.images.length) input.placeholder = '你想了解图片中的什么？';
-  else if (current?.ref) input.placeholder = '继续追问这张图…';
-  else input.placeholder = current?.messages?.length ? '继续提问…' : '输入问题，或输入 /help 查看命令';
+  $('send').disabled = reply ? reply.sending || !answerText(reply)
+    : ((current?.busy || current?.clearing) && !isQuit()) || (!input.value.trim() && !draft.images.length);
+  if (reply?.choice) input.placeholder = '可补充细节，或直接发送所选答案…';
+  else if (reply) input.placeholder = pending.options.length && !reply.collapsed
+    ? '选择上方选项，或直接输入回答…' : '请输入你的回答…';
+  else if (draft.images.length) input.placeholder = '你想了解图片中的什么？';
+  else input.placeholder = current?.messages?.length ? '继续提问…' : welcomePlaceholder;
 }
 function activate(c) {
   if (current !== c) companion?.reset();
-  if (current) current.draft = input.value;
-  exitFull();
+  if (current) saveDraft(current);
+  closeStarters();
+  completions.close();
   closeMenu();
   if (narrow.matches) drawer(false);
   current = c;
-  input.value = c?.draft || '';
-  for (const view of views.values()) {
-    clearTimeout(view.thinkingTimer);
-    for (const dispose of view.disposers) dispose();
-  }
+  input.value = c?.clarifyDraft?.text ?? c?.draft ?? '';
+  for (const view of views.values()) clearTimeout(view.thinkingTimer);
   views.clear();
   conversation.replaceChildren();
   document.body.classList.toggle('talking', !!c?.messages?.length);
@@ -554,7 +518,7 @@ async function openChat(c) {
   const response = await api('open', { chat: c.id });
   if (id !== navigation || c.deleted) return;
   if (!c.messages || (!c.stream && c.busy)) {
-    c.updated = response.chat.updated;
+    Object.assign(c, response.chat);
     c.messages = response.messages;
     c.busy = c.messages.at(-1)?.status === 'streaming';
   }
@@ -568,16 +532,12 @@ function applyCheckpoint(c, next) {
   const view = msg && views.get(msg.id);
   if (!view || msg.id !== next?.id || msg.blocks.length > next.blocks.length) return false;
   const { blocks, ...state } = next;
-  Object.assign(msg, { liveUI: null, web: null, building: '', pausedAt: null }, state);
+  Object.assign(msg, { web: null, pausedAt: null, clarification: null }, state);
   for (let i = 0; i < blocks.length; i++) {
     const block = blocks[i], existing = msg.blocks[i];
     if (!existing) {
       msg.blocks.push(block);
-      addBlock(c, view, block);
-    } else if (block.ui) {
-      const start = existing.ui.length;
-      if (start < block.ui.length) existing.ui.push(...block.ui.slice(start));
-      view.panels.get(block.id)?.sync(msg.liveUI === block.id);
+      addBlock(view, block);
     } else if (block.type === 'text' && existing.text !== block.text) {
       existing.text = block.text;
       drawText(view.text, block.text, view.sources);
@@ -613,13 +573,37 @@ async function poll(c) {
     c.polling = false;
   }
 }
+async function clearChat(c) {
+  if (!c?.messages?.length) return toast('当前对话没有记录');
+  if (c.clearing) return;
+  c.clearing = true;
+  updateForm();
+  try {
+    await api('clear', { chat: c.id });
+    c.messages = [];
+    if (current === c) {
+      activate(c);
+      input.focus();
+      toast('已清空当前对话记录');
+    }
+  } finally {
+    c.clearing = false;
+    if (current === c) updateForm();
+  }
+}
 async function newChat() {
   if (creating) return creating;
   const id = ++navigation;
+  if (current?.messages?.length === 0 && !current.busy && !current.manual && current.title === '新对话') {
+    if (narrow.matches) drawer(false);
+    input.focus();
+    return current;
+  }
   creating = api('new')
     .then((info) => {
-      const c = chatData(info);
-      c.messages = [];
+      // Reuse the local draft and attachments when the server selects an existing chat.
+      const c = chats.get(info.id) ?? chatData(info);
+      c.messages ??= [];
       if (navigation === id) {
         if (!current) {
           c.draft = input.value;
@@ -635,168 +619,18 @@ async function newChat() {
   return creating;
 }
 $('new').onclick = $('new-mobile').onclick = run(newChat);
-$('clear-reference').onclick = () => {
-  if (current) current.ref = null;
-  updateForm();
-  input.focus();
-};
 input.addEventListener('input', updateForm);
+const completions = setupCompletions(input, () => ({
+  config, disabled: !!current?.clarifyDraft,
+}), (prefix, images) => api('files', { prefix, images }));
 input.addEventListener('keydown', (e) => {
-  if (e.key === 'Tab' && /^\/q(?:u(?:i(?:t)?)?)?$/i.test(input.value)) {
-    e.preventDefault();
-    input.value = '/quit';
-    updateForm();
-    return;
-  }
+  if (completions.handleKey(e)) return;
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
     e.preventDefault();
     if (!$('send').disabled) form.requestSubmit();
   }
 });
-for (const b of $('starters').querySelectorAll('[data-prompt]')) {
-  b.onclick = () => {
-    input.value = b.dataset.prompt;
-    updateForm();
-    input.focus();
-  };
-}
-
-// Coalesce slider events. Serialize writes for each visual to prevent an older value winning.
-function saveIndicator() {
-  const failed = [...dirty.values()].some((r) => r.failed);
-  $('storage').classList.toggle('problem', failed);
-  $('saved').textContent = failed ? '有参数尚未保存' : dirty.size ? '正在保存…' : '保存在服务端';
-}
-async function flush(row, leaving = false) {
-  clearTimeout(row.timer);
-  const id = row.b.id;
-  if (row.c.deleted || !dirty.has(id) || (row.active && !leaving)) return;
-  row.active = true;
-  const state = row.b.state;
-  try {
-    await request('/api/state', { chat: row.c.id, visual: id, state }, false, leaving);
-    if (state === row.b.state) dirty.delete(id);
-    row.failed = false;
-  } catch (e) {
-    if (!row.c.deleted) {
-      row.failed = true;
-      toast('参数未保存。' + e.message);
-    }
-  } finally {
-    row.active = false;
-    saveIndicator();
-    if (!row.c.deleted && state !== row.b.state && !leaving) flush(row);
-  }
-}
-function persist(c, b, state) {
-  if (c.deleted || JSON.stringify(b.state) === JSON.stringify(state)) return;
-  b.state = state;
-  const row = dirty.get(b.id) || { b, c };
-  dirty.set(b.id, row);
-  clearTimeout(row.timer);
-  row.timer = setTimeout(() => flush(row), 120);
-  saveIndicator();
-}
-window.addEventListener('pagehide', () => {
-  for (const row of dirty.values()) flush(row, true);
-});
-window.addEventListener('online', () => {
-  for (const row of dirty.values()) flush(row);
-});
-function visualActions(c) {
-  return {
-    resize: scrollDown,
-    refer(block) {
-      c.ref = block;
-      updateForm();
-      input.focus();
-    },
-    ask: run(async (prompt, block) => {
-      if (c.busy) {
-        toast('请等待此对话的回答完成。');
-        return;
-      }
-      await send(c, prompt, block);
-    }),
-    update: (block, state) => persist(c, block, state),
-  };
-}
-function rememberSources(view, items) {
-  for (const { id, source, title } of items) {
-    if (!Number.isSafeInteger(id) || id < 1 || view.sources.has(id)) continue;
-    let url;
-    try {
-      url = new URL(source);
-    } catch {
-      continue;
-    }
-    if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) continue;
-    view.sources.set(id, { id, url, title: title || url.hostname });
-  }
-}
-
-function citationLink({ id, url, title }) {
-  const link = el('a', 'citation', String(id));
-  link.href = url.href;
-  link.target = '_blank';
-  link.rel = 'noopener noreferrer';
-  link.title = title === url.hostname ? title : title + ' · ' + url.hostname;
-  link.setAttribute('aria-label', '来源 ' + id + '，' + link.title + '，在新标签页打开');
-  return link;
-}
-
-function linkCitations(div, sources) {
-  if (!sources.size) return;
-  // A model may wrap a reference number in a Markdown link. Never use its URL as a citation.
-  for (const link of div.querySelectorAll('a')) {
-    const number = link.textContent.trim().match(/^(?:【(\d{1,2})】|\[(\d{1,2})\]|(\d{1,2}))$/);
-    if (!number) continue;
-    const source = sources.get(Number(number[1] || number[2] || number[3]));
-    if (source) link.replaceWith(citationLink(source));
-    else link.replaceWith(link.textContent);
-  }
-  // Operate on text nodes after Markdown and math rendering. Never replace inside HTML attributes.
-  const walker = document.createTreeWalker(div, NodeFilter.SHOW_TEXT);
-  const nodes = [];
-  while (walker.nextNode()) {
-    const node = walker.currentNode;
-    if (/[【\[]/.test(node.data) && !node.parentElement.closest('a, code, pre, math, .katex')) {
-      nodes.push(node);
-    }
-  }
-  const pattern = /【\s*(\d{1,2}(?:\s*[,，、]\s*\d{1,2})*)\s*】|\[(\d{1,2})\](?!\()/g;
-  for (const node of nodes) {
-    const fragment = document.createDocumentFragment();
-    let start = 0;
-    for (const match of node.data.matchAll(pattern)) {
-      const ids = (match[1] || match[2]).split(/[,，、]/).map(Number);
-      if (match[2] && (!sources.has(ids[0]) || /[\w$]/.test(node.data[match.index - 1] || ''))) continue;
-      fragment.append(node.data.slice(start, match.index));
-      for (const id of new Set(ids)) {
-        const source = sources.get(id);
-        if (source) fragment.append(citationLink(source));
-      }
-      start = match.index + match[0].length;
-    }
-    if (start) {
-      fragment.append(node.data.slice(start));
-      node.replaceWith(fragment);
-    }
-  }
-}
-
-function showSourceFallback(view) {
-  // If no claim was annotated, label these as retrieved pages, not evidence for a specific sentence.
-  if (!view.node.isConnected || view.node.querySelector('.citation')) return;
-  const row = el('div', 'source-list', '检索来源');
-  for (const source of view.sources.values()) {
-    const link = citationLink(source);
-    if (view.sources.size <= 3) link.append(el('bdi', '', source.url.hostname));
-    row.append(link);
-  }
-  view.node.append(row);
-  scrollDown();
-}
+let closeStarters;
 
 const highlightTimers = new WeakMap(), copyTimers = new WeakMap();
 function scheduleHighlight(div) {
@@ -867,9 +701,28 @@ conversation.addEventListener('click', async (event) => {
     toast('无法复制代码，请手动选择后复制。');
   }
 });
+// Keep old Markdown data readable as plain lists, including inline links and code.
+function renderMarkdown(text) {
+  const template = document.createElement('template');
+  template.innerHTML = md.render(text);
+  for (const table of template.content.querySelectorAll('table')) {
+    const heading = el('strong'), list = el('ul');
+    for (const row of table.rows) {
+      const line = row.rowIndex === 0 ? heading : el('li');
+      for (const cell of row.cells) {
+        if (cell.cellIndex) line.append(' · ');
+        if (cell.hasChildNodes()) line.append(...cell.childNodes);
+        else line.append('—');
+      }
+      if (line !== heading) list.append(line);
+    }
+    table.replaceWith(heading, list);
+  }
+  return template.content;
+}
 function drawText(div, text, sources) {
   // Raw HTML stays escaped in Markdown. Math is local, untrusted and rendered as MathML.
-  div.innerHTML = md.render(text);
+  div.replaceChildren(renderMarkdown(text));
   if (text.includes('$') && window.renderMathInElement) {
     renderMathInElement(div, {
       delimiters: [
@@ -886,9 +739,10 @@ function drawText(div, text, sources) {
   linkCitations(div, sources);
   scheduleHighlight(div);
 }
-function addBlock(c, view, b) {
-  if (b.type === 'tool') {
-    view.node.append(el('div', 'tool-log' + (b.failed ? ' failed' : ''), b.label));
+function addBlock(view, b) {
+  if (['text', 'archive', 'media'].includes(b.type)) view.activity?.finish();
+  if (b.type === 'tool' || b.type === 'clarified') {
+    activityFor(view).add(b);
   } else if (b.type === 'sources') {
     rememberSources(view, b.items);
   } else if (b.type === 'text') {
@@ -896,24 +750,10 @@ function addBlock(c, view, b) {
     drawText(text, b.text, view.sources);
     view.text = text;
     view.node.append(text);
-  } else if (b.type === 'visual') {
-    // Reserve the inline slot so later text stays below it while the module loads.
-    const slot = document.createComment('visual');
-    view.node.append(slot);
-    view.text = null;
-    import('./visual.js')
-      .then((renderer) => {
-        if (!slot.isConnected) return;
-        visualRenderer = renderer;
-        const panel = renderer.mountVisual(b, visualActions(c), view.msg.liveUI === b.id);
-        if (b.ui) view.panels.set(b.id, panel);
-        view.disposers.push(panel.dispose);
-        slot.replaceWith(panel.node);
-        scrollDown();
-      })
-      .catch(() => {
-        if (slot.isConnected) slot.replaceWith(el('div', 'problem-box', '图表加载失败，请刷新页面。'));
-      });
+  } else if (b.type === 'media') {
+    view.node.append(generatedMedia(view.chat, b, scrollDown));
+  } else if (b.type === 'archive') {
+    view.node.append(el('div', 'reply-note', '历史图表 · ' + b.title));
   }
 }
 function thinkingTime(c, view, msg) {
@@ -949,50 +789,40 @@ function webStatus(c, view, msg) {
   return wait;
 }
 function status(c, msg, view) {
-  if (msg.status !== 'streaming' && msg.liveUI) {
-    view.panels.get(msg.liveUI)?.sync(false);
-    msg.liveUI = null;
-  }
-  if (
-    view.status &&
-    !msg.pausedAt &&
-    msg.building &&
-    msg.status === 'streaming' &&
-    view.status.classList.contains('building')
-  ) {
-    if (msg.progress)
-      view.status.querySelector('small').textContent =
-        '生成中 · ' + msg.progress.toLocaleString('zh-CN') + ' 字符';
-    return;
-  }
+  if (msg.status !== 'streaming') view.activity?.finish();
   if (view.status) {
     clearTimeout(view.thinkingTimer);
     view.status.remove();
     view.status = null;
   }
-  if (msg.status === 'streaming' && msg.pausedAt) {
-    const note = el('div', 'reply-note', '已暂停');
-    if ((!view.text || msg.web) && !msg.building) note.append(thinkingTime(c, view, msg));
+  if (msg.status === 'streaming' && msg.clarification) {
+    const note = el('div', 'reply-note', '等待你补充信息');
     view.node.append(note);
     view.status = note;
+  } else if (msg.status === 'streaming' && msg.pausedAt) {
+    const note = el('div', 'reply-note', '已暂停');
+    if (!view.text || msg.web) note.append(thinkingTime(c, view, msg));
+    view.node.append(note);
+    view.status = note;
+  } else if (msg.status === 'streaming' && (msg.web?.name || view.activity?.working)) {
+    const activity = activityFor(view);
+    activity.refresh(msg.web);
+    const live = el('div', 'activity-live');
+    live.append(thinkingTime(c, view, msg));
+    activity.head.prepend(live);
+    view.status = live;
   } else if (msg.status === 'streaming' && msg.web) {
     view.status = webStatus(c, view, msg);
     view.node.append(view.status);
-  } else if (msg.status === 'streaming' && (msg.building || !msg.blocks.some(b => b.type !== 'tool'))) {
-    const wait = el(
-      'div', msg.building ? 'wait building' : 'wait',
-      msg.building ? '正在绘制 · ' + msg.building : msg.effort === 'off' ? '等待回答…' : '思考中...',
-    );
-    if (msg.building) {
-      const progress = msg.progress ? ' · ' + msg.progress.toLocaleString('zh-CN') + ' 字符' : '';
-      wait.append(el('small', '', '生成中' + progress));
-    } else wait.append(thinkingTime(c, view, msg));
+  } else if (msg.status === 'streaming' && !msg.blocks.some(b => b.type === 'text' || b.type === 'media')) {
+    const wait = el('div', 'wait', msg.effort === 'off' ? '等待回答…' : '思考中...');
+    wait.append(thinkingTime(c, view, msg));
     view.node.append(wait);
     view.status = wait;
   } else if (msg.status === 'done' && view.sources.size) {
     // Allow the final scheduled text update to finish before deciding whether a list is needed.
-    if (view.scheduled) requestAnimationFrame(() => showSourceFallback(view));
-    else showSourceFallback(view);
+    if (view.scheduled) requestAnimationFrame(() => showSourceFallback(view, scrollDown));
+    else showSourceFallback(view, scrollDown);
   } else if (msg.status === 'error' || msg.status === 'stopped') {
     const stopped = msg.status === 'stopped';
     const warning = stopped
@@ -1003,16 +833,13 @@ function status(c, msg, view) {
       const original = c.messages[c.messages.indexOf(msg) - 1];
       if (original?.role !== 'user') return;
       const { text, images } = userContent(original);
-      await send(c, text, findVisual(c, original.target), { images });
+      await send(c, text, { images });
     });
     warning.append(retry);
     view.node.append(warning);
     view.status = warning;
   }
-  if (msg === c.messages.at(-1)) {
-    updatePet();
-    updateWeb();
-  }
+  if (msg === c.messages.at(-1)) updatePet();
 }
 function userContent(msg) {
   return {
@@ -1022,11 +849,10 @@ function userContent(msg) {
 }
 function render(c, msg) {
   const node = el('article', 'message ' + msg.role);
-  const view = { node, msg, disposers: [], sources: new Map(), panels: new Map() };
+  const view = { node, msg, chat: c.id, sources: new Map() };
   views.set(msg.id, view);
   conversation.append(node);
   if (msg.role === 'user') {
-    if (msg.target_title) node.append(el('small', '', '↳ ' + msg.target_title));
     const { text, images } = userContent(msg);
     if (images.length) {
       const row = messageImages(c.id, images);
@@ -1035,13 +861,9 @@ function render(c, msg) {
     }
     if (text) node.append(el('div', 'user-text', text));
   } else {
-    for (const b of msg.blocks) addBlock(c, view, b);
+    for (const b of msg.blocks) addBlock(view, b);
     status(c, msg, view);
   }
-}
-function findVisual(c, id) {
-  if (!id) return null;
-  return c.messages.flatMap((m) => m.blocks).find((b) => b.type === 'visual' && b.id === id);
 }
 async function* events(response) {
   const reader = response.body.getReader(),
@@ -1061,8 +883,8 @@ async function* events(response) {
     reader.releaseLock();
   }
 }
-async function send(c, prompt, target, { typed = false, images = [] } = {}) {
-  if (c.busy || c.deleted) return;
+async function send(c, prompt, { typed = false, images = [] } = {}) {
+  if (c.busy || c.clearing || c.deleted) return;
   c.stream = c.busy = true;
   history();
   updateForm();
@@ -1070,8 +892,8 @@ async function send(c, prompt, target, { typed = false, images = [] } = {}) {
     ended = false;
   try {
     const payload = {
-      chat: c.id, prompt, target: target?.id, state: target?.state,
-      model: selectedModel, effort: selectedEffort, mode, web: canUseWeb(),
+      chat: c.id, prompt,
+      model: selectedModel, effort: selectedEffort, mode,
     };
     if (images.length) payload.images = await Promise.all(images.map(imagePayload));
     if (c.deleted) return;
@@ -1087,7 +909,6 @@ async function send(c, prompt, target, { typed = false, images = [] } = {}) {
           if (c === current && input.value.trim() === prompt) input.value = '';
           if (c.draft.trim() === prompt) c.draft = '';
           if (images.length) c.images = c.images.filter((file) => !images.includes(file));
-          if (c.ref === target) c.ref = null;
         }
         if (current === c) {
           document.body.classList.add('talking');
@@ -1102,23 +923,16 @@ async function send(c, prompt, target, { typed = false, images = [] } = {}) {
       }
       if (!msg) throw Error('未收到消息编号。');
       const view = views.get(msg.id);
-      if (e.type === 'text' || e.type === 'building' || e.type === 'visual') msg.web = null;
+      if (e.type === 'text') msg.web = null;
       if (e.type === 'control') {
         msg.pausedAt = e.pausedAt;
         msg.pausedMs = e.pausedMs;
+        msg.clarification = e.clarification;
         msg.web = e.web;
-        if (current === c) updateControls();
+        if (current === c) updateForm();
         history();
       } else if (e.type === 'web') {
         msg.web = e.web;
-        msg.building = '';
-        if (e.web.phase === 'failed') lastWebFailed = true;
-        if (e.web.phase === 'reading' || e.web.phase === 'empty') lastWebFailed = false;
-      } else if (e.type === 'building') {
-        msg.building = e.title;
-        msg.progress = 0;
-      } else if (e.type === 'progress') {
-        msg.progress = e.size;
       } else if (e.type === 'text') {
         const tail = msg.blocks.at(-1);
         if (tail?.type === 'text') {
@@ -1134,28 +948,15 @@ async function send(c, prompt, target, { typed = false, images = [] } = {}) {
           }
         } else {
           msg.blocks.push(e);
-          if (view) addBlock(c, view, e);
+          if (view) addBlock(view, e);
         }
-      } else if (e.type === 'ui_delta' || e.type === 'ui_end') {
-        const block = msg.blocks.at(-1);
-        if (block?.id !== e.id || !block.ui) throw Error('界面内容顺序错误。');
-        if (e.type === 'ui_delta') {
-          block.ui.push(...e.nodes);
-          view?.panels.get(e.id)?.sync(true);
-          continue;
-        }
-        msg.liveUI = null;
-        view?.panels.get(e.id)?.sync(false);
-      } else if (e.type === 'tool' || e.type === 'visual' || e.type === 'sources') {
-        if (e.type === 'visual') {
-          msg.building = '';
-          if (e.ui) msg.liveUI = e.id;
-        }
+      } else if (['tool', 'sources', 'clarified', 'media'].includes(e.type)) {
         msg.blocks.push(e);
-        if (view) addBlock(c, view, e);
+        if (view) addBlock(view, e);
       } else if (e.type === 'done' || e.type === 'error' || e.type === 'stopped') {
         ended = true;
         msg.status = e.type;
+        msg.clarification = null;
         msg.error = e.error;
       }
       if (view) {
@@ -1206,7 +1007,7 @@ async function watchShutdown() {
     try {
       if ((await api('watch')).closed) closePage();
     } catch {
-      if (!closed) $('saved').textContent = '聊天服务已断开';
+      if (!closed) $('connection-notice').textContent = '聊天服务已断开';
       return;
     }
   }
@@ -1218,7 +1019,8 @@ async function command(question) {
     closePage();
     return;
   }
-  if (name === '/clear') return newChat();
+  if (name === '/clear') return clearChat(current);
+  if (name === '/tools' && toolbox) return toolbox.open();
   if (name === '/mode') {
     if (value && (!Object.hasOwn(config.modes, value) || extra.length)) throw Error('此设备不支持该权限模式。');
     mode = value || mode;
@@ -1227,20 +1029,21 @@ async function command(question) {
   }
   if (name === '/model' || name === '/effort') {
     const model = config.models.find(m => m.id === selectedModel);
-    const choices = name === '/model' ? config.models.map(m => m.id) : model.efforts;
+    const choices = name === '/model' ? config.models.map(m => m.label) : model.efforts;
     if (!value) return toast(name + ' ' + choices.join(' | '));
-    if (extra.length || !choices.includes(value)) throw Error('可选值为 ' + choices.join(' | '));
-    if (name === '/model') chooseModel(value);
-    else chooseEffort(value);
-    toast(selectedModel + ' · ' + selectedEffort);
+    const selection = name === '/model'
+      ? config.models.find(m => m.id === value || m.label.toLowerCase() === value)
+      : model.efforts.find(level => level === value);
+    if (extra.length || !selection) throw Error('可选值为 ' + choices.join(' | '));
+    if (name === '/model') chooseModel(selection);
+    else chooseEffort(selection);
+    toast($('model').textContent + ' · ' + $('effort-value').textContent);
     return;
   }
   const lines = name === '/tools'
-    ? Object.entries(config.tools[mode]).filter(([k]) => canUseWeb() || !k.startsWith('Exa')).map(([k,v]) => k + ' · ' + v.join(', '))
-    : ['/help   查看命令', '/tools   查看工具', '/model   切换模型', '/effort   调整推理强度',
-       '/mode   ' + Object.keys(config.modes).join(' | ') + '（当前 ' + config.modes[mode] + '）',
-       ...(config.local ? ['/image   读取图片路径，也可用 @路径 附加文件'] : []),
-       '/clear   新建对话', '/quit   关闭页面并停止整个服务'];
+    ? Object.entries(config.tools[mode]).map(([k,v]) => k + ' · ' + v.join(', '))
+    : commands(config).map(([key, label]) => key + '   ' + label + (key === '/mode' ? '（当前 ' + config.modes[mode] + '）' : ''));
+  if (name !== '/tools' && config.local) lines.push('@文件   引用工作目录中的文件或目录');
   const dialog = $('edit');
   dialog.onclose = null;
   $('edit-heading').textContent = name === '/tools' ? '可用工具' : '命令';
@@ -1260,7 +1063,25 @@ async function command(question) {
 }
 form.addEventListener('submit', (e) => {
   e.preventDefault();
+  completions.close();
   const question = input.value.trim();
+  const c = current, reply = c?.clarifyDraft;
+  if (c?.busy && question.toLowerCase() === '/clear') return toast('请先停止当前回答，再清空对话记录。');
+  if (reply && !isQuit()) {
+    const answer = answerText(reply);
+    if (!answer || reply.sending) return;
+    reply.sending = true;
+    updateForm();
+    api('control', { chat: c.id, message: streamingReply(c).id, action: 'clarify', id: reply.id, answer })
+      .catch((error) => {
+        reply.sending = false;
+        if (current === c && c.clarifyDraft === reply) {
+          updateForm();
+          toast(error.message);
+        }
+      });
+    return;
+  }
   if (isQuit() || (config && /^(?:\/|\/help|\/tools|\/clear|\/(?:mode|model|effort)(?:\s+.*)?)$/i.test(question))) {
     input.value = '';
     updateForm();
@@ -1272,16 +1093,27 @@ form.addEventListener('submit', (e) => {
   run(async () => {
     const c = current || (await newChat());
     if (!current || current !== c) return;
-    await send(c, question, c.ref, { typed: true, images });
+    await send(c, question, { typed: true, images });
   })();
 });
 async function start() {
   const data = config = await api('index');
+  closeStarters = setupStarters(input, updateForm, data);
   mode = data.mode;
   watchShutdown();
-  webAccess = data.web || { available: false, reason: '重启聊天服务后可使用联网功能' };
-  updateWeb();
-  if (data.efforts) setupModels(data);
+  if (data.mcp) {
+    try {
+      const { setupToolbox } = await import('./toolbox.js');
+      toolbox = setupToolbox(data, () => mode, () => api('mcp'));
+    } catch {
+      $('tools-toggle').disabled = false;
+      $('tools-toggle').onclick = () => command('/tools');
+    }
+  } else {
+    $('tools-toggle').disabled = false;
+    $('tools-toggle').onclick = () => toast('请重启网页服务以查看工具与 MCP 状态。');
+  }
+  if (data.models) setupModels(data);
   else toast('请重启聊天服务以启用推理滑条和生成控制。');
   for (const info of data.chats) chatData(info);
   const active = chats.get(data.selected);
@@ -1291,8 +1123,6 @@ async function start() {
   for (const c of chats.values()) if (c.busy) poll(c);
 }
 start().catch((e) => {
-  webAccess = { available: false, reason: '聊天服务未连接' };
-  updateWeb();
   toast(e.message);
-  $('saved').textContent = '聊天服务未连接';
+  $('connection-notice').textContent = '聊天服务未连接';
 });

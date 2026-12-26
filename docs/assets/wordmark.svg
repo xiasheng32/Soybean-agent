@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 146 17" fill="#18382b" fill-rule="evenodd">
+  <title>Soybean agent</title>
+  <defs>
+    <path id="a" d="M1 3h8v1h1v9H2v-1H1v-1H0V8h1V7h1V6h5V5H1zM3 8v3h4V8z"/>
+    <path id="e" d="M2 3h6v1h1v1h1v4H3v1h1v1h5v2H2v-1H1v-1H0V5h1V4h1zM3 7h4V5H3z"/>
+    <path id="n" d="M0 3h3v1h1V3h4v1h1v1h1v8H7V6H6V5H4v1H3v7H0z"/>
+  </defs>
+  <path d="M2 0h7v1h1v2H4v1H3v1h1v1h5v1h1v1h1v3h-1v1H9v1H1v-1H0v-2h7V9h1V8H2V7H1V6H0V2h1V1h1z"/>
+  <path transform="translate(13)" d="M2 3h6v1h1v1h1v6H9v1H8v1H2v-1H1v-1H0V5h1V4h1zM3 6v4h1v1h2v-1h1V6H6V5H4v1z"/>
+  <path transform="translate(25)" d="M0 3h3v7h1v1h3V3h3v12H9v1H8v1H1v-2h5v-1h1v-1H2v-1H1v-1H0z"/>
+  <path transform="translate(37)" d="M0 0h3v4h1V3h4v1h1v1h1v6H9v1H8v1H0zM3 6v5h3v-1h1V6H6V5H4v1z"/>
+  <use href="#e" x="49"/>
+  <use href="#a" x="61"/>
+  <use href="#n" x="73"/>
+  <use href="#a" x="91"/>
+  <path transform="translate(103)" d="M2 3h8v12H9v1H8v1H1v-2h5v-1h1v-1H2v-1H1v-1H0V5h1V4h1zM3 6v4h1v1h3V5H4v1z"/>
+  <use href="#e" x="115"/>
+  <use href="#n" x="127"/>
+  <path transform="translate(138)" d="M2 1h3v2h3v2H5v5h1v1h2v2H4v-1H3v-1H2V5H0V3h2z"/>
+</svg>

@@ -1,11 +1,12 @@
 """本地网页的静态文件白名单和图片校验。"""
 import base64
 import io
+import re
 
-from .chat_store import MAX_IMAGE_BYTES, MAX_IMAGE_EDGE, MAX_IMAGES, RequestError
+from .chat_store import MAX_IMAGE_BYTES, MAX_IMAGE_EDGE, MAX_IMAGES, RequestError, field
 
 IMAGE_FORMATS = {"JPEG": "image/jpeg", "PNG": "image/png", "WEBP": "image/webp", "GIF": "image/gif"}
-# Allow for base64 padding, file names, the prompt and any selected visual state.
+# Allow for base64 padding, file names and the prompt.
 MAX_CHAT_BYTES = 4 * ((MAX_IMAGE_BYTES + 2) // 3) + 256 * 1024
 FILES = {
     "/assets/soybean.png": ("../docs/assets/soybean.png", "image/png"),
@@ -14,27 +15,21 @@ FILES = {
     "/chat.css": ("chat.css", "text/css"),
     "/pet.js": ("../docs/assets/pet.js", "text/javascript"),
     "/attachments.js": ("attachments.js", "text/javascript"),
+    "/completions.js": ("completions.js", "text/javascript"),
+    "/activity.js": ("activity.js", "text/javascript"),
+    "/toolbox.js": ("toolbox.js", "text/javascript"),
+    "/clarification.js": ("clarification.js", "text/javascript"),
+    "/citations.js": ("citations.js", "text/javascript"),
     "/ui.js": ("ui.js", "text/javascript"),
-    "/visual.js": ("visual.js", "text/javascript"),
-    "/ui-runtime.js": ("ui-runtime.js", "text/javascript"),
-    "/ui-runtime.css": ("ui-runtime.css", "text/css"),
-    "/snapshot.js": ("snapshot.js", "text/javascript"),
-    "/jsep.js": ("vendor/jsep.min.js", "text/javascript"),
     "/markdown-it.js": ("vendor/markdown-it.min.js", "text/javascript"),
     "/highlight.js": ("vendor/highlight.min.js", "text/javascript"),
     "/katex.js": ("vendor/katex.min.js", "text/javascript"),
     "/auto-render.js": ("vendor/auto-render.min.js", "text/javascript"),
-    "/frame.html": ("frame.html", "text/html"),
 }
 PAGE_CSP = (
     "default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; "
-    "frame-ancestors 'none'; frame-src 'self'; img-src 'self' data: blob:; "
-    "style-src 'self' 'unsafe-inline'; script-src 'self'"
-)
-FRAME_CSP = (
-    "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
-    "img-src data: blob:; base-uri 'none'; form-action 'none'; frame-src 'none'; "
-    "connect-src 'none'; object-src 'none'"
+    "frame-ancestors 'none'; frame-src 'none'; img-src 'self' data: blob:; "
+    "connect-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'"
 )
 
 

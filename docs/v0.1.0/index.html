@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#b3e5fb">
+  <meta name="robots" content="noindex">
+  <title>Soybean agent v0.1.0 · 浏览器和终端里的 AI 助手</title>
+  <meta name="description" content="认识 Soybean agent 和小豆芽。看看它如何读取本地文档、生成交互图表、在终端调用工具，再把它装到自己的电脑上。">
+  <meta property="og:title" content="Soybean agent · 浏览器和终端里的 AI 助手">
+  <meta property="og:description" content="读文档、做图表、写代码。通过四张实机截图认识小豆芽。">
+  <meta property="og:image" content="https://xiasheng32.github.io/Soybean-agent/v0.1.0/shots/chart.png">
+  <meta property="og:url" content="https://xiasheng32.github.io/Soybean-agent/v0.1.0/">
+  <meta property="og:locale" content="zh_CN">
+  <link rel="canonical" href="https://xiasheng32.github.io/Soybean-agent/v0.1.0/">
+  <link rel="icon" type="image/png" sizes="32x32" href="assets/soybean-32.png">
+  <link rel="apple-touch-icon" href="assets/soybean.png">
+  <link rel="preload" as="font" type="font/woff2" href="assets/JetBrainsMono.woff2" crossorigin>
+  <link rel="stylesheet" href="style.css?v=skate">
+  <script type="module" src="main.js?v=skate"></script>
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="github" viewBox="0 0 24 24">
+      <path fill="currentColor" stroke="none" d="M12 .7a11.6 11.6 0 0 0-3.67 22.61c.58.11.79-.25.79-.56v-2.17c-3.23.7-3.91-1.37-3.91-1.37-.53-1.34-1.29-1.7-1.29-1.7-1.05-.72.08-.71.08-.71 1.17.08 1.78 1.2 1.78 1.2 1.04 1.77 2.72 1.26 3.39.96.1-.75.41-1.26.74-1.55-2.58-.29-5.29-1.29-5.29-5.73 0-1.27.45-2.31 1.2-3.12-.12-.3-.52-1.48.11-3.08 0 0 .98-.31 3.19 1.19a11.04 11.04 0 0 1 5.81 0c2.21-1.5 3.19-1.19 3.19-1.19.63 1.6.23 2.78.11 3.08.75.81 1.2 1.85 1.2 3.12 0 4.46-2.72 5.43-5.31 5.72.42.36.79 1.07.79 2.16v3.19c0 .31.21.68.8.56A11.6 11.6 0 0 0 12 .7Z"/>
+    </symbol>
+    <symbol id="out" viewBox="0 0 24 24"><path d="M6 18 18 6M6 6h12v12"/></symbol>
+    <symbol id="down" viewBox="0 0 24 24"><path d="M12 4v16m-7-7 7 7 7-7"/></symbol>
+    <symbol id="shell" viewBox="0 0 24 24"><path d="m4 5 7 7-7 7m9 0h8"/></symbol>
+    <symbol id="left" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+    <symbol id="expand" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></symbol>
+    <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V3H5a2 2 0 0 0-2 2v10h2"/></symbol>
+    <symbol id="tick" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+    <symbol id="chart" viewBox="0 0 24 24"><path d="M4 4v16h16M9 15v-4m5 4V5m5 10V8"/></symbol>
+    <symbol id="file" viewBox="0 0 24 24"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8Zm0 0v5h5M9 12h6m-6 4h4"/></symbol>
+    <symbol id="model" viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5ZM2 12l10 5 10-5M2 17l10 5 10-5"/></symbol>
+    <symbol id="spark" viewBox="0 0 11 13">
+      <path fill="#ffb82f" d="M5 0h1v3h1v1h1v1h3v2H8v1H7v1H6v4H5v-3H4V9H3V8H2V7H0V5h3V4h1V3h1Z"/>
+      <path fill="#fff0a1" d="M5 2h1v3h1v1h2v1H6v2H5V7H3V6h1V5h1Z"/>
+    </symbol>
+  </svg>
+  <a class="skip" href="#preview">跳到产品预览</a>
+  <header id="head">
+    <div class="bar">
+      <a class="brand" href="#top"><img src="assets/soybean.png" width="39" height="39" alt="">Soybean agent</a>
+      <nav id="links" aria-label="页面导航">
+        <a href="#preview">实机预览</a>
+        <a href="#tools">工具与权限</a>
+        <a href="#start">快速开始</a>
+      </nav>
+      <a href="https://github.com/xiasheng32/Soybean-agent" class="repo" target="_blank" rel="noopener" aria-label="在 GitHub 上查看仓库">
+        <svg class="icon"><use href="#github"/></svg><span>GitHub</span><svg class="icon"><use href="#out"/></svg>
+      </a>
+      <button class="menu round" aria-label="展开导航" aria-controls="links" aria-expanded="false">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M4 8h16M4 16h16"/></svg>
+      </button>
+    </div>
+  </header>
+  <main>
+    <section id="top" class="hero" aria-labelledby="title">
+      <picture class="meadow">
+        <source media="(max-width: 600px), (max-aspect-ratio: 9/10)" srcset="assets/meadow-mobile.webp">
+        <img src="assets/meadow.webp" alt="" fetchpriority="high">
+      </picture>
+
+      <div class="intro">
+        <a class="version" href="../">
+          <i></i>v0.1.0 · 返回新版官网<svg class="icon"><use href="#out"/></svg>
+        </a>
+        <h1 id="title">Soybean agent</h1>
+        <p>浏览器和终端里的 AI 助手，<br>陪你读文档、做图表、写代码。</p>
+        <div class="actions">
+          <a class="button primary" href="#start"><svg class="icon"><use href="#shell"/></svg>快速开始</a>
+          <a class="button secondary" href="#preview">实机预览<svg class="icon"><use href="#down"/></svg></a>
+        </div>
+      </div>
+
+      <div class="breeze" aria-hidden="true">
+        <i></i><i></i><i></i><i></i><i></i>
+      </div>
+      <div class="stage">
+        <div class="shadow"></div>
+        <button class="pet" id="sprout" aria-label="和小豆芽互动，切换动作" title="点点小豆芽">
+          <img src="assets/soybean.png" alt="" width="192" height="192">
+        </button>
+        <svg class="spark one" aria-hidden="true"><use href="#spark"/></svg>
+        <svg class="spark two" aria-hidden="true"><use href="#spark"/></svg>
+        <svg class="spark three" aria-hidden="true"><use href="#spark"/></svg>
+      </div>
+      <a class="more" href="#preview" aria-label="向下浏览">
+        <svg viewBox="0 0 18 14"><path d="M1 0h4v2h2v2h4V2h2V0h4v3h-2v2h-2v2h-2v1H7V7H5V5H3V3H1Z"/><path transform="translate(0 6)" opacity=".5" d="M1 0h4v2h2v2h4V2h2V0h4v3h-2v2h-2v2h-2v1H7V7H5V5H3V3H1Z"/></svg>
+      </a>
+      <button type="button" class="motion round" aria-label="暂停动效" title="暂停动效" hidden>
+        <svg class="icon" viewBox="0 0 24 24"><path class="pause" d="M8 6v12M16 6v12"/><path class="play" d="m7 4 12 8-12 8Z"/></svg>
+      </button>
+    </section>
+
+    <section class="wrap showcase" id="preview" aria-labelledby="preview-title">
+      <div class="section-head">
+        <div class="kicker">实机预览</div>
+        <h2 id="preview-title">看看小豆芽能做什么</h2>
+      </div>
+      <div class="tour" id="terminal">
+        <div class="choices" aria-label="选择实机截图">
+          <button class="choice" aria-pressed="true" data-pose="draw">
+            <svg class="icon"><use href="#chart"/></svg>
+            <span><strong>交互图表</strong>每天多读 5 页，四周能多读多少？在对话生成的图表里拖动滑块，查看每周的累计页数。</span>
+          </button>
+          <button class="choice" aria-pressed="false" data-pose="inspect">
+            <svg class="icon"><use href="#file"/></svg>
+            <span><strong>文档分析</strong>用 <code>@</code> 引用本地表格，让它找出市集里最畅销的饮品，再根据销量给出备货建议。</span>
+          </button>
+          <button class="choice" aria-pressed="false" data-pose="think">
+            <svg class="icon"><use href="#model"/></svg>
+            <span><strong>模型切换</strong>在同一个对话里切换千问或 Kimi，按问题的难度调整下一条回复的推理强度。</span>
+          </button>
+          <button class="choice" aria-pressed="false" data-pose="computer">
+            <svg class="icon"><use href="#shell"/></svg>
+            <span><strong>终端助手</strong>在命令行输入 <code>/</code> 查看命令，输入 <code>@</code> 补全文件路径。留在终端里就能提问、读代码。</span>
+          </button>
+        </div>
+        <figure class="screen">
+          <button class="pet perched" id="guide" aria-label="和演示中的小豆芽互动" title="点点小豆芽"></button>
+          <button class="shot" aria-label="放大当前实机截图" aria-haspopup="dialog">
+            <img class="active" src="shots/chart.png" width="2280" height="1840" alt="在阅读计划里把每天阅读设为 20 页，第四周累计为 560 页">
+            <img src="shots/sheet.png" width="2280" height="1840" alt="根据三天的 Excel 销量记录，汇总四种饮品的销量并给出备货建议" loading="lazy">
+            <img src="shots/models.png" width="2280" height="1840" alt="网页端打开模型选择菜单，可选两款千问模型和一款 Kimi 模型" loading="lazy">
+            <picture class="ghostty"><img src="shots/ghostty.png" width="2008" height="1578" alt="Ghostty 中的 Soybean agent 欢迎页、/help 命令列表和一轮实际对话" loading="lazy"></picture>
+            <span class="round"><svg class="icon"><use href="#expand"/></svg></span>
+          </button>
+          <figcaption>
+            <span class="count">01 / 04</span><span class="caption" aria-live="polite">交互图表</span>
+            <button class="round prev" aria-label="上一张"><svg class="icon"><use href="#left"/></svg></button>
+            <button class="round next" aria-label="下一张"><svg class="icon"><use href="#left"/></svg></button>
+          </figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section id="tools" class="capabilities" aria-labelledby="tools-title">
+      <div class="wrap tool-layout">
+        <div class="section-head">
+          <div class="kicker">工具与权限</div>
+          <h2 id="tools-title">由你决定它能做什么</h2>
+          <p>默认使用问答模式。需要它动手修改文件时，可以在本机主动切换权限。</p>
+          <button class="pet small" id="helper" aria-label="切换小豆芽的动作" title="点点小豆芽">
+            <img src="assets/soybean.png" alt="" width="96" height="96">
+          </button>
+        </div>
+        <div class="details">
+          <details open data-pose="inspect">
+            <summary>问答模式能读取哪些内容？</summary>
+            <p>你可以让它搜索本机文件、读图，或提取 PDF、Word、Excel 和 PowerPoint 的文字。它能访问当前账号有权限读取的路径。提问和引用的内容会发送给模型服务，请避开敏感资料。</p>
+          </details>
+          <details data-pose="browse">
+            <summary>如何接入网页搜索和其他工具？</summary>
+            <p>网页端可按需开启 Exa 联网搜索。配置高德地图密钥后还能查地点和路线。要搜索 Notion 页面，先在终端运行 <code>python bot02.py --login-notion</code> 完成授权。</p>
+          </details>
+          <details data-pose="computer">
+            <summary>怎样让它修改文件或运行命令？</summary>
+            <p>在本机输入 <code>/mode full</code> 开启完全控制。写文件、运行命令和改动已授权的 Notion 页面都会直接执行，执行前不会逐项确认。只在可信任务中开启，用完输入 <code>/mode qa</code> 切回问答模式。</p>
+          </details>
+          <details data-pose="listen">
+            <summary>手机上也能用吗？</summary>
+            <p>电脑启动网页服务后，在同一可信局域网内，用手机打开终端显示的完整局域网链接。手机端仅开放部分查询工具，无法读写主机文件或执行命令。请妥善保管链接。</p>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <section class="wrap install" id="start" aria-labelledby="install-title">
+      <div class="section-head">
+        <div class="kicker">快速开始</div>
+        <h2 id="install-title">在你的电脑上运行</h2>
+        <p>准备好 Git、Python 3.13 或更高版本，以及千问平台的 API 密钥。<br>以下命令适用于 macOS 和 Linux。</p>
+      </div>
+      <div class="guide">
+        <section>
+          <h3>下载项目并安装依赖</h3>
+          <pre><code>git clone --branch v0.1.0 https://github.com/xiasheng32/Soybean-agent.git
+cd Soybean-agent
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt</code></pre>
+        </section>
+        <section>
+          <h3>配置模型密钥</h3>
+          <p>运行下方命令复制配置模板。在本地打开 <code>.env</code>，把密钥填在 <code>DASHSCOPE_API_KEY=</code> 后面并保存。</p>
+          <pre><code>cp -n .env.example .env</code></pre>
+        </section>
+        <section>
+          <h3>选择启动方式</h3>
+          <div class="switch" aria-label="选择启动方式">
+            <button aria-pressed="true" data-mode="web">网页端</button>
+            <button aria-pressed="false" data-mode="cli">终端</button>
+          </div>
+          <pre><code id="run-command">python bot02-web.py</code></pre>
+          <p id="run-hint" aria-live="polite">浏览器会自动打开。输入 <code>/quit</code> 可关闭本次服务。</p>
+        </section>
+      </div>
+      <a class="button primary" href="https://github.com/xiasheng32/Soybean-agent/tree/v0.1.0#readme" rel="noopener" target="_blank">
+        <svg class="icon"><use href="#github"/></svg>查看完整文档<svg class="icon"><use href="#out"/></svg>
+      </a>
+    </section>
+  </main>
+  <footer id="footer">
+    <div class="skate-rail">
+      <button type="button" class="pet" id="skater" aria-label="让小豆芽表演滑板招式" disabled></button>
+    </div>
+    <div class="wrap">
+      <a class="brand" href="#top"><img src="assets/soybean.png" width="32" height="32" alt="">Soybean agent</a>
+      <a href="../">返回新版官网 ↗</a>
+      <button type="button" class="motion round" aria-label="暂停动效" title="暂停动效" hidden>
+        <svg class="icon" viewBox="0 0 24 24"><path class="pause" d="M8 6v12M16 6v12"/><path class="play" d="m7 4 12 8-12 8Z"/></svg>
+      </button>
+      <a class="up" href="#top">回到顶部<svg class="icon"><use href="#down"/></svg></a>
+    </div>
+  </footer>
+  <dialog aria-label="实机截图大图">
+    <div class="viewer">
+      <div class="viewer-bar">
+        <button class="round prev" aria-label="上一张"><svg class="icon"><use href="#left"/></svg></button>
+        <span class="caption" aria-live="polite">交互图表</span>
+        <button class="round next" aria-label="下一张"><svg class="icon"><use href="#left"/></svg></button>
+        <button class="round close" aria-label="关闭大图" autofocus><svg class="icon"><use href="#close"/></svg></button>
+      </div>
+      <div class="zoom"><picture><img alt=""></picture></div>
+    </div>
+  </dialog>
+</body>
+</html>

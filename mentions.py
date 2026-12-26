@@ -4,12 +4,12 @@ import re
 from pathlib import Path
 
 if __package__:
-    from .core_tools import _clip, _text
-    from .documents import SUPPORTED, extract_text
+    from .core_tools import _clip, _text, document_page
+    from .documents import SUPPORTED
     from .vision import IMAGE_TYPES, image_url, local_path, user_message
 else:
-    from core_tools import _clip, _text
-    from documents import SUPPORTED, extract_text
+    from core_tools import _clip, _text, document_page
+    from documents import SUPPORTED
     from vision import IMAGE_TYPES, image_url, local_path, user_message
 
 # @ 只在行首或空白之后生效，避免误伤邮箱地址。带空格的路径用引号包起来。
@@ -91,7 +91,7 @@ def build_message(question: str, root: Path) -> tuple[dict, list[str], list[str]
         # Word、Excel、PowerPoint 和 PDF 先转成文本，其余按 UTF-8 文本读取。
         kind = SUPPORTED.get(suffix)
         try:
-            content = _clip(extract_text(target) if kind else _text(target))
+            content = document_page(target) if kind else _clip(_text(target))
         except ValueError as error:
             warnings.append(f"{name}：{error}")
             continue

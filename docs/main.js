@@ -88,7 +88,7 @@ function mascot(button, initial, actions) {
 }
 
 const sprout = mascot($('#sprout'), 'wave', ['heart','dance','bloom','cheer','skip','water','computer','pull','wink']);
-const guide = mascot($('#guide'), 'draw', ['wink','heart','dance','bloom']);
+const guide = mascot($('#guide'), 'plant', ['wink','heart','dance','bloom']);
 const helper = mascot($('#helper'), 'inspect', ['browse','think','computer','cheer']);
 function setMotion(value) {
   paused = value;
@@ -110,49 +110,41 @@ for (const toggle of toggles) {
 reduce.addEventListener('change', () => setMotion(reduce.matches));
 setMotion(paused);
 
-all('details').forEach(item => {
+all('.details details').forEach(item => {
   item.ontoggle = () => {
     if (item.open) helper.play(item.dataset.pose, true);
-    else helper.play($('details[open]')?.dataset.pose || 'idle', true);
+    else helper.play($('.details details[open]')?.dataset.pose || 'idle', true);
   };
 });
 
 const choices = all('.choice');
 const images = all('.shot img');
-const description = document.createElement('p');
-description.className = 'description';
-description.setAttribute('aria-live', 'polite');
-$('.choices').append(description);
+const stories = all('.story article');
+const resetQuestion = enableCopy($('.story .copy-prompt'), () => $('h3', stories[current]));
 const zoom = $('.zoom');
 const large = $('picture', zoom);
 let current = 0;
 function loadLarge() {
   zoom.classList.remove('large');
   const source = images[current];
-  large.classList.toggle('ghostty', source.parentElement.classList.contains('ghostty'));
   $('img', large).src = source.src;
   $('img', large).alt = source.alt;
 }
 function select(index) {
+  resetQuestion();
   current = (index + images.length) % images.length;
   guide.play(choices[current].dataset.pose, true);
-  const content = $('span', choices[current]);
   choices.forEach((button, i) => {
     button.setAttribute('aria-pressed', String(i === current));
+    stories[i].hidden = i !== current;
     images[i].classList.toggle('active', i === current);
     images[i].setAttribute('aria-hidden', String(i !== current));
   });
-  description.textContent = content.textContent.slice($('strong', content).textContent.length);
-  all('.caption').forEach(label => label.textContent = $('strong', content).textContent);
+  $('.caption').textContent = choices[current].textContent;
   $('.count').textContent = [current + 1, images.length].map(n => String(n).padStart(2, '0')).join(' / ');
   if (dialog.open) loadLarge();
 }
-function selectLinkedShot() {
-  if (location.hash === '#terminal') select(images.indexOf($('.ghostty img')));
-}
 select(0);
-selectLinkedShot();
-window.addEventListener('hashchange', selectLinkedShot);
 choices.forEach((button,i) => button.onclick = () => select(i));
 all('.prev').forEach(btn => btn.onclick = () => select(current - 1));
 all('.next').forEach(btn => btn.onclick = () => select(current + 1));
@@ -187,37 +179,69 @@ $('.shot').addEventListener('touchend', e => {
   if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) select(current - Math.sign(dx));
 }, {passive:true});
 
-const modes = all('.switch button');
-modes.forEach(button => button.onclick = () => {
-  const web = button.dataset.mode === 'web';
-  modes.forEach(btn => btn.setAttribute('aria-pressed', String(btn === button)));
-  $('#run-command').textContent = web ? 'python bot02-web.py' : 'python bot02.py';
-  $('#run-hint').innerHTML = web
-    ? '浏览器会自动打开。输入 <code>/quit</code> 可关闭本次服务。'
-    : '在终端里直接提问，或输入 <code>/help</code> 查看可用命令。';
+// 点击封面后交给浏览器原生控件，保留音量、字幕和全屏操作。
+const film = $('video');
+const watch = $('.watch');
+film.controls = false;
+watch.hidden = false;
+watch.onclick = async () => {
+  watch.hidden = true;
+  film.controls = true;
+  film.focus();
+  try {
+    await film.play();
+  } catch (error) {
+    if (error.name !== 'AbortError') {
+      $('.film-status').hidden = false;
+    }
+  }
+};
+
+const versions = $('.versions');
+document.addEventListener('click', event => {
+  if (!event.target.closest('.versions summary')) versions.open = false;
+});
+versions.addEventListener('keydown', event => {
+  if (event.key === 'Escape') {
+    versions.open = false;
+    $('summary', versions).focus();
+  }
+});
+versions.addEventListener('focusout', event => {
+  if (!versions.contains(event.relatedTarget)) versions.open = false;
 });
 
-all('pre').forEach(block => {
-  const copy = document.createElement('button');
-  copy.className = 'copy';
-  copy.innerHTML = '<svg class="icon"><use href="#copy"/></svg>';
-  copy.setAttribute('aria-label', '复制' + $('h3', block.parentElement).textContent + '的命令');
-  const code = $('code', block);
+// 同一套复制反馈用于场景问题、创作提示词和安装步骤。
+function enableCopy(button, source) {
+  const label = $('span', button);
+  const initial = label.textContent;
   let timer;
-  copy.onclick = async () => {
+  function reset() {
     clearTimeout(timer);
+    label.textContent = initial;
+    $('use', button).setAttribute('href', '#copy');
+  }
+  button.onclick = async () => {
+    reset();
+    const content = source();
     try {
-      await navigator.clipboard.writeText(code.textContent);
-      $('use', copy).setAttribute('href', '#tick');
-      copy.dataset.state = '已复制';
+      await navigator.clipboard.writeText(content.textContent);
+      $('use', button).setAttribute('href', '#tick');
+      label.textContent = '已复制';
     } catch {
-      window.getSelection().selectAllChildren(code);
-      copy.dataset.state = '已选中，请手动复制';
+      window.getSelection().selectAllChildren(content);
+      label.textContent = '已选中，请手动复制';
     }
-    timer = setTimeout(() => {
-      delete copy.dataset.state;
-      $('use', copy).setAttribute('href','#copy');
-    }, 1900);
+    timer = setTimeout(reset, 1900);
   };
-  block.append(copy);
+  return reset;
+}
+all('[data-copy]').forEach(button => enableCopy(button, () => $(button.dataset.copy)));
+all('pre').forEach(block => {
+  const button = document.createElement('button');
+  button.className = 'copy';
+  button.innerHTML = '<svg class="icon"><use href="#copy"/></svg><span role="status"></span>';
+  button.setAttribute('aria-label', '复制' + $('h3', block.parentElement).textContent + '的命令');
+  enableCopy(button, () => $('code', block));
+  block.append(button);
 });

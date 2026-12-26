@@ -15,13 +15,13 @@ from rich.table import Table
 from rich.text import Text
 
 if __package__:
-    from .command_input import COMMANDS
+    from .command_input import COMMANDS, MODEL_LABELS
     from .mcp_servers import ALLOWED_TOOLS, SERVICE_NAMES
-    from .tool_loader import GROUPS, LOCAL_TOOLS, MODES, WRITE_GROUPS
+    from .tool_loader import CUSTOM_TOOLS, GROUPS, MODES, WRITE_GROUPS
 else:
-    from command_input import COMMANDS
+    from command_input import COMMANDS, MODEL_LABELS
     from mcp_servers import ALLOWED_TOOLS, SERVICE_NAMES
-    from tool_loader import GROUPS, LOCAL_TOOLS, MODES, WRITE_GROUPS
+    from tool_loader import CUSTOM_TOOLS, GROUPS, MODES, WRITE_GROUPS
 
 ACCENT = "#e48661"
 SOYBEAN = Path(__file__).resolve().parent / "docs" / "assets" / "soybean.png"
@@ -95,10 +95,6 @@ def _avatar(color: bool) -> Text:
     return art
 
 
-def _tool_count() -> int:
-    return len(LOCAL_TOOLS) + sum(len(tools) for tools in ALLOWED_TOOLS.values())
-
-
 def _blocked_names() -> set[str]:
     """问答模式下不提供的工具名。"""
     return {name for label, (_, names) in GROUPS.items() if label in WRITE_GROUPS for name in names}
@@ -109,7 +105,7 @@ def show_help(console: Console) -> None:
     commands.add_column(style="bold " + ACCENT, no_wrap=True)
     commands.add_column()
     examples = {
-        "/model": "/model qwen4-max",
+        "/model": "/model Qwen4-35B-A3B",
         "/effort": "/effort high",
         "/mode": "/mode full",
         "/image": '/image "图片路径" 问题',
@@ -127,15 +123,23 @@ def show_tools(console: Console, connected: Collection[str], mode: str = "qa") -
     blocked = _blocked_names() if mode != "full" else set()
     note = f"（仅 {MODES['full']}）"
     console.print(Text(f"权限模式 · {MODES[mode]}", "bold " + ACCENT))
-    console.print(Text(f"本地工具 · {len(LOCAL_TOOLS)} 个", "bold " + ACCENT))
-    local = Table.grid(padding=(0, 2))
+    custom = Table.grid(padding=(0, 2))
+    operations = Table.grid(padding=(0, 2))
     for label, (service, names) in GROUPS.items():
-        if service is None:
-            mark = note if blocked and label in WRITE_GROUPS else ""
-            local.add_row("  " + " / ".join(names), Text(label + mark, MUTED))
-    console.print(local)
+        if service is not None:
+            continue
+        mark = note if blocked and label in WRITE_GROUPS else ""
+        for table, is_custom in ((custom, True), (operations, False)):
+            items = [name for name in names if (name in CUSTOM_TOOLS) == is_custom]
+            if items:
+                table.add_row("  " + " / ".join(items), Text(label + mark, MUTED))
+    console.print(Text(f"自定义工具 · {len(CUSTOM_TOOLS)} 个", "bold " + ACCENT))
+    console.print(custom)
+    console.print(Text("本地操作", "bold " + ACCENT))
+    console.print(operations)
+    mcp_count = sum(len(tools) for tools in ALLOWED_TOOLS.values())
     console.print(Text(
-        f"MCP 工具 · {_tool_count() - len(LOCAL_TOOLS)} 个 · 已连接 {len(connected)}/{len(ALLOWED_TOOLS)}",
+        f"MCP 工具 · {mcp_count} 个 · 已连接 {len(connected)}/{len(ALLOWED_TOOLS)}",
         "bold " + ACCENT,
     ))
     for key, tools in ALLOWED_TOOLS.items():
@@ -166,9 +170,13 @@ def _workspace_label(workspace: Path, width: int) -> str:
 def show_welcome(console: Console, model: str, effort: str, workspace: Path,
                  *, avatar: str = "auto", mode: str = "qa") -> None:
     width = min(console.width, MAX_WIDTH)
+    model_name = MODEL_LABELS.get(model, model)
+    # 在窄终端给完整的模型名留出空间。
+    label_width, gap = 4, 2
+    fixed = 4 + label_width + gap
     png = b""
     portrait = Text()
-    if width >= 40 and console.height >= AVATAR_ROWS + 3:
+    if width >= max(40, fixed + AVATAR_COLS + gap + cell_len(model_name)) and console.height >= AVATAR_ROWS + 3:
         try:
             if _use_graphics(console, avatar):
                 png = SOYBEAN.read_bytes()
@@ -179,15 +187,11 @@ def show_welcome(console: Console, model: str, effort: str, workspace: Path,
         except OSError:
             pass  # 原图缺失时保留欢迎信息。
 
-    # 面板边框和内边距各占两列，标签与头像右侧各留两列。
-    label_width = 4
-    gap = 2
-    fixed = 4 + label_width + gap
     if portrait:
         fixed += AVATAR_COLS + gap
     available = max(1, width - fixed)
-    count, services = _tool_count(), len(ALLOWED_TOOLS)
-    resources = f"{count} 个工具  ·  {services} 个 MCP 服务"
+    count, services = len(CUSTOM_TOOLS), len(ALLOWED_TOOLS)
+    resources = f"{count} 个自定义工具  ·  {services} 个 MCP 服务"
     if cell_len(resources) > available:
         resources = f"{count} 工具 · {services} MCP"
     shortcuts = Text.assemble(
@@ -197,8 +201,8 @@ def show_welcome(console: Console, model: str, effort: str, workspace: Path,
         shortcuts = Text("/help   /tools", ACCENT)
 
     fields = [
-        ("模型", Text(model, "bold")),
-        ("推理", Text("默认" if effort == "default" else effort, ACCENT)),
+        ("模型", Text(model_name, "bold")),
+        ("推理", Text(effort, ACCENT)),
         ("权限", Text(MODES[mode], ACCENT)),
         ("目录", Text(_workspace_label(workspace, available))),
         ("资源", Text(resources)),

@@ -6,6 +6,8 @@ import json
 import os
 import re
 import shlex
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -191,8 +193,8 @@ class CoreToolsTest(unittest.IsolatedAsyncioTestCase):
 
     def test_slash_candidates(self):
         completer = SlashCompleter({
-            "/model": {name: "" for name in bot02.MODELS},
-            "/effort": {"default": "平台默认", "low": "低", "high": "高", "max": "最高"},
+            "/model": {label.lower(): label for label in bot02.MODEL_LABELS.values()},
+            "/effort": {"low": "低", "high": "高", "max": "最高"},
             "/mode": dict(MODES),
         })
 
@@ -202,22 +204,25 @@ class CoreToolsTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(options("/"), list(COMMANDS))
         self.assertEqual(options("/E"), ["/effort"])
         self.assertEqual(options("/q"), ["/quit"])
-        self.assertEqual(options("/effort "), ["default", "low", "high", "max"])
+        self.assertEqual(options("/effort "), ["low", "high", "max"])
         self.assertEqual(options("/effort  m"), ["max"])
         self.assertEqual(options("/effort h"), ["high"])
-        self.assertEqual(options("/model "), list(bot02.MODELS))
-        self.assertEqual(options("/model qwen4-"), ["qwen4-max", "qwen4-35b-a3b"])
+        self.assertEqual(options("/model "), ["qwen4-35b-a3b", "deepseek-v4.1-flash"])
+        self.assertEqual(options("/model qwen4-"), ["qwen4-35b-a3b"])
+        self.assertEqual(options("/model DeepSeek-V4.1"), ["deepseek-v4.1-flash"])
+        menu = completer.get_completions(Document("/model "), CompleteEvent())
+        self.assertEqual([c.display_text for c in menu], ["Qwen4-35B-A3B", "DeepSeek-V4.1-Flash"])
         self.assertEqual(options("/mode "), ["qa", "full"])
         self.assertEqual(options("/mode f"), ["full"])
-        completer.set_arguments("/effort", {"default": "", "low": "", "xhigh": ""})
-        self.assertEqual(options("/effort "), ["default", "low", "xhigh"])
+        completer.set_arguments("/effort", {"off": "", "low": "", "high": "", "xhigh": ""})
+        self.assertEqual(options("/effort "), ["off", "low", "high", "xhigh"])
         for line in ("", "查看 /tools", "/Users/example/图.png", "/image /tmp/a.png", "/etc/hosts", "/tools "):
             self.assertEqual(options(line), [])
 
     async def test_slash_keys(self):
         arguments = {
             "/model": {name: "" for name in bot02.MODELS},
-            "/effort": {"default": "平台默认", "low": "低", "high": "高", "max": "最高"},
+            "/effort": {"low": "低", "high": "高", "max": "最高"},
             "/mode": dict(MODES),
         }
         with (
@@ -315,15 +320,86 @@ class CoreToolsTest(unittest.IsolatedAsyncioTestCase):
         make_docx(self.root / "报告.docx", ["第一段", "第二段"])
         self.assertEqual(await self.call("read", path="报告.docx"), "第一段\n第二段")
 
+    @unittest.skipUnless(Path("/usr/bin/textutil").exists(), "需要 macOS textutil 生成测试文件")
+    async def test_legacy_word(self):
+        path = self.root / "旧版 目录.DOC"
+        subprocess.run(["/usr/bin/textutil", "-format", "txt", "-inputencoding", "UTF-8",
+                        "-convert", "doc", "-stdin", "-output", str(path)],
+                       input="期刊目录\n第一类\n农业科学".encode(), check=True)
+        original = path.read_bytes()
+        self.assertTrue(original.startswith(bytes.fromhex("D0 CF 11 E0 A1 B1 1A E1")))
+        self.assertIn("农业科学", await self.call("read", path=path.as_uri()))
+        message, attached, warnings = build_message(f'@"{path}" 提取目录', self.root)
+        self.assertFalse(warnings)
+        self.assertIn("Word", attached[0])
+        self.assertIn("期刊目录", message["content"])
+        self.assertEqual(path.read_bytes(), original)
+        # 仅改后缀的旧文档也能识别。
+        copy = self.root / "误命名.docx"
+        copy.write_bytes(original)
+        self.assertEqual(extract_text(copy), extract_text(path))
+
+    @unittest.skipUnless(shutil.which("soffice"), "需要 LibreOffice 生成二进制测试样本")
+    def test_legacy_excel_and_powerpoint(self):
+        book = Workbook()
+        book.active.title = "预算"
+        book.active.append(["差旅", 1200])
+        book.create_sheet("另表").append(["保留空列", None, "末列"])
+        book.save(self.root / "表.xlsx")
+        slides = Presentation()
+        slides.slides.add_slide(slides.slide_layouts[5]).shapes.title.text = "季度目标"
+        slides.save(self.root / "演示.pptx")
+        for source, target, expected in [
+            ("表.xlsx", "表.xls", ["工作表 预算", "差旅 | 1200", "工作表 另表", "保留空列 |  | 末列"]),
+            ("演示.pptx", "演示.ppt", ["季度目标"]),
+        ]:
+            subprocess.run(["soffice", "-env:UserInstallation=" + (self.root / "profile").as_uri(),
+                            "--headless", "--convert-to", Path(target).suffix[1:], source],
+                           cwd=self.root, capture_output=True, timeout=30, check=True)
+            text = extract_text(self.root / target)
+            message, attached, warnings = build_message("@" + target, self.root)
+            self.assertTrue(attached)
+            self.assertFalse(warnings)
+            self.assertIn(text, message["content"])
+            for item in expected:
+                self.assertIn(item, text)
+
+    async def test_office_variants_and_corrupt_files(self):
+        make_docx(self.root / "模板.dotm", ["目录"])
+        self.assertEqual(await self.call("read", path="模板.dotm"), "目录")
+        for suffix in (".doc", ".xls", ".ppt", ".xlsb", ".docm", ".pptm", ".ppsx"):
+            with self.subTest(suffix=suffix):
+                file = self.root / ("损坏" + suffix)
+                file.write_bytes(b"bad\0data")
+                self.assertIn("无法解析", await self.call("read", path=file.name))
+                _, attached, warnings = build_message("@" + file.name, self.root)
+                self.assertFalse(attached)
+                self.assertIn("无法解析", warnings[0])
+
+    async def test_document_pagination(self):
+        lines = [f"第{i}行" + "数据" * 90 for i in range(240)]
+        make_docx(self.root / "长文档.docm", lines)
+        self.assertEqual(await self.call("read", path="长文档.docm", offset=241), "文件为空或已读到末尾。")
+        page = await self.call("read", path="长文档.docm", limit=500)
+        message, _, _ = build_message("@长文档.docm", self.root)
+        self.assertIn(page, message["content"])
+        collected = []
+        while match := re.search(r"\n\[内容已截断，可用 read 从 offset=(\d+) 继续\]$", page):
+            self.assertLessEqual(len(page), 16000)
+            collected.extend(page[:match.start()].splitlines())
+            self.assertEqual(len(collected) + 1, int(match[1]))
+            page = await self.call("read", path="长文档.docm", offset=int(match[1]), limit=60)
+        self.assertEqual(collected + page.splitlines(), lines)
+
     def test_tool_calls(self):
         output = StringIO()
         calls = ToolCalls(bot02.Console(file=output, width=80, color_system=None))
-        calls.start("1", "load_tools", '{"group": "计算"}')
-        self.assertEqual(calls.status(), "正在调用 load_tools(计算)")
-        calls.end("1", "当前可调用：calculate")
+        calls.start("1", "load_tools", '{"group": "日期时间"}')
+        self.assertEqual(calls.status(), "正在调用 load_tools(日期时间)")
+        calls.end("1", "当前可调用：get_current_time")
         self.assertEqual(calls.status(), "")
-        calls.start("2", "calculate", '{"left": "12", "op": "*", "right": "12"}')
-        calls.end("2", "144")
+        calls.start("2", "get_current_time", '{"timezone": "UTC"}')
+        calls.end("2", "UTC 12:00")
         calls.start("3", "read", '{"path": "a.txt", "offset": 1, "limit": 200}')
         calls.start("4", "read", '{"path": "b.txt"}')
         calls.end("3", "操作失败：文件不存在")
@@ -333,8 +409,8 @@ class CoreToolsTest(unittest.IsolatedAsyncioTestCase):
 
         lines = output.getvalue().splitlines()
         self.assertEqual(len(lines), 5)
-        self.assertRegex(lines[0], r"^load_tools\(计算\).*当前可调用：calculate$")
-        self.assertRegex(lines[1], r"^calculate\(12 \* 12\).*144$")
+        self.assertRegex(lines[0], r"^load_tools\(日期时间\).*当前可调用：get_current_time$")
+        self.assertRegex(lines[1], r"^get_current_time\(UTC\).*UTC 12:00$")
         self.assertRegex(lines[2], r"^read\(a.txt\).*操作失败：文件不存在$")
         self.assertRegex(lines[3], r"^read\(b.txt\).*成功$")
         self.assertRegex(lines[4], r"^write\(b.txt\).*已写入 b.txt（2 字节）。$")
@@ -358,15 +434,15 @@ class CoreToolsTest(unittest.IsolatedAsyncioTestCase):
         assistant = for_question(agent, AsyncMock(), "full")
         load = ResponseFunctionToolCall(
             type="function_call", name="load_tools", call_id="call_0",
-            arguments=json.dumps({"group": "计算"}),
+            arguments=json.dumps({"group": "日期时间"}),
         )
         call = ResponseFunctionToolCall(
-            type="function_call", name="calculate", call_id="call_1",
-            arguments=json.dumps({"left": "1", "op": "+", "right": "1"}),
+            type="function_call", name="get_current_time", call_id="call_1",
+            arguments=json.dumps({"timezone": "UTC"}),
         )
         end = ResponseOutputMessage(
             type="message", id="message_1", role="assistant", status="completed",
-            content=[ResponseOutputText(type="output_text", text="2", annotations=[])],
+            content=[ResponseOutputText(type="output_text", text="已查询 UTC 时间", annotations=[])],
         )
         replies = [ModelResponse(output=[item], usage=Usage(), response_id=None) for item in (load, call, end)]
         config = RunConfig(tracing_disabled=True)
@@ -374,8 +450,8 @@ class CoreToolsTest(unittest.IsolatedAsyncioTestCase):
             await Runner.run(assistant, "test", context=self.root, run_config=config, hooks=hooks)
         lines = output.getvalue().splitlines()
         self.assertEqual(len(lines), 2)
-        self.assertRegex(lines[0], r"^load_tools\(计算\).*当前可调用：calculate$")
-        self.assertRegex(lines[1], r"^calculate\(1 \+ 1\).*2$")
+        self.assertRegex(lines[0], r"^load_tools\(日期时间\).*当前可调用：get_current_time$")
+        self.assertRegex(lines[1], r"^get_current_time\(UTC\).*UTC\+0000\)$")
         hooks.reset()
         self.assertEqual(hooks.calls.running, {})
         self.assertEqual(hooks.calls.status(), "")
@@ -498,7 +574,7 @@ class CoreToolsTest(unittest.IsolatedAsyncioTestCase):
     async def test_complete_command_submits(self):
         arguments = {
             "/model": {name: "" for name in bot02.MODELS},
-            "/effort": {"default": "平台默认", "low": "低", "high": "高", "max": "最高"},
+            "/effort": {"low": "低", "high": "高", "max": "最高"},
             "/mode": dict(MODES),
         }
 
@@ -558,7 +634,15 @@ class CoreToolsTest(unittest.IsolatedAsyncioTestCase):
         screen = output.getvalue()
         self.assertEqual(screen.count("/quit"), 1)
         self.assertEqual(screen.count("已连接 0/3"), 1)
-        self.assertEqual(screen.count("21 个工具  ·  3 个 MCP 服务"), 2)
+        self.assertEqual(screen.count("3 个自定义工具  ·  3 个 MCP 服务"), 2)
+        self.assertIn("自定义工具 · 3 个", screen)
+        custom, operations = screen.split("本地操作")
+        for name in ("get_current_time", "generate_image", "generate_video"):
+            self.assertIn(name, custom)
+            self.assertNotIn(name, operations)
+        for tool in CORE_TOOLS:
+            self.assertIn(tool.name, operations)
+        self.assertIn("MCP 工具 · 11 个", screen)
         for command in ("/help", "/tools", "/model", "/effort", "/mode", "/image", "/clear", "/quit"):
             self.assertIn(command, screen)
         for name in LOCAL_TOOLS:
@@ -601,7 +685,7 @@ class CoreToolsTest(unittest.IsolatedAsyncioTestCase):
         for width in (32, 40, 52, 64, 80, 110):
             output = StringIO()
             console = bot02.Console(file=output, width=width, height=24, color_system=None)
-            bot02.show_welcome(console, "qwen4-max", "xhigh", Path.home() / "project", mode="full")
+            bot02.show_welcome(console, "qwen4-35b-a3b", "xhigh", Path.home() / "project", mode="full")
             screen = output.getvalue()
             self.assertEqual(len(screen.splitlines()), 8)
             for line, label in zip(screen.splitlines()[1:-1], ("模型", "推理", "权限", "目录", "资源", "命令")):
@@ -609,10 +693,15 @@ class CoreToolsTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(cell_len(prefix), 16 if width >= 40 else 2)
                 self.assertRegex(value, r"^  \S")
             self.assertLessEqual(max(map(cell_len, screen.splitlines())), min(width, 60))
-            for label in ("~/project", "qwen4-max", "xhigh", "Full Access", "/help", "/tools"):
+            for label in ("~/project", "Qwen4-35B-A3B", "xhigh", "Full Access", "/help", "/tools"):
                 self.assertIn(label, screen)
             for label in ("欢迎回来", "账号权限", "按需加载", "已连接", "/effort", "千问平台"):
                 self.assertNotIn(label, screen)
+            output = StringIO()
+            console = bot02.Console(file=output, width=width, height=24, color_system=None)
+            bot02.show_welcome(console, "deepseek-v4.1-flash-1214", "max", Path.home())
+            self.assertIn("DeepSeek-V4.1-Flash", output.getvalue())
+            self.assertNotIn("-1214", output.getvalue())
 
     async def test_image_notice(self):
         for message in ({"role": "user", "content": [{"type": "input_image"}]},
@@ -697,20 +786,20 @@ class CoreToolsTest(unittest.IsolatedAsyncioTestCase):
                 await bot02.main()
             return welcome.call_args.args[1], welcome.call_args.args[2]
 
-        self.assertEqual(await session([]), ("qwen4-max", "default"))
-        self.assertEqual(await session(["/effort xhigh"]), ("qwen4-max", "default"))
-        self.assertEqual(await session([]), ("qwen4-max", "xhigh"))
-        self.assertEqual(await session([], "--effort", "low"), ("qwen4-max", "low"))
-        self.assertEqual(await session(["/effort default"]), ("qwen4-max", "low"))
-        # 切换模型后沿用该模型自己的推理强度，没有记录时回到平台默认值。
-        self.assertEqual(await session(["/model kimi-k3.1-pro"]), ("qwen4-max", "default"))
-        self.assertEqual(await session([]), ("kimi-k3.1-pro", "default"))
-        self.assertEqual(await session(["/effort max"]), ("kimi-k3.1-pro", "default"))
-        self.assertEqual(await session(["/model qwen4-max"]), ("kimi-k3.1-pro", "max"))
-        self.assertEqual(await session([]), ("qwen4-max", "default"))
-        self.assertEqual(await session([], "--model", "qwen4-35b-a3b", "--effort", "off"),
-                         ("qwen4-35b-a3b", "off"))
-        self.assertEqual(await session([]), ("qwen4-35b-a3b", "off"))
+        qwen, deepseek = "qwen4-35b-a3b", "deepseek-v4.1-flash-1214"
+        self.assertEqual(await session([]), (qwen, "high"))
+        self.assertEqual(await session(["/effort xhigh"]), (qwen, "high"))
+        self.assertEqual(await session([]), (qwen, "xhigh"))
+        self.assertEqual(await session([], "--effort", "low"), (qwen, "low"))
+        self.assertEqual(await session(["/effort default"]), (qwen, "low"))
+        self.assertEqual(await session(["/model DeepSeek-V4.1-Flash"]), (qwen, "high"))
+        self.assertEqual(await session(["/effort max"]), (deepseek, "high"))
+        self.assertEqual(await session(["/effort xhigh", "/model Qwen4-35B-A3B"]), (deepseek, "max"))
+        self.assertEqual(await session([]), (qwen, "high"))
+        self.assertEqual(await session([], "--model", "DeepSeek-V4.1-Flash"), (deepseek, "max"))
+        self.assertEqual(await session([], "--model", deepseek), (deepseek, "max"))
+        self.assertEqual(await session([], "--model", qwen, "--effort", "off"), (qwen, "off"))
+        self.assertEqual(await session([]), (qwen, "off"))
 
     async def test_mode_persists_between_sessions(self):
         async def session(commands, *args):
@@ -733,34 +822,42 @@ class CoreToolsTest(unittest.IsolatedAsyncioTestCase):
     def test_settings_preserve_other_models_and_invalid_files(self):
         file = bot02.SETTINGS_FILE
         file.write_text(json.dumps({"reasoning_effort": {"other": "low"}, "extra": 42}))
-        bot02.save_effort("qwen4-max", "high")
+        bot02.save_effort("qwen4-35b-a3b", "high")
         data = json.loads(file.read_text())
-        self.assertEqual(data["reasoning_effort"], {"other": "low", "qwen4-max": "high"})
+        self.assertEqual(data["reasoning_effort"], {"other": "low", "qwen4-35b-a3b": "high"})
         self.assertEqual(data["extra"], 42)
         bot02.save_setting("mode", "full")
         self.assertEqual(json.loads(file.read_text())["mode"], "full")
         file.write_text("{")
         with redirect_stderr(StringIO()) as warnings:
-            self.assertEqual(bot02.load_effort("qwen4-max"), "default")
-            bot02.save_effort("qwen4-max", "xhigh")
+            self.assertEqual(bot02.load_effort("qwen4-35b-a3b"), "high")
+            bot02.save_effort("qwen4-35b-a3b", "xhigh")
             self.assertEqual(bot02.load_choice("model", bot02.MODELS, bot02.DEFAULT_MODEL), bot02.DEFAULT_MODEL)
-            bot02.save_setting("model", "kimi-k3.1-pro")
+            bot02.save_setting("model", "qwen4-35b-a3b")
         self.assertIn("settings.json", warnings.getvalue())
         self.assertEqual(file.read_text(), "{")
 
     def test_reasoning_effort(self):
-        for model, level in (("qwen4-max", "low"), ("qwen4-max", "xhigh"), ("kimi-k3.1-pro", "max"),
-                             ("qwen4-35b-a3b", "off")):
-            config = make_run_config(model, level)
-            self.assertEqual(config.model_settings.extra_body, {"reasoning_effort": level})
-            self.assertIs(config.call_model_input_filter, forward_tool_images)
-        for model, level in (("qwen4-max", "max"), ("kimi-k3.1-pro", "off"), ("qwen4-35b-a3b", "max")):
+        qwen, deepseek = "qwen4-35b-a3b", "deepseek-v4.1-flash-1214"
+        self.assertEqual(bot02.MODELS, (qwen, deepseek))
+        self.assertEqual(bot02.EFFORT_LEVELS, {
+            qwen: ("off", "low", "high", "xhigh"),
+            deepseek: ("low", "high", "max"),
+        })
+        for model, levels in bot02.EFFORT_LEVELS.items():
+            for level in levels:
+                config = make_run_config(model, level)
+                expected = "none" if level == "off" else level
+                self.assertEqual(config.model_settings.extra_body, {"reasoning_effort": expected})
+                self.assertIs(config.call_model_input_filter, forward_tool_images)
+        for model, level in ((qwen, "max"), (qwen, "default"), (deepseek, "xhigh"),
+                             (deepseek, "off"), ("unknown", "high")):
             with self.assertRaises(ValueError):
                 make_run_config(model, level)
-        for model in (*bot02.MODELS, "unknown"):
-            self.assertIsNone(make_run_config(model, "default").model_settings)
-        with self.assertRaises(ValueError):
-            make_run_config("unknown", "max")
+        bot02.SETTINGS_FILE.write_text(json.dumps({"reasoning_effort": {qwen: "default", deepseek: "xhigh"}}))
+        self.assertEqual(bot02.load_effort(qwen), "high")
+        with redirect_stderr(StringIO()):
+            self.assertEqual(bot02.load_effort(deepseek), "high")
 
     async def test_lazy_tools(self):
         opened = []
@@ -784,10 +881,11 @@ class CoreToolsTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual([t.name for t in assistant.tools], ["load_tools"])
                 loader = assistant.tools[0]
                 self.assertEqual(loader.params_json_schema["properties"]["group"]["enum"], list(GROUPS))
-                invalid = json.dumps({"group": "未知分类"})
-                ctx = ToolContext(context=self.root, tool_name="load_tools",
-                                  tool_call_id="invalid", tool_arguments=invalid)
-                self.assertIn("未知工具分类", await loader.on_invoke_tool(ctx, invalid))
+                for retired in ("未知分类", "计算", "当前天气"):
+                    invalid = json.dumps({"group": retired})
+                    ctx = ToolContext(context=self.root, tool_name="load_tools",
+                                      tool_call_id="invalid", tool_arguments=invalid)
+                    self.assertIn("未知工具分类", await loader.on_invoke_tool(ctx, invalid))
                 self.assertEqual(assistant.tools, [loader])
                 self.assertFalse(opened)
                 seen = set()

@@ -128,15 +128,22 @@ class ThinkingTimer:
 
 
 # 可选模型，以及千问 Chat Completions 按模型 ID 区分的推理档位。
-MODELS = ("qwen4-max", "kimi-k3.1-pro", "qwen4-35b-a3b")
-DEFAULT_MODEL = MODELS[0]
 EFFORT_LEVELS = {
-    "qwen4-max": ("low", "high", "xhigh"),
-    "kimi-k3.1-pro": ("low", "high", "max"),
     "qwen4-35b-a3b": ("off", "low", "high", "xhigh"),
+    "deepseek-v4.1-flash-1214": ("low", "high", "max"),
 }
+MODELS = tuple(EFFORT_LEVELS)
+MODEL_IDS = {label.lower(): model for model, label in MODEL_LABELS.items()}
+DEFAULT_MODEL = MODELS[0]
+DEFAULT_EFFORT = "high"
 DEFAULT_MODE = "qa"
 SETTINGS_FILE = Path(__file__).resolve().with_name("settings.json")
+
+
+def model_id(name: str) -> str:
+    """命令接受简短显示名和完整 ID，设置与接口始终使用完整 ID。"""
+    name = name.lower()
+    return MODEL_IDS.get(name, name)
 
 
 def _read_settings() -> dict:
@@ -164,13 +171,15 @@ def _write_settings(settings: dict) -> None:
 
 def load_effort(model: str) -> str:
     try:
-        effort = _read_settings().get("reasoning_effort", {}).get(model, "default")
-        if effort in ("default", *EFFORT_LEVELS.get(model, ())):
+        effort = _read_settings().get("reasoning_effort", {}).get(model, DEFAULT_EFFORT)
+        if effort == "default":  # 旧版保存的平台默认档，两款模型均对应 high。
+            return DEFAULT_EFFORT
+        if effort in EFFORT_LEVELS.get(model, ()):
             return effort
     except (OSError, ValueError):
         pass
-    print("无法读取有效的推理强度，已使用平台默认值。请检查 settings.json。", file=sys.stderr)
-    return "default"
+    print(f"无法读取有效的推理强度，已使用 {DEFAULT_EFFORT}。请检查 settings.json。", file=sys.stderr)
+    return DEFAULT_EFFORT
 
 
 def save_effort(model: str, effort: str) -> None:
@@ -206,12 +215,10 @@ def save_setting(key: str, value) -> None:
 
 
 def make_run_config(model: str, effort: str) -> RunConfig:
-    settings = None
-    if effort != "default":
-        if effort not in EFFORT_LEVELS.get(model, ()):
-            raise ValueError(f"{model} 不支持推理强度 {effort}。")
-        # 原样传递平台的档位，包括 max、xhigh 和 off。
-        settings = ModelSettings(extra_body={"reasoning_effort": effort})
+    if effort not in EFFORT_LEVELS.get(model, ()):
+        raise ValueError(f"{MODEL_LABELS.get(model, model)} 不支持推理强度 {effort}。")
+    # 保留用户熟悉的 off，千问平台 Chat Completions 用 none 关闭思考。
+    settings = ModelSettings(extra_body={"reasoning_effort": "none" if effort == "off" else effort})
     return RunConfig(
         tracing_disabled=True, call_model_input_filter=forward_tool_images, model_settings=settings
     )
@@ -224,8 +231,9 @@ agent = Agent(
         "请用用户提问的语言，清晰、简洁地回答问题。"
         "普通问答直接回答。每次用户提问时仅有 load_tools，历史调用不代表当前可用。"
         "需要工具时先用 load_tools 加载当前步骤需要的分类，再调用返回的具体工具。"
-        "不要预先加载无关分类。询问天气、日期时间或四则运算时必须使用相应工具。"
-        "天气查询缺少城市时先追问，回答时标注地点、当地时间和来源。"
+        "不要预先加载无关分类。查询当前日期或时间时使用日期时间工具。"
+        "查询天气缺少城市时先追问，使用高德天气预报，标注地点、当地时间和来源。"
+        "若无法获取天气数据，如实说明，不要猜测。"
         "支持当前账号可访问的绝对路径、~ 和相对路径，保留用户指定的路径。"
         "用户要求识别本地图片时，加载文件读取能力并读取原图。"
         "用户用 @路径 附带的文件、目录或图片已随消息提供，Word、Excel、PowerPoint 和 PDF 会先转成文本，直接使用，无需重复读取。"
@@ -283,16 +291,16 @@ def approve_actions(result, console: Console | None = None):
 async def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument(
-        "--model", choices=MODELS,
+        "--model", type=model_id, choices=MODELS, metavar="{" + ",".join(MODEL_LABELS.values()) + "}",
         help="设置并保存使用的模型。省略时沿用上次选择",
     )
     parser.add_argument(
         "--mode", choices=tuple(MODES),
-        help="设置并保存权限模式：qa Q&A（只读工具），full Full Access（自动放行改动类操作）",
+        help="设置并保存权限模式：qa Q&A（本地操作只读），full Full Access（自动放行改动类操作）",
     )
     parser.add_argument(
         "--effort", "--reasoning-effort", type=str.lower, metavar="LEVEL",
-        help="设置并保存当前模型的推理强度。省略时沿用上次选择，default 恢复平台默认值",
+        help="设置并保存当前模型的推理强度。省略时沿用上次选择，首次使用 high",
     )
     parser.add_argument("--list-tools", action="store_true", help="列出本地和 MCP 工具")
     parser.add_argument(
@@ -304,9 +312,11 @@ async def main() -> None:
     args = parser.parse_args()
     model = args.model or load_choice("model", MODELS, DEFAULT_MODEL)
     mode = args.mode or load_choice("mode", MODES, DEFAULT_MODE)
-    choices = ("default", *EFFORT_LEVELS[model])
+    choices = EFFORT_LEVELS[model]
+    if args.effort == "default":
+        args.effort = DEFAULT_EFFORT
     if args.effort is not None and args.effort not in choices:
-        parser.error(f"{model} 不支持推理强度 {args.effort}，可选：{' | '.join(choices)}")
+        parser.error(f"{MODEL_LABELS[model]} 不支持推理强度 {args.effort}，可选：{' | '.join(choices)}")
 
     workspace = (args.workspace or DEFAULT_WORKSPACE).expanduser().resolve()
     if not (args.login_notion or args.list_tools):
@@ -340,11 +350,8 @@ async def main() -> None:
     if args.effort is not None:
         save_effort(model, effort)
 
-    def effort_choices() -> tuple[str, ...]:
-        return "default", *EFFORT_LEVELS[model]
-
     def effort_options() -> dict[str, str]:
-        return {level: EFFORT_LABELS.get(level, "") for level in effort_choices()}
+        return {level: EFFORT_LABELS[level] for level in EFFORT_LEVELS[model]}
 
     console = Console()
     hooks = ToolLog(console)
@@ -358,7 +365,7 @@ async def main() -> None:
         prompt = Text("❯ ", "bold " + ACCENT)
 
         arguments = {
-            "/model": {name: MODEL_LABELS.get(name, "") for name in MODELS},
+            "/model": {label.lower(): label for label in MODEL_LABELS.values()},
             "/effort": effort_options(),
             "/mode": dict(MODES),
         }
@@ -398,6 +405,7 @@ async def main() -> None:
             value = params[0].strip() if params else ""
             if command == "/model":
                 if value:
+                    value = model_id(value)
                     if value in MODELS:
                         model = value
                         use_model(model)
@@ -408,13 +416,15 @@ async def main() -> None:
                             session.completer.set_arguments("/effort", effort_options())
                         # 思考内容和加密推理载荷按模型区分，跨模型沿用历史会报错。
                         history.clear()
-                        print(f"已切换到 {model}，推理强度 {effort}。对话历史已清空。")
+                        print(f"已切换到 {MODEL_LABELS[model]}，推理强度 {effort}。对话历史已清空。")
                     else:
                         print(f"未知模型：{value}")
-                print(f"当前模型：{model}")
-                print(f"用法：/model {' | '.join(MODELS)}")
+                print(f"当前模型：{MODEL_LABELS[model]}")
+                print(f"用法：/model {' | '.join(MODEL_LABELS.values())}")
                 continue
             if command == "/effort":
+                if value == "default":
+                    value = DEFAULT_EFFORT
                 if value:
                     try:
                         config = make_run_config(model, value)
@@ -423,8 +433,8 @@ async def main() -> None:
                     else:
                         effort = value
                         save_effort(model, effort)
-                print(f"{model} 当前推理强度：{effort}")
-                print(f"用法：/effort {' | '.join(effort_choices())}（default 恢复平台默认值）")
+                print(f"{MODEL_LABELS[model]} 当前推理强度：{effort}")
+                print(f"用法：/effort {' | '.join(EFFORT_LEVELS[model])}")
                 continue
             if command == "/mode":
                 if value:

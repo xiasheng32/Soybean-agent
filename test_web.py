@@ -3,13 +3,17 @@ import asyncio
 import base64
 import importlib
 import json
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 import httpx
+from agents.mcp import MCPServerStreamableHttp
+from mcp.types import CallToolResult, TextContent, Tool
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 try:
@@ -21,6 +25,7 @@ finally:
 class WebTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(web.bot, "SETTINGS_FILE", root / "settings.json"))
         self.server = web.Web(root)
         self.local = await self.browser(True)
         self.lan = await self.browser(False)
@@ -53,7 +58,7 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
             delta, reason = {"content": answer}, "stop"
         body = ""
         for part, end in [({"role": "assistant"}, None), (delta, None), ({}, reason)]:
-            chunk = dict(id="chatcmpl-test", object="chat.completion.chunk", created=1, model="qwen4-max",
+            chunk = dict(id="chatcmpl-test", object="chat.completion.chunk", created=1, model=self.calls[-1]["model"],
                          choices=[dict(index=0, delta=part, finish_reason=end)])
             body += "data: " + json.dumps(chunk) + "\n\n"
         return httpx.Response(200, headers={"content-type": "text/event-stream"}, text=body+"data: [DONE]\n\n")
@@ -62,11 +67,72 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
         (await client.post("/api/index", json={})).raise_for_status()
         return (await client.post("/api/new", json={})).json()["id"]
 
-    async def chat(self, client, chat, prompt, **kwargs):
+    async def chat(self, client, chat, prompt, *, model="qwen4-35b-a3b", effort="high", **kwargs):
         response = await client.post("/chat", json=dict(
-            chat=chat, prompt=prompt, model="qwen4-max", effort="high", **kwargs))
+            chat=chat, prompt=prompt, model=model, effort=effort, **kwargs))
         response.raise_for_status()
         return [json.loads(line) for line in response.text.splitlines()]
+
+    async def test_new_reuses_only_unnamed_empty_chats(self):
+        original = await self.new(self.local)
+        self.assertEqual(await self.new(self.local), original)
+        self.answers = ["收到"]
+        await self.chat(self.local, original, "新对话")
+        empty = await self.new(self.local)
+        self.assertNotEqual(empty, original)
+        await self.local.post("/api/open", json={"chat": original})
+        self.assertEqual(await self.new(self.local), empty)
+        index = (await self.local.post("/api/index", json={})).json()
+        self.assertEqual(index["selected"], empty)
+        self.assertEqual(len(index["chats"]), 2)
+        await self.local.post("/api/title", json={"chat": empty, "title": "我的笔记"})
+        other = await self.new(self.local)
+        self.assertNotIn(other, (original, empty))
+        await self.local.post("/api/delete", json={"chat": other})
+        self.assertNotIn(await self.new(self.local), (original, empty, other))
+
+    async def test_concurrent_new_requests_share_one_empty_chat(self):
+        await self.local.post("/api/index", json={})
+        store = self.server.stores["local"]
+        chats = await asyncio.gather(*(asyncio.to_thread(store.create) for _ in range(8)))
+        self.assertEqual({chat["id"] for chat in chats}, {store.index()["selected"]})
+        self.assertEqual(len(store.index()["chats"]), 1)
+
+    async def test_clear_only_current_chat(self):
+        other = await self.new(self.local)
+        self.answers = ["保留这条回答", "待清空的回答", "全新上下文"]
+        await self.chat(self.local, other, "其他对话")
+        chat = await self.new(self.local)
+        image = (web.ROOT / "docs/assets/soybean.png").read_bytes()
+        events = await self.chat(self.local, chat, "先前的问题", images=[
+            dict(name="soy.png", data=base64.b64encode(image).decode())])
+        image_id = events[0]["user"]["blocks"][1]["id"]
+        store = self.server.stores["local"]
+        before = store.index()
+        original = store.open(other, select=False)
+        for key in (chat, other):
+            folder = store.media_dir(key)
+            folder.mkdir(parents=True)
+            (folder / ("a" * 32 + ".png")).write_bytes(image)
+
+        await self.new(self.lan)
+        self.assertEqual((await self.lan.post("/api/clear", json={"chat": chat})).status_code, 404)
+        self.assertEqual(len(store.open(chat)["messages"]), 2)
+        (await self.local.post("/api/clear", json={"chat": chat})).raise_for_status()
+        self.assertEqual(store.index(), before)
+        self.assertEqual(store.open(chat)["messages"], [])
+        self.assertEqual(store.open(other, select=False), original)
+        self.assertEqual((await self.local.get(f"/images/{chat}/{image_id}")).status_code, 404)
+        self.assertFalse(store.media_dir(chat).exists())
+        self.assertTrue(store.media_dir(other).is_dir())
+        self.assertEqual(len(self.calls), 2)
+        self.assertNotEqual(await self.new(self.local), chat)
+        await self.chat(self.local, chat, "新的问题")
+        self.assertNotIn("待清空的回答", str(self.calls[-1]["messages"]))
+        self.assertEqual(store.open(chat)["chat"]["title"], "先前的问题")
+        (await self.local.post("/api/title", json={"chat": chat, "title": "我的笔记"})).raise_for_status()
+        (await self.local.post("/api/clear", json={"chat": chat})).raise_for_status()
+        self.assertEqual(store.open(chat)["chat"]["title"], "我的笔记")
 
     async def test_lan_isolation(self):
         chat = await self.new(self.local)
@@ -76,7 +142,7 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([item["id"] for item in index["chats"]], [remote])
         self.assertEqual((await self.lan.post("/api/open", json={"chat": chat})).status_code, 404)
         self.assertEqual((await self.lan.post("/chat", json=dict(
-            chat=remote, model="qwen4-max", effort="default", mode="full", prompt="test"))).status_code, 403)
+            chat=remote, model="qwen4-35b-a3b", effort="high", mode="full", prompt="test"))).status_code, 403)
         self.answers = ["收到"]
         with patch.object(web.bot, "build_message", side_effect=AssertionError):
             result = await self.chat(self.lan, remote, "@settings.json", web=False)
@@ -85,8 +151,32 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(set(groups), web.LAN_GROUPS - {"Exa网页搜索与读取"})
         self.assertEqual(self.calls[0]["messages"][-1]["content"], "@settings.json")
 
+    async def test_lan_notion_only_loads_search_and_fetch(self):
+        chat = await self.new(self.lan)
+        server = MCPServerStreamableHttp(params={"url": "https://example.invalid"})
+        server.list_tools = AsyncMock(return_value=[
+            Tool(name=name, inputSchema={"type": "object", "properties": {}})
+            for name in web.ALLOWED_TOOLS["notion"]
+        ])
+        server.call_tool = AsyncMock(return_value=CallToolResult(content=[TextContent(type="text", text="试验记录")]))
+        self.answers = [
+            ("load_tools", {"group": "Notion新建与编辑"}),
+            ("load_tools", {"group": "Notion搜索与读取"}),
+            ("notion-search", {}), ("notion-fetch", {}), "已读取。",
+        ]
+        with patch.object(web.bot.MCPPool, "get", AsyncMock(return_value=server)) as connect:
+            events = await self.chat(self.lan, chat, "请搜索并读取 Notion 试验记录")
+        self.assertEqual(events[-1]["type"], "done", events)
+        connect.assert_awaited_once_with("notion")
+        self.assertIn("未知工具分类", str(self.calls[1]["messages"][-1]["content"]))
+        for call in self.calls[2:]:
+            self.assertEqual({t["function"]["name"] for t in call["tools"]},
+                             {"load_tools", "ask_clarification", "notion-search", "notion-fetch"})
+        self.assertEqual(server.call_tool.await_count, 2)
+
     async def test_access_and_static_files(self):
-        for path in ("/", "/web.js", "/pet.js", "/assets/soybean.png", "/chat.css", "/markdown-it.js"):
+        for path in ("/", "/web.js", "/pet.js", "/assets/soybean.png", "/chat.css", "/markdown-it.js",
+                     "/citations.js", "/clarification.js", "/activity.js", "/toolbox.js", "/completions.js"):
             self.assertEqual((await self.local.get(path)).status_code, 200)
         for path in ("/bot02.py", "/settings.json", "/chat_store.py"):
             self.assertEqual((await self.local.get(path)).status_code, 404)
@@ -95,11 +185,107 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await self.lan.post("/api/quit", headers=headers, json={})).status_code, 403)
         self.assertFalse(self.server.closing.is_set())
 
+    async def test_workspace_completion(self):
+        await self.new(self.lan)
+        chat = await self.new(self.local)
+        root = self.server.data / "workspace"
+        sub = root / "田间 数据"
+        sub.mkdir(parents=True)
+        (sub / "记录 1.txt").write_text("试验田观测数据", encoding="utf-8")
+        (root / "Test.py").touch()
+        (root / "照片.png").touch()
+        (root / ".hidden").touch()
+        (root / "outside").symlink_to(root.parent, target_is_directory=True)
+        with patch.object(web.bot, "DEFAULT_WORKSPACE", root):
+            self.assertEqual((await self.lan.post("/api/files", json={})).status_code, 403)
+            for prefix in ("../", "田间 数据/../../", "/", "~/", "outside/"):
+                self.assertEqual((await self.local.post("/api/files", json={"prefix": prefix})).status_code, 403)
+            entries = (await self.local.post("/api/files", json={})).json()
+            self.assertEqual([e["name"] for e in entries], ["田间 数据", "Test.py", "照片.png"])
+            self.assertEqual((await self.local.post("/api/files", json={"images": True})).json(), [entries[0], entries[2]])
+            self.assertEqual((await self.local.post("/api/files", json={"prefix": "EST"})).json(), [entries[1]])
+            files = (await self.local.post("/api/files", json={"prefix": "田间 数据/记"})).json()
+            self.assertEqual(files, [{"name": "记录 1.txt", "folder": False}])
+            self.assertEqual(self.calls, [])
+            self.answers = ["已读取"]
+            await self.chat(self.local, chat, '分析 @"田间 数据/记录 1.txt"')
+            self.assertIn("试验田观测数据", self.calls[0]["messages"][-1]["content"])
+
+    async def test_tool_catalog_is_scoped_and_does_not_connect(self):
+        with patch.object(web.bot.MCPPool, "get", side_effect=AssertionError), \
+                patch("mcp_servers.NotionStore.load") as load:
+            local = (await self.local.post("/api/index", json={})).json()
+            lan = (await self.lan.post("/api/index", json={})).json()
+            self.assertEqual(set(local["mcp"]), {"exa", "amap", "notion"})
+            self.assertEqual(set(lan["mcp"]), {"exa", "amap", "notion"})
+            self.assertEqual(set(lan["mcp"]["notion"]["tools"]), {"notion-search", "notion-fetch"})
+            self.assertEqual(sum(len(service["tools"]) for service in local["mcp"].values()), 11)
+            self.assertEqual(len({t for names in local["tools"]["full"].values() for t in names}), 21)
+            self.assertEqual(local["custom_tools"], ["get_current_time", "generate_image", "generate_video"])
+            self.assertEqual(lan["custom_tools"], local["custom_tools"])
+            lan_tools = {name for group in lan["tools"]["qa"].values() for name in group}
+            self.assertEqual(lan_tools, set(lan["custom_tools"]) |
+                             {name for service in lan["mcp"].values() for name in service["tools"]})
+            for config in (local, lan):
+                for groups in config["tools"].values():
+                    names = {name for group in groups.values() for name in group}
+                    self.assertFalse({"get_weather", "calculate"} & names)
+                    self.assertIn("maps_weather", names)
+            self.assertNotIn("bash", str(lan["tools"]))
+            with patch.dict(os.environ, {"AMAP_MAPS_API_KEY": "fake-private-key", "EXA_API_KEY": ""}):
+                load.assert_not_called()
+                load.return_value = SimpleNamespace(tokens=None)
+                remote = await self.lan.post("/api/mcp", json={})
+                self.assertEqual(remote.json(), {"exa": "optional", "amap": "configured", "notion": "unauthorized"})
+                status = await self.local.post("/api/mcp", json={})
+                self.assertEqual(status.json(), remote.json())
+                self.assertNotIn("fake-private-key", status.text)
+            load.side_effect = RuntimeError("secret error")
+            with patch.dict(os.environ, {"AMAP_MAPS_API_KEY": "", "AMAP_API_KEY": "", "EXA_API_KEY": "secret"}):
+                status = await self.local.post("/api/mcp", json={})
+                self.assertEqual(status.json(), {"exa": "configured", "amap": "missing", "notion": "unknown"})
+                self.assertNotIn("secret", status.text)
+            self.server.jobs["test"] = SimpleNamespace(db=self.server.stores["local"],
+                                                       pool=SimpleNamespace(servers={"exa": object()}))
+            self.assertEqual((await self.local.post("/api/mcp", json={})).json()["exa"], "connected")
+            self.assertNotEqual((await self.lan.post("/api/mcp", json={})).json()["exa"], "connected")
+            self.server.jobs.clear()
+
+    async def test_removed_model_falls_back_and_cannot_be_requested(self):
+        old, qwen, deepseek = "qwen4-max", "qwen4-35b-a3b", "deepseek-v4.1-flash-1214"
+        settings = {"model": old, "reasoning_effort": {old: "xhigh", qwen: "default"}}
+        with patch.object(web.bot, "_read_settings", return_value=settings), \
+                patch("sys.stderr"):
+            index = (await self.local.post("/api/index", json={})).json()
+        self.assertEqual(index["models"], [
+            dict(id=qwen, label="Qwen4-35B-A3B", efforts=["off", "low", "high", "xhigh"], effort="high"),
+            dict(id=deepseek, label="DeepSeek-V4.1-Flash", efforts=["low", "high", "max"], effort="high"),
+        ])
+        self.assertEqual(list(index["efforts"]), [qwen, deepseek])
+        self.assertEqual(index["model"], qwen)
+        chat = (await self.local.post("/api/new", json={})).json()["id"]
+        for model, effort in ((old, "high"), ("kimi-k3.1-pro", "high"), (qwen, "default"),
+                              (qwen, "max"), (deepseek, "xhigh"), (deepseek, "off")):
+            response = await self.local.post("/chat", json=dict(
+                chat=chat, prompt="你好", model=model, effort=effort))
+            self.assertEqual(response.status_code, 400)
+        self.assertEqual(self.calls, [])
+
+    async def test_model_switch_and_effort_on_wire(self):
+        chat = await self.new(self.local)
+        for model, levels in web.bot.EFFORT_LEVELS.items():
+            for level in levels:
+                self.answers = ["你好"]
+                events = await self.chat(self.local, chat, "你好", model=model, effort=level)
+                self.assertEqual(events[-1]["type"], "done", events)
+                self.assertEqual(self.calls[-1]["model"], model)
+                self.assertEqual(self.calls[-1]["reasoning_effort"], "none" if level == "off" else level)
+
     async def test_configuration_without_credentials(self):
         chat = await self.new(self.local)
         with patch.object(web.bot.client, "api_key", web.bot.MISSING_KEY):
             result = await self.local.post("/chat", json=dict(
-                chat=chat, prompt="你好", model="qwen4-max", effort="default"))
+                chat=chat, prompt="你好", model="qwen4-35b-a3b", effort="high"))
         self.assertEqual(result.status_code, 400)
         self.assertEqual(result.json()["error"], web.bot.KEY_HINT)
         self.assertEqual(self.calls, [])
@@ -108,29 +294,238 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_streamed_tools_and_history(self):
         chat = await self.new(self.local)
-        self.answers = [("load_tools", {"group": "计算"}),
-                        ("calculate", {"left": "6", "op": "*", "right": "7"}), "答案是 **42**。", "42"]
-        events = await self.chat(self.local, chat, "6*7")
+        self.answers = [("load_tools", {"group": "日期时间"}),
+                        ("get_current_time", {"timezone": "UTC"}), "使用 **UTC**。", "UTC"]
+        events = await self.chat(self.local, chat, "查询 UTC 时间")
         self.assertEqual(events[-1]["type"], "done", events)
         logs = [e["label"] for e in events if e["type"] == "tool"]
         self.assertEqual(len(logs), 2)
-        self.assertIn("calculate(6 * 7)", logs[1])
-        self.assertIn("42", logs[1])
+        self.assertIn("get_current_time(UTC)", logs[1])
+        self.assertIn("UTC+0000", logs[1])
         self.assertEqual(self.calls[0]["reasoning_effort"], "high")
         await self.chat(self.local, chat, "刚才的答案是什么？")
-        self.assertEqual(self.calls[-1]["messages"][-2]["content"], "答案是 **42**。")
+        self.assertEqual(self.calls[-1]["messages"][-2]["content"], "使用 **UTC**。")
         saved = (await self.local.post("/api/open", json=dict(chat=chat))).json()
         self.assertEqual(len(saved["messages"]), 4)
         self.assertEqual(saved["messages"][1]["blocks"][0]["type"], "tool")
 
-    async def test_images_and_chart(self):
+    async def test_generated_media_and_history(self):
+        await self.check_generated_media(self.local, self.lan)
+
+    async def test_lan_generated_media_and_history(self):
+        other_lan = await self.browser(False)
+        await self.check_generated_media(self.lan, self.local, other_lan)
+
+    async def check_generated_media(self, client, *others):
+        chat = await self.new(client)
+        for other in others:
+            await self.new(other)
+        image = (web.ROOT / "docs/assets/soybean.png").read_bytes()
+        video = (web.ROOT / "tests/fixtures/clip.mp4").read_bytes()
+        requests = []
+
+        def respond(request):
+            requests.append(request)
+            if request.url.path.endswith("/images/generations"):
+                return httpx.Response(200, json={"data": [{"b64_json": base64.b64encode(image).decode()}]})
+            if request.url.path.endswith("/video-synthesis"):
+                return httpx.Response(200, json={"output": {"task_id": "job1", "task_status": "PENDING"}})
+            if request.url.path == "/api/v1/tasks/job1":
+                return httpx.Response(200, json={"output": {
+                    "task_status": "SUCCEEDED", "video_url": "https://example.oss.aliyuncs.com/clip?token=private",
+                }})
+            return httpx.Response(200, content=video)
+
+        self.answers = [
+            ("load_tools", {"group": "文生图"}), ("generate_image", {"prompt": "大豆插画", "size": "1024x1024"}),
+            ("load_tools", {"group": "文生视频"}),
+            ("generate_video", {"prompt": "幼苗", "duration": 2, "resolution": "480P", "ratio": "16:9"}),
+            "生成完成。", "收到。",
+        ]
+        with patch.dict(os.environ, DASHSCOPE_API_KEY="test-media-key"), patch("media_tools.POLL_SECONDS", 0), \
+                patch("media_tools.AsyncClient", side_effect=lambda **kw: httpx.AsyncClient(transport=httpx.MockTransport(respond))):
+            events = await self.chat(client, chat, "生成插画和视频", web=False)
+        self.assertEqual(events[-1]["type"], "done", events)
+        media = [e for e in events if e["type"] == "media"]
+        self.assertEqual([e["model"] for e in media], ["qwen-image-3.0-pro", "wan3.0-video"], events)
+        self.assertEqual([r.method for r in requests], ["POST", "POST", "GET", "GET"])
+        self.assertEqual(json.loads(requests[0].content)["model"], "qwen-image-3.0-pro")
+        self.assertEqual(requests[1].headers["X-DashScope-Async"], "enable")
+        self.assertIs(json.loads(requests[1].content)["parameters"]["audio"], True)
+        self.assertEqual(requests[2].headers["Authorization"], "Bearer test-media-key")
+        self.assertNotIn("Authorization", requests[3].headers)
+        self.assertNotIn("token=private", str(events) + str(self.calls))
+        self.assertNotIn("test-media-key", str(events) + str(self.calls))
+        saved = (await client.post("/api/open", json=dict(chat=chat))).json()["messages"][-1]
+        self.assertEqual([b for b in saved["blocks"] if b["type"] == "media"], media)
+        photo, clip = [f"/media/{chat}/{e['file']}" for e in media]
+        self.assertEqual((await client.get(photo)).content, image)
+        for path in (photo, clip):
+            for other in others:
+                self.assertEqual((await other.get(path)).status_code, 404)
+            self.assertEqual((await client.get(path, headers={"sec-fetch-site": "cross-site"})).status_code, 403)
+        part = await client.get(clip, headers={"Range": "bytes=4-11"})
+        self.assertEqual(part.status_code, 206)
+        self.assertEqual(part.content, video[4:12])
+        await self.chat(client, chat, "谢谢")
+        history = self.calls[-1]["messages"][-2]["content"]
+        self.assertIn("[已生成图片]", history)
+        self.assertIn("[已生成视频]", history)
+        await client.post("/api/delete", json=dict(chat=chat))
+        for path in (photo, clip):
+            self.assertEqual((await client.get(path)).status_code, 404)
+
+    async def test_media_failure_does_not_publish_files_or_resubmit(self):
+        chat = await self.new(self.local)
+        self.answers = [
+            ("load_tools", {"group": "文生视频"}),
+            ("generate_video", {"prompt": "晨光", "duration": 2, "resolution": "480P", "ratio": "16:9", "audio": False}),
+            "视频生成失败。",
+        ]
+        calls = []
+
+        def denied(request):
+            calls.append(request)
+            return httpx.Response(403, json={"code": "AccessDenied", "message": "private server details"})
+
+        with patch.dict(os.environ, DASHSCOPE_API_KEY="test-media-key"), \
+                patch("media_tools.AsyncClient", side_effect=lambda **kw: httpx.AsyncClient(transport=httpx.MockTransport(denied))):
+            events = await self.chat(self.local, chat, "生成一段静音视频", mode="full")
+        self.assertEqual([r.method for r in calls], ["POST"])
+        self.assertIs(json.loads(calls[0].content)["parameters"]["audio"], False)
+        self.assertNotIn("private server details", str(events) + str(self.calls))
+        self.assertFalse(any(e["type"] == "media" for e in events))
+        failure = next(e for e in events if e["type"] == "tool" and e["name"] == "generate_video")
+        self.assertTrue(failure["failed"])
+        self.assertIn("AccessDenied", failure["label"])
+
+    async def test_activity_subject_and_read_offset(self):
+        chat = await self.new(self.local)
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        directory = root / ("long-folder-" * 7)
+        directory.mkdir()
+        path = directory / "期刊目录.txt"
+        path.write_text("第一行\n第二行")
+        self.answers = [("load_tools", {"group": "浏览目录与读取文件或图片"}),
+                        ("read", {"path": str(path), "offset": 2, "limit": 1}), "读取完成"]
+        events = await self.chat(self.local, chat, "查看目录")
+        self.assertEqual(events[-1]["type"], "done")
+        live = next(e["web"] for e in events if (e.get("web") or {}).get("name") == "read")
+        tool = next(e for e in events if e.get("name") == "read")
+        for item in (live, tool):
+            self.assertEqual((item["subject"], item["offset"]), (path.name, 2))
+        self.assertIn("第二行", tool["label"])
+        saved = (await self.local.post("/api/open", json=dict(chat=chat))).json()["messages"]
+        self.assertIn(tool, saved[-1]["blocks"])
+
+    async def pending_question(self, client, chat):
+        async with asyncio.timeout(3):
+            while True:
+                messages = (await client.post("/api/open", json=dict(chat=chat))).json()["messages"]
+                if messages and messages[-1].get("clarification"):
+                    return messages[-1]
+                if messages and messages[-1]["status"] != "streaming":
+                    self.fail(messages[-1])
+                await asyncio.sleep(0.01)
+
+    async def test_clarification_resumes_same_turn(self):
+        chat = await self.new(self.local)
+        await self.new(self.lan)
+        question = "想侧重哪方面？"
+        self.answers = [("load_tools", {"group": "日期时间"}),
+                        ("ask_clarification", dict(question=question, options=[" 效率 ", "效率", "", "成本"])),
+                        "按成本优化。", "成本"]
+        stream = asyncio.create_task(self.chat(self.local, chat, "帮我优化一下", web=False))
+        other = await self.browser(True)
+        await other.post("/api/index", json={})
+        msg = await self.pending_question(other, chat)
+        pending = msg["clarification"]
+        self.assertEqual((await other.post("/api/clear", json={"chat": chat})).status_code, 409)
+        self.assertEqual(pending["options"], ["效率", "成本"])
+        self.assertEqual(len(self.calls), 2)
+        for call in self.calls:
+            self.assertIn("ask_clarification", [t["function"]["name"] for t in call["tools"]])
+        payload = dict(chat=chat, message=msg["id"], action="clarify", id=pending["id"], answer="成本\n每月预算 500")
+        for client, changed, code in [(self.lan, {}, 409), (other, {"id": "wrong"}, 409),
+                                      (other, {"answer": " "}, 400), (other, {"answer": "a"*4001}, 400)]:
+            self.assertEqual((await client.post("/api/control", json=payload | changed)).status_code, code)
+        self.assertFalse(stream.done())
+        (await other.post("/api/control", json=payload)).raise_for_status()
+        events = await asyncio.wait_for(stream, 3)
+        self.assertEqual(events[-1]["type"], "done", events)
+        self.assertEqual((await other.post("/api/control", json=payload)).status_code, 409)
+        self.assertTrue(any(e.get("clarification") == pending for e in events))
+        self.assertEqual(self.calls[-1]["messages"][-1]["content"], payload["answer"])
+        saved = (await self.local.post("/api/open", json=dict(chat=chat))).json()["messages"]
+        self.assertEqual(len(saved), 2)
+        self.assertIn(dict(type="clarified", question=question, answer=payload["answer"]), saved[1]["blocks"])
+        await self.chat(self.local, chat, "我想优化什么？")
+        self.assertIn(payload["answer"], self.calls[-1]["messages"][-2]["content"])
+        self.assertNotIn("ask_clarification", web.bot.agent.instructions)
+
+    async def test_stop_while_waiting_for_free_text(self):
+        chat = await self.new(self.lan)
+        self.answers = [("ask_clarification", dict(question="哪个城市？", options=[]))]
+        stream = asyncio.create_task(self.chat(self.lan, chat, "天气怎么样？"))
+        msg = await self.pending_question(self.lan, chat)
+        self.assertEqual(msg["clarification"]["options"], [])
+        (await self.lan.post("/api/control", json=dict(chat=chat, message=msg["id"], action="stop"))).raise_for_status()
+        self.assertEqual((await asyncio.wait_for(stream, 3))[-1]["type"], "stopped")
+        self.assertEqual(len(self.calls), 1)
+        self.assertFalse(self.server.jobs)
+
+    async def test_exa_sources_stream_and_history(self):
+        chat = await self.new(self.local)
+        server = MCPServerStreamableHttp(params={"url": "https://example.invalid"})
+        server.list_tools = AsyncMock(return_value=[
+            Tool(name="web_search_exa", inputSchema={"type": "object", "properties": {"query": {"type": "string"}}})
+        ])
+        url = "https://www.example.org/paper"
+        results = [{"url": url}, {"url": "https://test.example.cn", "title": "资料二"},
+                   {"url": "javascript:void(0)"}, {"url": "https://user:pw@example.org"}]
+        server.call_tool = AsyncMock(return_value=CallToolResult(content=[
+            TextContent(type="text", text=f"Title: 资料一\nURL: {url}\nText: 正文 https://ignored.invalid"),
+            TextContent(type="text", text=json.dumps({"results": results}, ensure_ascii=False)),
+        ]))
+        self.answers = [("load_tools", {"group": "Exa网页搜索与读取"}),
+                        ("web_search_exa", {"query": "大豆"}), "[资料一](#source-1)。【1，2】", "资料二"]
+        with patch.object(web.bot.MCPPool, "get", AsyncMock(return_value=server)):
+            events = await self.chat(self.local, chat, "查找相关资料")
+        self.assertEqual(events[-1]["type"], "done", events)
+        sources = next(e for e in events if e["type"] == "sources")
+        search = next(e for e in events if e.get("name") == "web_search_exa")
+        self.assertEqual(search["subject"], "大豆")
+        self.assertEqual(search["sourceIds"], [1, 2])
+        self.assertEqual(sources["items"], [dict(id=1, title="资料一", source=url),
+                                           dict(id=2, title="资料二", source="https://test.example.cn")])
+        self.assertIn("【1】" + url, str(self.calls[-1]["messages"][-1]["content"]))
+        saved = (await self.local.post("/api/open", json=dict(chat=chat))).json()["messages"]
+        self.assertIn(sources, saved[-1]["blocks"])
+        await self.chat(self.local, chat, "第二条是什么？")
+        self.assertIn("【2】https://test.example.cn", self.calls[-1]["messages"][-2]["content"])
+
+    def test_source_index_reuses_numbers_for_fetched_pages(self):
+        index = web.SourceIndex()
+        url = "https://example.org/article"
+        self.assertEqual(index.register("search", f"Title: 标题\nURL: {url}"),
+                         [dict(id=1, source=url, title="标题")])
+        self.assertEqual(index.register("fetch", "网页正文", json.dumps({"url": url})), [])
+        self.assertEqual(index.calls["fetch"], index.calls["search"])
+        self.assertFalse(index.register("invalid", [{"url": "file:///tmp/file"},
+                                                    {"url": "https://user@host/"}, {"url": "https://[no"}]))
+        next_page = "https://example.org/other"
+        self.assertEqual(index.register("other", {"type": "text", "text": "正文"},
+                                        json.dumps({"url": next_page})),
+                         [dict(id=2, source=next_page, title="")])
+
+    async def test_images_and_markdown(self):
         chat = await self.new(self.lan)
         image = (web.ROOT / "docs/assets/soybean.png").read_bytes()
-        self.answers = ['图表\n```ui 测试\n<slider id="n" min="0" max="10" value="1"/>\n<text>{n}</text>\n```']
+        self.answers = ["图片里有一颗小豆芽。"]
         events = await self.chat(self.lan, chat, "分析图像", images=[
             dict(name="soy.png", data=base64.b64encode(image).decode())])
         self.assertEqual(events[-1]["type"], "done", events)
-        self.assertIn("ui_end", [e["type"] for e in events])
+        self.assertEqual("".join(e["text"] for e in events if e["type"] == "text"), "图片里有一颗小豆芽。")
         self.assertEqual(self.calls[0]["messages"][-1]["content"][0]["type"], "image_url")
         image_id = events[0]["user"]["blocks"][1]["id"]
         path = f"/images/{chat}/{image_id}"
@@ -139,6 +534,47 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
         second = await self.browser(False)
         await self.new(second)
         self.assertEqual((await second.get(path)).status_code, 404)
+
+    async def test_markdown_only_and_retired_routes(self):
+        chat = await self.new(self.local)
+        code = "普通代码示例\n```openui\nroot = Text(\"示例\")\n```"
+        self.answers = [code]
+        events = await self.chat(self.local, chat, "解释这段代码")
+        self.assertEqual("".join(e["text"] for e in events if e["type"] == "text"), code)
+        self.assertFalse(any(e["type"] == "visual" or e["type"].startswith("openui") for e in events))
+        self.assertNotIn("OpenUI", self.calls[0]["messages"][0]["content"])
+        self.assertIn("不使用表格", self.calls[0]["messages"][0]["content"])
+        for path in ("/tables.js", "/tables.css", "/visual.js", "/snapshot.js", "/openui.js", "/openui.css", "/openui-frame.html",
+                     "/openui-map.js", "/openui-worker.js", "/jsep.js", "/ui-runtime.js", "/frame.html"):
+            self.assertEqual((await self.local.get(path)).status_code, 404, path)
+        for path in ("/api/openui-images", "/api/openui-route", "/api/state"):
+            self.assertEqual((await self.local.post(path, json=dict(chat=chat))).status_code, 404, path)
+        policy = (await self.local.get("/")).headers["content-security-policy"]
+        self.assertIn("frame-src 'none'", policy)
+        self.assertNotIn("https:", policy)
+
+    async def test_old_charts_are_title_only_without_rewriting_history(self):
+        chat = await self.new(self.local)
+        store = self.server.stores["local"]
+        _, _, reply, _ = store.begin(chat, "过去的问题")
+        original = [
+            dict(type="clarified", question="哪个城市？", answer="小店区"),
+            dict(type="visual", id="a", title="天气", openui="private source", state={"n": 1}),
+            dict(type="visual", id="b", title="统计", ui=[[-1, "box", {}]]),
+            dict(type="text", text="正文"),
+        ]
+        store.set_scope(chat, reply["id"], "allow")
+        store.checkpoint(chat, reply["id"], original, "done")
+        result = (await self.local.post("/api/open", json=dict(chat=chat))).json()
+        self.assertEqual(result["messages"][-1]["blocks"], [
+            original[0], dict(type="archive", title="天气"), dict(type="archive", title="统计"), original[-1],
+        ])
+        self.answers = ["收到"]
+        await self.chat(self.local, chat, "继续")
+        self.assertNotIn("private source", str(self.calls[-1]["messages"]))
+        with store.connection() as db:
+            saved = db.execute("SELECT blocks FROM messages WHERE id=?", (reply["id"],)).fetchone()
+            self.assertEqual(json.loads(saved[0]), original)
 
     async def test_quit_while_paused(self):
         chat = await self.new(self.local)
