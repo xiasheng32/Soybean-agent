@@ -1,9 +1,27 @@
 // Optional Chrome regression suite. Only the local fixture receives input.
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
+const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { createInterface } = require('node:readline');
 const { chromium } = require('playwright-core');
+
+async function checkFonts(page) {
+  await page.evaluate(() => document.fonts.ready);
+  for (const [selector, sample, family] of [
+    ['.welcome h1', '今天想聊点什么', 'Noto Sans SC'],
+    ['#model', 'Qwen4', 'JetBrains Mono'],
+    ['#prompt', 'AI', 'JetBrains Mono'],
+    ['#tools-toggle', 'MCP', 'Noto Sans SC'],
+  ]) {
+    const loaded = await page.locator(selector).evaluate(async (el, sample) => {
+      const style = getComputedStyle(el);
+      const faces = await document.fonts.load(style.fontSize + ' ' + style.fontFamily, sample);
+      return faces.map(face => face.family);
+    }, sample);
+    assert.ok(loaded.includes(family), selector + ' 应加载 ' + family);
+  }
+}
 
 async function run() {
   const server = spawn(process.env.PYTHON || 'python', ['-B', join(__dirname, 'browser_fixture.py')], {
@@ -31,6 +49,7 @@ async function run() {
     await page.addInitScript(() => localStorage.setItem('soyagent02.web', 'off'));
     await page.goto(url);
     await page.locator('#model-toggle:enabled').waitFor();
+    await checkFonts(page);
     const tools = page.locator('#tools-toggle');
     const toolbox = page.locator('#toolbox');
     const custom = toolbox.locator('#tools-local details').filter({ hasText: '自定义工具' });
@@ -244,22 +263,28 @@ async function run() {
     const questions = panel.locator('#starter-questions button');
     const welcomePrompt = '今天有什么可以帮您？';
     assert.equal(await input.getAttribute('placeholder'), welcomePrompt);
-    const categories = ['大豆选种', '播种出苗', '田间管理', '病虫防治', '科研前沿'];
-    const fieldQuestions = [/耐旱/, /出苗不齐/, /保花保荚/, /蚜虫/];
-    function checkAudience(index, items, media = true) {
+    const categories = ['栽培', '育种', '植保'];
+    const examples = [/补种/, /多收多少斤/, /蚜虫/];
+    const breeding = topics.filter({hasText: '育种'});
+    async function checkTopics(buttons) {
+      assert.deepEqual(await buttons.allTextContents(), categories);
+      assert.ok(await buttons.evaluateAll(items => items.every(item =>
+        item.offsetTop === items[0].offsetTop && item.getBoundingClientRect().right <= innerWidth
+      )), '三类建议应在一行内显示');
+    }
+    function checkSuggestions(index, items, media = true) {
       assert.equal(items.length, 5);
       assert.equal(items.filter(text => /^画一张/.test(text)).length, media ? 1 : 0);
       assert.equal(items.filter(text => /^生成一段.*视频/.test(text)).length, media ? 1 : 0);
       assert.ok(items.slice(0, 3).every(text => !/画一张|生成一段/.test(text)));
-      if (index < fieldQuestions.length) {
-        assert.ok(items.some(text => fieldQuestions[index].test(text)));
-        for (const text of items) assert.doesNotMatch(text, /论文|基因组|AI|HiEGP|DOI/);
-      } else {
-        assert.ok(items.some(text => /预测精度/.test(text)));
-        assert.ok(items.some(text => /泛基因组/.test(text)));
-      }
+      const expected = [
+        [/播大豆/, /补种/, /浇水/, media ? /数豆苗/ : /几斤/, media ? /尺子/ : /松土/],
+        [/种子袋/, /抗倒/, /多收多少斤/, media ? /排垄/ : /比产量/, media ? /试芽/ : /发芽率/],
+        [/发黄.*拍/, /蚜虫/, /除草/, media ? /查虫路线/ : /卷叶/, /豆荚/],
+      ];
+      expected[index].forEach((pattern, i) => assert.match(items[i], pattern));
     }
-    assert.deepEqual(await topics.allTextContents(), categories);
+    await checkTopics(topics);
     const composer = await page.locator('#form').boundingBox();
     const suggestions = new Set();
     for (const [i, label] of categories.entries()) {
@@ -268,14 +293,14 @@ async function run() {
       assert.equal(await panel.locator('#starter-title').innerText(), label);
       assert.deepEqual(await page.locator('#form').boundingBox(), composer);
       const items = await questions.allTextContents();
-      checkAudience(i, items);
+      checkSuggestions(i, items);
       for (const question of items) suggestions.add(question);
       await panel.getByRole('button', {name: '关闭建议'}).click();
       assert.equal(await panel.isVisible(), false);
       assert.equal(await topics.nth(i).getAttribute('aria-expanded'), 'false');
     }
-    assert.equal(suggestions.size, 25);
-    for (const [i, pattern] of fieldQuestions.entries()) {
+    assert.equal(suggestions.size, categories.length * 5);
+    for (const [i, pattern] of examples.entries()) {
       await topics.nth(i).click();
       const example = questions.filter({hasText: pattern}).first();
       const text = await example.innerText();
@@ -294,34 +319,34 @@ async function run() {
         assert.equal(await page.locator('#conversation .message').count(), 0);
       }
     }
-    await topics.last().click();
-    await questions.filter({hasText: 'DOI'}).click();
-    const paperSearch = await input.inputValue();
+    await breeding.click();
+    await questions.filter({hasText: '我们县'}).click();
+    const seedLookup = await input.inputValue();
     await page.context().setOffline(true);
     await page.waitForFunction(() => !navigator.onLine);
-    assert.equal(await input.inputValue(), paperSearch);
+    assert.equal(await input.inputValue(), seedLookup);
     const offline = new Set();
     for (const [i, topic] of (await topics.all()).entries()) {
       await topic.click();
       const items = await questions.allTextContents();
-      checkAudience(i, items);
+      checkSuggestions(i, items);
       for (const question of items) {
-        assert.doesNotMatch(question, /主推|本地天气|最新|HiEGP|近一年|近两年|DOI/);
+        assert.doesNotMatch(question, /看看天气|查查|我们县/);
         offline.add(question);
       }
       await page.keyboard.press('Escape');
     }
-    assert.equal(offline.size, 25);
-    await topics.last().click();
-    const keywords = questions.filter({hasText: '中英文检索词'});
-    const offlinePrompt = await keywords.innerText();
-    await keywords.click();
+    assert.equal(offline.size, categories.length * 5);
+    await breeding.click();
+    const maturity = questions.filter({hasText: '霜前熟'});
+    const offlinePrompt = await maturity.innerText();
+    await maturity.click();
     assert.equal(await input.inputValue(), offlinePrompt);
     await page.context().setOffline(false);
     await page.waitForFunction(() => navigator.onLine);
-    await topics.last().click();
-    await questions.filter({hasText: 'DOI'}).click();
-    assert.equal(await input.inputValue(), paperSearch);
+    await breeding.click();
+    await questions.filter({hasText: '我们县'}).click();
+    assert.equal(await input.inputValue(), seedLookup);
     // Clients without generation tools still get five questions per topic.
     const limited = await browser.newPage({locale: 'zh-CN', reducedMotion: 'reduce'});
     limited.setDefaultTimeout(7000);
@@ -333,7 +358,7 @@ async function run() {
     await limited.locator('#model-toggle:enabled').waitFor();
     for (const i of categories.keys()) {
       await limited.locator('#starter-topics button').nth(i).click();
-      checkAudience(i, await limited.locator('#starter-questions button').allTextContents(), false);
+      checkSuggestions(i, await limited.locator('#starter-questions button').allTextContents(), false);
       await limited.keyboard.press('Escape');
     }
     await limited.close();
@@ -343,6 +368,7 @@ async function run() {
     lan.on('pageerror', error => errors.push(error.message));
     await lan.goto(lanUrl);
     await lan.locator('#model-toggle:enabled').waitFor();
+    await checkFonts(lan);
     await lan.locator('#expand').click();
     await lan.locator('#tools-toggle').click();
     assert.equal(await lan.locator('#tools-local details').count(), 1);
@@ -356,14 +382,15 @@ async function run() {
     await lan.keyboard.press('Escape');
     const lanTopics = lan.locator('#starter-topics button');
     const lanQuestions = lan.locator('#starter-questions button');
+    await checkTopics(lanTopics);
     for (const i of categories.keys()) {
       await lanTopics.nth(i).click();
-      checkAudience(i, await lanQuestions.allTextContents());
+      checkSuggestions(i, await lanQuestions.allTextContents());
       await lan.keyboard.press('Escape');
     }
     for (const [pattern, tag, label] of [[/^画一张/, 'img', '下载图片'], [/^生成一段/, 'video', '下载视频']]) {
       if (tag === 'video') await lan.locator('#new-mobile').click();
-      await lanTopics.nth(1).click();
+      await lanTopics.filter({hasText: '植保'}).click();
       await lanQuestions.filter({hasText: pattern}).click();
       assert.match(await lan.locator('#prompt').inputValue(), pattern);
       await lan.locator('#send').click();
@@ -379,6 +406,70 @@ async function run() {
       await lan.reload();
       await output.waitFor();
     }
+    await lan.locator('#new-mobile').click();
+    await lanTopics.first().waitFor();
+    const photo = readFileSync(join(__dirname, 'fixtures/photo.heic'));
+    const picker = lan.locator('#image-files');
+    assert.match(await picker.getAttribute('accept'), /image\/heic,image\/heif/);
+    const previews = [];
+    lan.on('request', req => {
+      if (req.url().endsWith('/api/image-preview')) previews.push(req);
+    });
+    await picker.setInputFiles({name: 'IMG_001.HEIC', mimeType: 'application/octet-stream', buffer: photo});
+    const thumb = lan.locator('#attachments .image-thumb');
+    await lan.waitForFunction(() => {
+      const button = document.querySelector('#attachments .image-thumb');
+      return button?.querySelector('img')?.naturalWidth || button?.textContent.includes('预览');
+    });
+    assert.equal(previews.length, 0, '选择照片不应自动上传草稿');
+    const native = await thumb.locator('img').count();
+    await thumb.click();
+    await lan.locator('#image-viewer[open] img').evaluate(img => img.decode());
+    assert.equal(previews.length, native ? 0 : 1);
+    await lan.keyboard.press('Escape');
+    await lan.evaluate(bytes => {
+      for (const [event, name, type] of [['drop', '田间.heif', ''], ['paste', '图像', 'image/heic']]) {
+        const items = new DataTransfer();
+        items.items.add(new File([new Uint8Array(bytes)], name, {type}));
+        const attachment = event === 'drop' ? new DragEvent(event, {dataTransfer: items, bubbles: true}) :
+          new ClipboardEvent(event, {clipboardData: items, bubbles: true});
+        document.querySelector('#form').dispatchEvent(attachment);
+      }
+    }, [...photo]);
+    assert.equal(await thumb.count(), 3);
+    // Exercise the native-preview path even on Chrome builds without a HEIF decoder.
+    await lan.evaluate(async () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 1500;
+      canvas.height = 3000;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#29754a';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      const blob = await new Promise(resolve => canvas.toBlob(resolve));
+      const files = new DataTransfer();
+      files.items.add(new File([blob], 'IMG_LIVE.HEIC', {type: blob.type}));
+      const input = document.querySelector('#image-files');
+      input.files = files.files;
+      input.dispatchEvent(new Event('change', {bubbles: true}));
+    });
+    await thumb.nth(3).locator('img').evaluate(img => img.decode());
+    assert.equal(previews.length, native ? 0 : 1);
+    await lan.locator('#prompt').fill('这是什么');
+    const sending = lan.waitForRequest(req => req.url().endsWith('/chat'));
+    await lan.locator('#send').click();
+    const {images} = (await sending).postDataJSON();
+    assert.equal(images.length, 4);
+    assert.match(images[0].data, /^\/9j\//, '已经预览的照片应发送 JPEG');
+    if (!native) assert.equal(images[1].data, photo.toString('base64'), '无法本地解码时保留原件交给服务端');
+    assert.equal(images[3].name, 'IMG_LIVE.HEIC');
+    assert.match(images[3].data, /^\/9j\//, '可直接预览的实况照片应在发送前转为 JPEG');
+    await lan.getByText('已收到照片。').waitFor();
+    await lan.reload();
+    const savedPhotos = lan.locator('.message-images img');
+    await savedPhotos.first().waitFor();
+    assert.equal(await savedPhotos.count(), 4);
+    for (const img of await savedPhotos.all()) await img.evaluate(node => node.decode());
+    assert.deepEqual(await savedPhotos.last().evaluate(img => [img.naturalWidth, img.naturalHeight]), [1280, 2560]);
     await lan.close();
     await input.fill('');
     await topics.first().press('Enter');
@@ -394,6 +485,7 @@ async function run() {
     assert.ok(popup.x >= 0 && popup.y >= 0 && popup.x + popup.width <= 320 && popup.y + popup.height <= 568);
     await input.press('Escape');
     await input.fill('');
+    await checkTopics(topics);
     for (const topic of await topics.all()) {
       await topic.click();
       const card = await panel.locator('.starter-card').boundingBox();
@@ -401,8 +493,8 @@ async function run() {
       assert.ok(await questions.evaluateAll(items => items.every(item => item.scrollWidth <= item.clientWidth)));
       await page.keyboard.press('Escape');
     }
-    await topics.last().click();
-    assert.ok(await questions.filter({hasText: 'HiEGP'}).isVisible());
+    await breeding.click();
+    assert.ok(await questions.filter({hasText: '抗倒'}).isVisible());
     const suggestion = await questions.last().innerText();
     await questions.last().click();
     assert.equal(await input.inputValue(), suggestion);
@@ -411,9 +503,9 @@ async function run() {
     assert.equal(await page.locator('#conversation .message').count(), 0);
     await input.fill('我在黑龙江。');
     await topics.first().click();
-    const variety = await questions.first().innerText();
+    const fieldPrompt = await questions.first().innerText();
     await questions.first().click();
-    assert.equal(await input.inputValue(), '我在黑龙江。\n' + variety);
+    assert.equal(await input.inputValue(), '我在黑龙江。\n' + fieldPrompt);
     await input.fill('');
     assert.equal(await input.getAttribute('placeholder'), welcomePrompt);
     await page.setViewportSize({ width: 1140, height: 920 });
@@ -654,7 +746,7 @@ async function run() {
     assert.ok(await page.locator('.generated-media').evaluateAll(cards =>
       cards.every(card => card.getBoundingClientRect().right <= innerWidth && card.scrollWidth <= card.clientWidth)));
     assert.deepEqual(errors, []);
-    console.log('Chrome checks passed for completions, starters, the toolbox, chat, media downloads, playback and history.');
+    console.log('Chrome checks passed for fonts, completions, starters, the toolbox, chat, iPhone photos, media downloads, playback and history.');
   } finally {
     await browser?.close();
     server.kill();

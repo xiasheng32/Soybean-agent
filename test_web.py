@@ -7,6 +7,7 @@ import os
 import sys
 import tempfile
 import unittest
+from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -14,6 +15,7 @@ from unittest.mock import AsyncMock, patch
 import httpx
 from agents.mcp import MCPServerStreamableHttp
 from mcp.types import CallToolResult, TextContent, Tool
+from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 try:
@@ -185,6 +187,17 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await self.lan.post("/api/quit", headers=headers, json={})).status_code, 403)
         self.assertFalse(self.server.closing.is_set())
 
+    async def test_local_and_lan_share_web_fonts(self):
+        for name in ("JetBrainsMono", "NotoSansSC", "NotoSansSC-Latin"):
+            path = f"/assets/{name}.woff2"
+            local = await self.local.get(path)
+            lan = await self.lan.get(path)
+            for response in (local, lan):
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.headers["content-type"], "font/woff2")
+                self.assertTrue(response.content.startswith(b"wOF2"))
+            self.assertEqual(local.content, lan.content)
+
     async def test_workspace_completion(self):
         await self.new(self.lan)
         chat = await self.new(self.local)
@@ -203,6 +216,10 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
             entries = (await self.local.post("/api/files", json={})).json()
             self.assertEqual([e["name"] for e in entries], ["田间 数据", "Test.py", "照片.png"])
             self.assertEqual((await self.local.post("/api/files", json={"images": True})).json(), [entries[0], entries[2]])
+            (root / "IMG.HEIC").touch()
+            (root / "IMG.heif").touch()
+            photos = await self.local.post("/api/files", json={"images": True, "prefix": "IMG"})
+            self.assertEqual([p["name"] for p in photos.json()], ["IMG.HEIC", "IMG.heif"])
             self.assertEqual((await self.local.post("/api/files", json={"prefix": "EST"})).json(), [entries[1]])
             files = (await self.local.post("/api/files", json={"prefix": "田间 数据/记"})).json()
             self.assertEqual(files, [{"name": "记录 1.txt", "folder": False}])
@@ -534,6 +551,53 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
         second = await self.browser(False)
         await self.new(second)
         self.assertEqual((await second.get(path)).status_code, 404)
+
+    async def test_iphone_photo_preview_and_chat(self):
+        raw = (web.ROOT / "tests/fixtures/photo.heic").read_bytes()
+        for client, name in ((self.local, "田间.HEIC"), (self.lan, "IMG_001.heif")):
+            chat = await self.new(client)
+            images = [dict(name=name, data=base64.b64encode(raw).decode())]
+            preview = await client.post("/api/image-preview", json=dict(images=images))
+            self.assertEqual(preview.headers["content-type"], "image/jpeg")
+            with Image.open(BytesIO(preview.content)) as image:
+                self.assertEqual(image.format, "JPEG")
+                self.assertEqual(image.size, (96, 128))
+                self.assertFalse(image.getexif())
+            self.assertEqual((await client.post("/api/open", json=dict(chat=chat))).json()["messages"], [])
+            self.answers = ["已看图。"]
+            events = await self.chat(client, chat, "", images=images)
+            self.assertEqual(events[-1]["type"], "done", events)
+            block = events[0]["user"]["blocks"][0]
+            self.assertEqual(block["name"], name)
+            saved = await client.get(f"/images/{chat}/{block['id']}")
+            self.assertEqual(saved.content, preview.content)
+            self.assertEqual(saved.headers["content-type"], "image/jpeg")
+            part = self.calls[-1]["messages"][-1]["content"][0]
+            self.assertEqual(part["image_url"]["url"], "data:image/jpeg;base64," + base64.b64encode(saved.content).decode())
+
+    async def test_iphone_photo_without_webp_decoder(self):
+        await self.new(self.lan)
+        raw = (web.ROOT / "tests/fixtures/photo.heic").read_bytes()
+        upload = {"name": "IMG.HEIC", "data": base64.b64encode(raw).decode()}
+        Image.init()
+        with patch.dict(Image.OPEN):
+            Image.OPEN.pop("WEBP", None)
+            preview = await self.lan.post("/api/image-preview", json={"images": [upload]})
+        self.assertEqual(preview.status_code, 200)
+        self.assertEqual(preview.headers["content-type"], "image/jpeg")
+
+    async def test_iphone_photo_validation(self):
+        upload = {"name": "假的.HEIC", "data": base64.b64encode(b"not a photo").decode()}
+        endpoint = "/api/image-preview"
+        self.assertEqual((await self.lan.post(endpoint, json={"images": [upload]})).status_code, 403)
+        await self.new(self.lan)
+        for items in ([upload], [], [upload, upload], [{"id": "a" * 32}]):
+            self.assertEqual((await self.lan.post(endpoint, json={"images": items})).status_code, 400)
+        upload["data"] = base64.b64encode((web.ROOT / "tests/fixtures/photo.heic").read_bytes()).decode()
+        with patch("ui.resources.MAX_IMAGE_EDGE", 100):
+            error = await self.lan.post(endpoint, json={"images": [upload]})
+            self.assertEqual(error.status_code, 400)
+            self.assertIn("100 像素", error.json()["error"])
 
     async def test_markdown_only_and_retired_routes(self):
         chat = await self.new(self.local)

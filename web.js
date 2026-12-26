@@ -235,6 +235,10 @@ async function request(path, data = {}, stream = false) {
   return stream ? response : response.json();
 }
 const api = (name, data) => request('/api/' + name, data);
+async function previewPhoto(file) {
+  const response = await request('/api/image-preview', { images: [await imagePayload(file)] }, true);
+  return response.blob();
+}
 function run(action) {
   return (...args) =>
     Promise.resolve()
@@ -472,7 +476,7 @@ function updateForm() {
   updatePet();
   const draft = activeDraft();
   const reply = draft.clarifyDraft;
-  showDraftImages(draft, updateForm);
+  showDraftImages(draft, updateForm, previewPhoto);
   if (config?.image_limits) $('add-image').disabled = !!reply;
   $('attachments').hidden = !draft.images.length || !!reply;
   input.readOnly = !!reply?.sending;
@@ -895,7 +899,11 @@ async function send(c, prompt, { typed = false, images = [] } = {}) {
       chat: c.id, prompt,
       model: selectedModel, effort: selectedEffort, mode,
     };
-    if (images.length) payload.images = await Promise.all(images.map(imagePayload));
+    if (images.length) {
+      // Keep only one full-size photo conversion in memory on mobile.
+      payload.images = [];
+      for (const image of images) payload.images.push(await imagePayload(image, config.image_limits.edge));
+    }
     if (c.deleted) return;
     const response = await request('/chat', payload, true);
     delete payload.images;

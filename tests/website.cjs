@@ -21,10 +21,17 @@ async function check(browser, url, width, height) {
     await page.waitForFunction(expected => navigator.clipboard.readText().then(text => text === expected),
       await source.textContent());
   }
-  assert.equal(await page.title(), 'Soybean agent v0.2.0');
+  const version = 'v0.2.1';
+  assert.equal(await page.title(), 'Soybean agent ' + version);
+  assert.ok((await find('meta[property="og:title"]').getAttribute('content')).includes(version));
+  assert.equal(await find('.versions summary').textContent(), version);
+  assert.equal(await find('.versions [aria-current="page"]').textContent(), version + ' 当前版本');
+  assert.match(await find('#tools').textContent(), /实况照片.*静态主图/);
   assert.doesNotMatch(await find('body').textContent(), /终端|Ghostty|命令行/);
   assert.match(await find('.meadow img').evaluate(img => img.currentSrc), /meadow(-mobile)?\.webp$/);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+  assert.equal(await find('.version, a[href*="/releases/tag/"]').count(), 0);
+  assert.doesNotMatch(await find('body').innerText(), /v\d+\.\d+\.\d+ 已发布/);
   await find('#sprout').click();
   await find('.hero .motion').click();
   await find('.hero .motion[aria-label="暂停动效"]').click();
@@ -51,6 +58,8 @@ async function check(browser, url, width, height) {
   await find('.screen .prev').click();
   assert.equal(await find('.count').textContent(), '05 / 05');
 
+  assert.match(await find('#video-prompt').innerText(), /有鸟鸣和树叶沙沙声/);
+  assert.doesNotMatch(await find('#video-prompt').innerText(), /无/);
   for (const id of ['image-prompt', 'video-prompt']) {
     await copy(find('[data-copy="#' + id + '"]'), find('#' + id));
   }
@@ -60,7 +69,10 @@ async function check(browser, url, width, height) {
   }
   const video = find('video');
   await find('.watch').click();
+  await video.evaluate(v => { v.textTracks[0].mode = 'hidden'; });
   await page.waitForFunction(() => document.querySelector('video').currentTime > 0.15);
+  await page.waitForFunction(() => document.querySelector('video').textTracks[0].cues?.length);
+  assert.match(await video.evaluate(v => v.textTracks[0].cues[0].text), /鸟鸣和树叶沙沙声/);
   assert.ok(await video.evaluate(v => v.controls && !v.muted && v.volume > 0 &&
     v.webkitAudioDecodedByteCount > 0 && v.videoWidth === 1280 && Math.abs(v.duration - 5) < 0.1));
   await video.evaluate(v => v.pause());
@@ -73,6 +85,7 @@ async function check(browser, url, width, height) {
   for (const block of await find('pre').all()) {
     await copy(block.locator('button'), block.locator('code'));
   }
+  assert.match(await find('pre code').first().textContent(), /^git clone https:/);
   assert.equal(await find('pre code').last().textContent(), 'python bot02-web.py');
   await find('.versions summary').click();
   await find('.versions a[href="v0.1.0/"]').click();

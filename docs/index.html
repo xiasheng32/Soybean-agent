@@ -4,19 +4,19 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#b3e5fb">
-  <title>Soybean agent v0.2.0</title>
+  <title>Soybean agent v0.2.1</title>
   <meta name="description" content="和小豆芽一起选豆种、查天气、读田间记录、找研究文献，还能在浏览器里生成大豆插画和视频。">
-  <meta property="og:title" content="Soybean agent v0.2.0 · 大豆种植与科研 AI 助手">
+  <meta property="og:title" content="Soybean agent v0.2.1 · 大豆种植与科研 AI 助手">
   <meta property="og:description" content="从选种到科研，看看小豆芽如何帮你读懂资料、整理田间记录，制作大豆图像与视频。">
-  <meta property="og:image" content="https://xiasheng32.github.io/Soybean-agent/shots/home.webp">
+  <meta property="og:image" content="https://xiasheng32.github.io/Soybean-agent/shots/home.webp?v=0.2.1">
   <meta property="og:url" content="https://xiasheng32.github.io/Soybean-agent/">
   <meta property="og:locale" content="zh_CN">
   <link rel="canonical" href="https://xiasheng32.github.io/Soybean-agent/">
   <link rel="icon" type="image/png" sizes="32x32" href="assets/soybean-32.png">
   <link rel="apple-touch-icon" href="assets/soybean.png">
   <link rel="preload" as="font" type="font/woff2" href="assets/JetBrainsMono.woff2" crossorigin>
-  <link rel="stylesheet" href="style.css?v=0.2.0">
-  <script type="module" src="main.js?v=0.2.0"></script>
+  <link rel="stylesheet" href="style.css?v=0.2.1">
+  <script type="module" src="main.js?v=0.2.1"></script>
 </head>
 <body>
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -62,9 +62,6 @@
       </picture>
 
       <div class="intro">
-        <a class="version" href="https://github.com/xiasheng32/Soybean-agent/releases/tag/v0.2.0" rel="noopener" target="_blank">
-          <i></i>v0.2.0 已发布<svg class="icon"><use href="#out"/></svg>
-        </a>
         <h1 id="title"><img src="assets/wordmark.svg" alt="Soybean agent" width="730" height="85"></h1>
         <p>面向大豆种植与科研的 AI 助手</p>
         <div class="actions">
@@ -123,8 +120,8 @@
                 <p>在电脑上用 <code>@</code> 引用巡田表格，让小豆芽按地块比较两次记录，找出打蔫植株增加最多的地方。</p>
               </article>
               <article hidden>
-                <h3>大豆叶背有蚜虫，多到什么程度才要防治？</h3>
-                <p>从「病虫防治」里选一个问题，补上生育期、虫量和地点。请小豆芽帮你查找当地植保部门的防治建议，点开来源核对。</p>
+                <h3>帮我查查，本地大豆每株有多少蚜虫才要治？</h3>
+                <p>点输入框下方的「植保」，选中这条问题，补上所在县、豆苗长到哪一步和叶背的虫量。请小豆芽查找当地植保部门的建议，点开来源核对。</p>
               </article>
               <article hidden>
                 <h3>为大豆蛋白与油分协同改良拟中英文检索词</h3>
@@ -138,7 +135,7 @@
               <img class="active" src="shots/seed.webp" width="2032" height="1448" alt="小豆芽列出种子包装上值得核对的信息" loading="lazy">
               <img src="shots/sowing.webp" width="2032" height="1448" alt="查询播种天气前，输入框上方提示补充地块所在的县或乡镇" loading="lazy">
               <img src="shots/field.webp" width="2032" height="1448" alt="读取田间记录，比较北坡田、河西田和南沟田的打蔫株数" loading="lazy">
-              <img src="shots/pest.webp" width="2032" height="1448" alt="病虫防治下的预报、蚜虫、食心虫、绘图和视频提问建议" loading="lazy">
+              <img src="shots/pest.webp?v=0.2.1" width="2032" height="1448" alt="植保下的豆苗发黄、查蚜虫、除草、查虫路线图和剥荚查虫视频建议" loading="lazy">
               <img src="shots/research.webp" width="2032" height="1448" alt="大豆蛋白和油分协同改良的中英文关键词与检索式" loading="lazy">
               <span class="round"><svg class="icon"><use href="#expand"/></svg></span>
             </button>
@@ -173,8 +170,8 @@
           </article>
           <article>
             <div class="film">
-              <video controls playsinline preload="none" poster="media/seedling.webp" width="1280" height="720" aria-label="阳光下随风轻摇的大豆幼苗，含鸟鸣和风声" src="media/seedling.mp4">
-                <track kind="captions" srclang="zh" label="中文" src="media/seedling.vtt">
+              <video controls playsinline preload="none" poster="media/seedling.webp" width="1280" height="720" aria-label="阳光下随风轻摇的大豆幼苗，有鸟鸣和树叶沙沙声" src="media/seedling.mp4">
+                <track kind="captions" srclang="zh" label="中文" src="media/seedling.vtt?v=0.2.1">
               </video>
               <button class="watch" aria-label="播放 5 秒有声视频" hidden>
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8Z"/></svg>
@@ -183,7 +180,7 @@
             </div>
             <p class="film-status" role="alert" hidden>视频未能播放，请使用下方的「下载视频」在本机查看。</p>
             <h3>文生视频 <small>Wan3.0-Video</small></h3>
-            <p id="video-prompt">生成一段 5 秒的微距视频，清晨的大豆幼苗在微风中轻轻摇曳，叶片上的露珠映着阳光。背景是虚化的绿色豆田，镜头缓慢推进。配上清晰的鸟鸣和轻柔的叶片沙沙声，无配乐、无人声，横版 16:9，720P。</p>
+            <p id="video-prompt">生成一段 5 秒的微距视频，清晨的大豆幼苗在微风中轻轻摇曳，叶片上的露珠映着阳光。背景是虚化的绿色豆田，镜头缓慢推进。视频有鸟鸣和树叶沙沙声，横版 16:9，720P。</p>
             <div class="sample-actions">
               <button class="copy-prompt" data-copy="#video-prompt" aria-label="复制视频提示词"><svg class="icon"><use href="#copy"/></svg><span role="status">复制提示词</span></button>
               <a href="media/seedling.mp4" download>下载视频<svg class="icon"><use href="#down"/></svg></a>
@@ -207,7 +204,8 @@
         <div class="details">
           <details open data-pose="inspect">
             <summary>怎样让它看照片和田间记录？</summary>
-            <p>将叶片或种子包装的照片拖进输入框。在本机网页输入 <code>@</code>，可以选择 <code>workspace/</code> 中的 Excel、PDF、Word 等文件。助手能读取当前账号有权访问的本地路径，问题和引用内容可能会发送给模型服务，请避开敏感信息。</p>
+            <p>在输入框选择或拖入叶片、种子包装的照片。支持 iPhone 的 HEIC 和 HEIF 格式，实况照片会提取静态主图供识别。</p>
+            <p>在本机网页输入 <code>@</code>，可以选择 <code>workspace/</code> 中的 Excel、PDF、Word 等文件。助手能读取当前账号有权访问的本地路径，问题和引用内容可能会发送给模型服务，请避开敏感信息。</p>
           </details>
           <details data-pose="browse">
             <summary>如何查找论文和当地天气？</summary>
@@ -215,7 +213,7 @@
           </details>
           <details data-pose="draw">
             <summary>可以指定图片尺寸和视频时长吗？</summary>
-            <p>可以。在问题里写明尺寸，例如「画一张 1280×832 的大豆播种示意图」。视频支持 2 至 30 秒，可选 480P、720P 或 1080P，默认有声，需要无声时请注明「静音」。生成的 PNG 和 MP4 都可在对话里下载。</p>
+            <p>可以。在问题里写明尺寸，例如「画一张 1280×832 的大豆播种示意图」。视频支持 2 至 30 秒，可选 480P、720P 或 1080P，默认有声，也可以在提示词中指定「静音」。生成的 PNG 和 MP4 都可在对话里下载。</p>
           </details>
           <details data-pose="listen">
             <summary>能在手机上使用吗？</summary>
@@ -238,7 +236,7 @@
       <div class="guide">
         <section>
           <h3>下载项目并安装依赖</h3>
-          <pre><code>git clone --branch v0.2.0 https://github.com/xiasheng32/Soybean-agent.git
+          <pre><code>git clone https://github.com/xiasheng32/Soybean-agent.git
 cd Soybean-agent
 python3 -m venv .venv
 source .venv/bin/activate
@@ -252,7 +250,7 @@ python -m pip install -r requirements.txt</code></pre>
         <section>
           <h3>启动网页服务</h3>
           <pre><code>python bot02-web.py</code></pre>
-          <p>浏览器会自动打开。选择「大豆选种」等主题，把建议填入输入框，补充自己的情况后再发送。</p>
+          <p>浏览器会自动打开。在输入框下方选择「栽培」「育种」或「植保」，点选一条建议，补充自己的情况后再发送。</p>
         </section>
       </div>
       <a class="button primary" href="https://github.com/xiasheng32/Soybean-agent#readme" rel="noopener" target="_blank">
@@ -267,9 +265,9 @@ python -m pip install -r requirements.txt</code></pre>
     <div class="wrap">
       <a class="brand" href="#top"><img src="assets/soybean.png" width="32" height="32" alt="">Soybean agent</a>
       <details class="versions">
-        <summary aria-label="切换官网版本">v0.2.0<svg class="icon"><use href="#left"/></svg></summary>
+        <summary aria-label="切换官网版本">v0.2.1<svg class="icon"><use href="#left"/></svg></summary>
         <div>
-          <a href="#top" aria-current="page">v0.2.0 <small>当前版本</small></a>
+          <a href="#top" aria-current="page">v0.2.1 <small>当前版本</small></a>
           <a href="v0.1.0/">v0.1.0 <small>旧版官网</small></a>
         </div>
       </details>

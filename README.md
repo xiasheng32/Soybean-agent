@@ -11,19 +11,19 @@
   <a href="https://xiasheng32.github.io/Soybean-agent/#preview">应用场景</a> ·
   <a href="https://xiasheng32.github.io/Soybean-agent/#media">图像与视频</a> ·
   <a href="#快速开始">快速开始</a> ·
-  <a href="https://github.com/xiasheng32/Soybean-agent/releases/tag/v0.2.0">v0.2.0</a>
+  <a href="https://github.com/xiasheng32/Soybean-agent/releases/tag/v0.2.1">v0.2.1</a>
 </p>
 
-[![网页端提供五组大豆种植与科研提问建议](docs/shots/home.webp)](https://xiasheng32.github.io/Soybean-agent/#preview)
+[![输入框下方的栽培、育种和植保三类提问建议](docs/shots/home.webp)](https://xiasheng32.github.io/Soybean-agent/#preview)
 
 ## 可以试试
 
-- **首页建议**　「大豆选种」「播种出苗」「田间管理」「病虫防治」面向种植户，「科研前沿」面向科研人员。本机和局域网网页每组都有 3 条问答、1 条绘图和 1 条视频建议。点选只填入草稿，发送后才执行。
+- **首页建议**　本机和局域网网页的输入框下方提供三类建议。点「栽培」问雨后播种、缺苗补种和浇水，点「育种」看种子袋、选抗倒品种、算换种成本，点「植保」问豆苗发黄、查蚜虫和除草。每类有 3 条问答、1 条绘图和 1 条视频建议。点选只填入草稿，发送后才执行。
 - **联网搜索**　输入「近两年哪些大豆抗旱研究有多点田间试验支持？请附原文链接。」助手按需调用 Exa MCP，可在「工具与 MCP」中查看 Exa 状态。若本次只想使用已有资料，可在问题中写明「不要联网」。
 - **查询天气**　配置高德地图 MCP 后，输入「看看本地天气，这几天适合播大豆吗？」如果收到地点追问，在输入框补充所在地即可。回答开始后，追问和补充会收进工具记录。
 - **文档分析**　把自己的表格放进 `workspace/`，输入「根据 @田间记录.xlsx 比较各地块最近两次巡田结果，哪些地块需要优先复查？」请把文件名换成实际名称。也可以引用 Word、PowerPoint、PDF、图片和文本文件。
 - **旧版 Office 文件**　`read` 和 `@文件` 都支持 `.doc`、`.xls`、`.ppt`、`.xlsb`，以及常见的 Office 模板、放映和启用宏的文档。只提取文字和表格，不运行宏。路径中有空格时使用 `@"期刊 目录.doc"`。长文档可以按返回的 `offset` 继续读取。
-- **看图提问**　把图片拖进网页输入框，或在终端输入 `/image "图片路径" 请提取主要信息`。
+- **看图提问**　支持选择、拖入或粘贴 iPhone 的 HEIC、HEIF 照片，实况照片取静态主图。浏览器能直接预览时，发送前会在设备上转成 JPEG。其他浏览器由运行服务的电脑在点击「预览」或发送时转换。转换后的主图长边最多 2560 像素，不保留原照片的拍摄时间和定位信息。原文件保持不变。终端也可以输入 `/image "图片路径" 请提取主要信息`。
 - **文生图**　输入「画一张清晨大豆幼苗的水彩插画，横版 1280×832」。`generate_image` 使用 [Qwen-Image-3.0-Pro](https://platform.qianwenai.com/docs/api-reference/image-generation/qwen-text-to-image-openai) 生成一张 PNG，默认 1024×1024。
 - **文生视频**　输入「生成一段大豆幼苗随风摇曳的 5 秒微距视频，配上鸟鸣和叶片沙沙声」。`generate_video` 使用 [Wan3.0-Video](https://platform.qianwenai.com/docs/api-reference/video-generation/wan30-video/create-task) 生成 MP4，默认带声音，时长 5 秒、16:9、720P。支持 2–30 秒和 480P、720P、1080P。需要无声视频时，在提示中注明「静音」即可。
 - **终端操作**　输入 `/` 查看命令，输入 `@` 补全路径。支持切换模型、推理强度和权限模式。
@@ -45,7 +45,7 @@ python -m pip install -r requirements.txt
 cp -n .env.example .env
 ```
 
-如果系统的 `python3` 版本过低，请在创建虚拟环境时改用已安装的 `python3.13` 或 `python3.14`。
+如果系统的 `python3` 版本过低，请在创建虚拟环境时改用已安装的 `python3.13` 或 `python3.14`。从旧版升级时，在原环境中重新运行 `python -m pip install -r requirements.txt` 安装照片解码依赖 `pillow-heif`，然后重启服务。
 
 ### 2. 配置
 
@@ -122,5 +122,6 @@ python -m http.server 8000 --bind 127.0.0.1 --directory docs
 
 - `bot02.py` 和 `bot02-web.py` 分别是终端和网页入口。
 - `ui/` 包含网页端会话存储、界面代码与[第三方依赖及其许可](ui/vendor/)。
-- `docs/assets/` 包含网页端和官网共用的小豆芽形象、动作及官网背景。中文优先使用系统苹方简体，西文使用 [JetBrains Mono](docs/assets/JetBrainsMono-OFL.txt)。
+- `docs/assets/` 包含网页端和官网共用的小豆芽形象、动作、[JetBrains Mono](docs/assets/JetBrainsMono-OFL.txt) 及官网背景。官网中文优先使用系统苹方简体。
+- 本机和局域网聊天页共用服务端提供的字体，界面西文和代码使用 JetBrains Mono，常用中文和回答正文使用 [Noto Sans SC](ui/vendor/NotoSansSC-OFL.txt)。后者取自 `@fontsource-variable/noto-sans-sc` 6.0.0 的简体中文和拉丁文子集，未收录的字符由系统字体补充。
 - [v0.1.0 官网存档](https://xiasheng32.github.io/Soybean-agent/v0.1.0/)保存在 `docs/v0.1.0/`，可从新版官网页脚切换。对应代码见 [v0.1.0 标签](https://github.com/xiasheng32/Soybean-agent/tree/v0.1.0)。

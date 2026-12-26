@@ -95,7 +95,7 @@ img, svg { display: block }
   backdrop-filter: blur(16px);
 }
 #head.scrolled .bar { height: 68px }
-.brand, .repo, nav, .version, .button, .up, .actions {
+.brand, .repo, nav, .button, .up, .actions {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -134,7 +134,7 @@ nav a:hover::after, nav a[aria-current]::after { transform: scaleX(1) }
   transition: background .2s, border-color .2s;
 }
 .repo .icon:first-child { width: 21px; height: 21px }
-.repo .icon:last-child, .version .icon { width: 15px; height: 15px; stroke-width: 2.3 }
+.repo .icon:last-child { width: 15px; height: 15px; stroke-width: 2.3 }
 .menu { display: none }
 .intro {
   position: absolute;
@@ -146,28 +146,9 @@ nav a:hover::after, nav a[aria-current]::after { transform: scaleX(1) }
   animation: arrive .8s var(--ease) both;
 }
 @keyframes arrive { from { opacity: .15; translate: 0 16px } }
-.version {
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: .01em;
-  padding: 6px 13px;
-  gap: 9px;
-  border-radius: 99px;
-  background: #ffffff9e;
-  border: 1px solid #ffffffba;
-  transition: background .2s;
-}
-.version i {
-  width: 8px;
-  height: 8px;
-  background: #3e9f45;
-  box-shadow: 0 0 0 3px #42ac3721;
-  border-radius: 50%;
-}
-.version .icon { margin-left: -4px }
 h1 {
   width: min(65vw, 100cqh, 975px);
-  margin: clamp(25px, 3.8cqh, 48px) auto 0;
+  margin-inline: auto;
   filter: drop-shadow(0 clamp(3px, .62cqh, 7px) 0 #ffffffcd);
 }
 h1 img { width: 100%; height: auto }
@@ -487,7 +468,7 @@ dialog[open] { animation: appear .2s }
 .zoom.large { cursor: zoom-out }
 .zoom.large picture { width: max(1350px,120vw) }
 @media (hover: hover) {
-  .repo:hover, .version:hover, .round:hover { background: white; border-color: transparent }
+  .repo:hover, .round:hover { background: white; border-color: transparent }
   .button:hover { transform: translateY(-3px); box-shadow: 0 7px var(--ink), inset 0 3px #ffffff66 }
   .primary:hover { background: #ffdb74 }
   .choice[aria-pressed=false]:hover { background: #f1f4ec }
@@ -560,8 +541,7 @@ dialog[open] { animation: appear .2s }
   .repo { padding: 6px; border: none }
   .repo .icon:first-child { width: 24px; height: 24px }
   .repo span, .repo .icon:last-child { display: none }
-  .version { font-size: 12px; padding: 5px 12px }
-  h1 { width: 88vw; margin-top: 27px }
+  h1 { width: 88vw }
   .intro { top: 38.5% }
   .intro p { font-size: clamp(15px,4.3vw,19px); line-height: 1.75; margin-top: 23px }
   .actions { gap: 12px; margin-top: 30px }

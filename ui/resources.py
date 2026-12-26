@@ -3,15 +3,21 @@ import base64
 import io
 import re
 
+from PIL import Image
+
+from vision import encode_image
 from .chat_store import MAX_IMAGE_BYTES, MAX_IMAGE_EDGE, MAX_IMAGES, RequestError, field
 
-IMAGE_FORMATS = {"JPEG": "image/jpeg", "PNG": "image/png", "WEBP": "image/webp", "GIF": "image/gif"}
+IMAGE_FORMATS = {"JPEG": "image/jpeg", "PNG": "image/png", "GIF": "image/gif", "WEBP": "image/webp"}
 # Allow for base64 padding, file names and the prompt.
 MAX_CHAT_BYTES = 4 * ((MAX_IMAGE_BYTES + 2) // 3) + 256 * 1024
 FILES = {
     "/assets/soybean.png": ("../docs/assets/soybean.png", "image/png"),
     "/assets/soybean-32.png": ("../docs/assets/soybean-32.png", "image/png"),
     "/assets/soybean-wave.png": ("../docs/assets/soybean-wave.png", "image/apng"),
+    "/assets/JetBrainsMono.woff2": ("../docs/assets/JetBrainsMono.woff2", "font/woff2"),
+    "/assets/NotoSansSC.woff2": ("vendor/NotoSansSC.woff2", "font/woff2"),
+    "/assets/NotoSansSC-Latin.woff2": ("vendor/NotoSansSC-Latin.woff2", "font/woff2"),
     "/chat.css": ("chat.css", "text/css"),
     "/pet.js": ("../docs/assets/pet.js", "text/javascript"),
     "/attachments.js": ("attachments.js", "text/javascript"),
@@ -33,23 +39,23 @@ PAGE_CSP = (
 )
 
 
-def image_type(raw):
+def prepare_image(raw):
     try:
-        from PIL import Image
-    except ImportError:
-        raise RequestError("图片功能需要 Pillow，请安装 requirements.txt 中的依赖。", 500) from None
-    try:
-        with Image.open(io.BytesIO(raw), formats=tuple(IMAGE_FORMATS)) as image:
+        # Pillow 缺少可选的 WebP 插件时会在尝试该格式时中断，先识别 HEIF 主图。
+        with Image.open(io.BytesIO(raw), formats=("HEIF", *IMAGE_FORMATS)) as image:
             if max(image.size) > MAX_IMAGE_EDGE:
                 raise RequestError(f"图片宽高均不能超过 {MAX_IMAGE_EDGE} 像素。")
+            if image.format == "HEIF":
+                # 浏览器预览、历史记录和模型共用同一张 JPEG。
+                return encode_image(image)
             mime = IMAGE_FORMATS[image.format]
             image.verify()
-            return mime
+            return mime, raw
     except RequestError:
         raise
     except Exception:
         # Different image decoders raise different errors for corrupt data.
-        raise RequestError("图片损坏或格式不支持，请使用 JPEG、PNG、WebP 或 GIF。") from None
+        raise RequestError("图片损坏或格式不支持，请使用 JPEG、PNG、WebP、GIF、HEIC 或 HEIF。") from None
 
 
 def decode_images(items):
@@ -79,5 +85,6 @@ def decode_images(items):
         if remaining < 0:
             raise RequestError(f"图片合计不能超过 {MAX_IMAGE_BYTES // 1024**2} MiB。", 413)
         name = name.replace("\\", "/").split("/")[-1].strip() or "图片"
-        images.append({"name": name, "mime": image_type(raw), "data": raw})
+        mime, content = prepare_image(raw)
+        images.append({"name": name, "mime": mime, "data": content})
     return images

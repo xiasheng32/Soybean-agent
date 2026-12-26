@@ -7,8 +7,10 @@ from pathlib import Path
 
 from agents.run_config import CallModelData, ModelInputData
 from PIL import Image, ImageOps, UnidentifiedImageError
+from pillow_heif import register_heif_opener
 
-IMAGE_TYPES = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".tiff", ".tif", ".avif"}
+register_heif_opener(thumbnails=False, depth_images=False, aux_images=False)
+IMAGE_TYPES = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".tiff", ".tif", ".avif", ".heic", ".heif"}
 
 
 def local_path(root: Path, path: str) -> Path:
@@ -16,29 +18,33 @@ def local_path(root: Path, path: str) -> Path:
     return (root / target).resolve()
 
 
+def encode_image(source: Image.Image) -> tuple[str, bytes]:
+    """只处理主图，按需缩小，移除 EXIF 等附加元数据。"""
+    if source.width * source.height > 50_000_000:
+        raise ValueError("图片超过 5000 万像素，请先缩小。")
+    source.thumbnail((2560, 2560), Image.Resampling.LANCZOS)
+    image = ImageOps.exif_transpose(source).convert("RGBA")
+    canvas = Image.new("RGB", image.size, "white")
+    canvas.paste(image, mask=image.getchannel("A"))
+    buffer = BytesIO()
+    if source.format != "HEIF":
+        canvas.save(buffer, format="PNG")
+        if buffer.tell() <= 4_000_000:
+            return "image/png", buffer.getvalue()
+        buffer = BytesIO()
+    canvas.save(buffer, format="JPEG", quality=92)
+    return "image/jpeg", buffer.getvalue()
+
+
 def image_url(file: Path) -> str:
-    """只发送第一帧，按需缩小，移除 EXIF 等附加元数据。"""
     if not file.is_file():
         raise ValueError("图片不存在或不是普通文件。")
     try:
         with Image.open(file) as source:
-            if source.width * source.height > 50_000_000:
-                raise ValueError("图片超过 5000 万像素，请先缩小。")
-            source.thumbnail((2560, 2560), Image.Resampling.LANCZOS)
-            image = ImageOps.exif_transpose(source).convert("RGBA")
-    except (UnidentifiedImageError, Image.DecompressionBombError, OSError) as error:
+            mime, data = encode_image(source)
+    except (UnidentifiedImageError, Image.DecompressionBombError, OSError, EOFError, RuntimeError) as error:
         raise ValueError("图片损坏、过大或格式不支持。") from error
-
-    canvas = Image.new("RGB", image.size, "white")
-    canvas.paste(image, mask=image.getchannel("A"))
-    buffer = BytesIO()
-    canvas.save(buffer, format="PNG")
-    mime = "image/png"
-    if buffer.tell() > 4_000_000:
-        buffer = BytesIO()
-        canvas.save(buffer, format="JPEG", quality=92)
-        mime = "image/jpeg"
-    return f"data:{mime};base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
+    return f"data:{mime};base64," + base64.b64encode(data).decode("ascii")
 
 
 def user_message(question: str, root: Path) -> dict:

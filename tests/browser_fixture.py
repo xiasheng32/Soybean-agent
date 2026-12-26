@@ -18,6 +18,9 @@ video = Path(os.environ.get("SOY_TEST_MP4", web.ROOT / "tests/fixtures/clip.mp4"
 
 
 async def generate(job):
+    if any(block["type"] == "image" for block in job.user["blocks"]):
+        job.emit(dict(type="text", text="已收到照片。"))
+        return
     prompt = job.user["blocks"][0]["text"]
     if prompt.startswith(("画一张", "生成一段")):
         source, tool, model = ((image, "generate_image", "qwen-image-3.0-pro") if prompt.startswith("画")

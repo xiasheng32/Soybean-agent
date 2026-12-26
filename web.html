@@ -7,6 +7,8 @@
     <title>Soybean agent</title>
     <link rel="icon" type="image/png" sizes="32x32" href="/assets/soybean-32.png" />
     <link rel="apple-touch-icon" href="/assets/soybean.png" />
+    <link rel="preload" as="font" type="font/woff2" href="/assets/JetBrainsMono.woff2" crossorigin />
+    <link rel="preload" as="font" type="font/woff2" href="/assets/NotoSansSC.woff2" crossorigin />
     <link rel="stylesheet" href="/chat.css" />
     <style>
       #closed { margin: auto; text-align: center; padding: 2em; }
@@ -110,7 +112,7 @@
               maxlength="20000"
             ></textarea>
             <div class="composer-bottom">
-              <input id="image-files" type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple hidden />
+              <input id="image-files" type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif,.heic,.heif" multiple hidden />
               <button
                 type="button"
                 class="icon"
@@ -156,7 +158,7 @@
               </div>
             </div>
           </form>
-          <section id="starters" aria-label="大豆种植与科研提问建议">
+          <section id="starters" aria-label="大豆栽培、育种与植保提问建议">
             <div id="starter-topics"></div>
             <div id="starter-panel" role="group" aria-labelledby="starter-title" hidden>
               <div class="starter-card">

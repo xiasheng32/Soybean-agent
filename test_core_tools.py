@@ -174,6 +174,17 @@ class CoreToolsTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(converted.input[3], items[2])
         self.assertEqual(items[0]["output"], [image])
 
+    async def test_iphone_photo_paths(self):
+        for name in ("照片.HEIC", "照片.heif"):
+            photo = self.root / name
+            shutil.copyfile(Path(__file__).parent / "tests/fixtures/photo.heic", photo)
+            output = await self.call("read", path=name)
+            self.assertTrue(output.image_url.startswith("data:image/jpeg;base64,"))
+            for prompt in (name, f"/image {name} 看图", f"看看 @{name}"):
+                message, _, warnings = build_message(prompt, self.root)
+                self.assertEqual(warnings, [])
+                self.assertEqual(message["content"][1]["image_url"], output.image_url)
+
     async def test_key_mask(self):
         key = "sk-" + "x" * 32
         (self.root / "config.txt").write_text("API_KEY=" + key)

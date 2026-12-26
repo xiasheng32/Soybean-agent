@@ -429,7 +429,7 @@ class Web:
                 or request.headers.get("content-type", "").split(";")[0] != "application/json"):
             raise RequestError("请求来源或格式无效。", 403)
         action = request.path_params.get("action", "chat")
-        limit = MAX_CHAT_BYTES if action == "chat" else 100000
+        limit = MAX_CHAT_BYTES if action in ("chat", "image-preview") else 100000
         raw = bytearray()
         async for part in request.stream():
             if len(raw) + len(part) > limit:
@@ -483,6 +483,14 @@ class Web:
         db = self.browsers.get(key)
         if db is None or (db.path.stem == "local") != local:
             raise RequestError("请刷新页面重新连接。", 403)
+        if action == "image-preview":
+            items = data.get("images")
+            if not isinstance(items, list) or len(items) != 1:
+                raise RequestError("每次只能预览一张照片。")
+            image, = await asyncio.to_thread(decode_images, items)
+            if "id" in image:
+                raise RequestError("请选择要预览的照片。")
+            return Response(image["data"], media_type=image["mime"], headers={"Cache-Control": "no-store"})
         if action == "files":
             if not local:
                 raise RequestError("文件补全仅限本机。", 403)
