@@ -21,7 +21,7 @@ async function check(browser, url, width, height) {
     await page.waitForFunction(expected => navigator.clipboard.readText().then(text => text === expected),
       await source.textContent());
   }
-  assert.match(await page.title(), /v0\.2\.0/);
+  assert.equal(await page.title(), 'Soybean agent v0.2.0');
   assert.doesNotMatch(await find('body').textContent(), /终端|Ghostty|命令行/);
   assert.match(await find('.meadow img').evaluate(img => img.currentSrc), /meadow(-mobile)?\.webp$/);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
