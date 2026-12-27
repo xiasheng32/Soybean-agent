@@ -13,8 +13,11 @@ import uvicorn
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 web = importlib.import_module("bot02-web")
+from media_tools import MODEL_NAMES, image_offer, video_offer, tripo_offer
 image = Path(os.environ.get("SOY_TEST_PNG", web.ROOT / "docs/assets/soybean.png"))
 video = Path(os.environ.get("SOY_TEST_MP4", web.ROOT / "tests/fixtures/clip.mp4"))
+sprout = web.ROOT / "docs/media/sprout.glb"
+poster = Path(os.environ.get("SOY_TEST_POSTER", web.ROOT / "docs/assets/soybean.png"))
 
 
 async def generate(job):
@@ -25,15 +28,25 @@ async def generate(job):
     if prompt.startswith("代码示例\n"):
         job.emit(dict(type="text", text=prompt.split("\n", 1)[1]))
         return
-    if prompt.startswith(("画一张", "生成一段")):
-        source, tool, model = ((image, "generate_image", "qwen-image-3.0-pro") if prompt.startswith("画")
-                               else (video, "generate_video", "wan3.0-video"))
+    if prompt.startswith(("画一张", "生成一段", "生成 3D")):
+        if prompt.startswith("画"):
+            source, tool, offer = image, "generate_image", image_offer("1:1")
+        elif prompt.startswith("生成一段"):
+            source, tool, offer = video, "generate_video", video_offer("16:9", 5)
+        else:
+            source, tool, offer = sprout, "generate_3d", tripo_offer()
+        selection = await job.choose_media(offer)
+        model = MODEL_NAMES[selection.model]
         directory = job.db.media_dir(job.chat["id"])
         directory.mkdir(parents=True, exist_ok=True)
         file = uuid.uuid4().hex + source.suffix
         shutil.copyfile(source, directory / file)
-        job.emit(dict(type="tool", name=tool, label=model, subject="大豆幼苗"))
-        job.emit(dict(type="media", file=file, model=model))
+        job.emit(dict(type="tool", name=tool, label=model, subject=prompt))
+        block = dict(type="media", file=file, model=model)
+        if source == sprout:
+            block["preview"] = uuid.uuid4().hex + ".png"
+            shutil.copyfile(poster, directory / block["preview"])
+        job.emit(block)
         return
     if prompt == "只追问":
         await job.ask_clarification("想优先比较哪一项？", ["成本", "性能"])

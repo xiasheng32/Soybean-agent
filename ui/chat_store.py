@@ -13,6 +13,7 @@ from pathlib import Path
 MAX_IMAGES = 8
 MAX_IMAGE_BYTES = 32 * 1024 * 1024
 MAX_IMAGE_EDGE = 8192
+MEDIA_FILE = re.compile(r"[0-9a-f]{32}\.(?:png|jpg|webp|mp4|glb)")
 
 
 class RequestError(Exception):
@@ -69,7 +70,10 @@ def context(messages, load_image=None, *, approved_only=False):
             elif block["type"] == "archive":
                 parts.append("[历史图表：" + block["title"] + "]")
             elif block["type"] == "media":
-                parts.append("[已生成视频]" if block["file"].endswith(".mp4") else "[已生成图片]")
+                if block["file"].endswith(".glb"):
+                    parts.append("[已生成 3D 模型]")
+                else:
+                    parts.append("[已生成视频]" if block["file"].endswith(".mp4") else "[已生成图片]")
         if sources and parts:
             # Resolve follow-ups such as “read source 2” without replaying the retrieved pages.
             links = []
@@ -137,6 +141,10 @@ class Store:
                 );
                 CREATE INDEX IF NOT EXISTS chat_images ON images(chat);
                 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY,value TEXT);
+                CREATE TABLE IF NOT EXISTS library (
+                    file TEXT PRIMARY KEY, preview TEXT, model TEXT NOT NULL,
+                    title TEXT NOT NULL, created INTEGER NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS reply_scope (
                     message TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
                     decision TEXT NOT NULL CHECK (decision IN ('allow','deny','clarify'))
@@ -144,6 +152,17 @@ class Store:
                 UPDATE messages SET status='error',error='上次生成已中断，请重试。'
                     WHERE status='streaming';
             """)
+        # 旧版只在消息中记录生成结果。仅回填一次，避免重启后恢复用户已移除的资料。
+        with self.connection(True) as db:
+            if not db.execute("SELECT 1 FROM settings WHERE key='library_imported'").fetchone():
+                rows = db.execute("""SELECT chat,blocks FROM messages
+                                     WHERE role='assistant' AND blocks LIKE '%"media"%' ORDER BY seq""")
+                for row in rows:
+                    blocks = json.loads(row["blocks"])
+                    for i, block in enumerate(blocks):
+                        if block["type"] == "media":
+                            self._collect(db, row["chat"], block, blocks[i-1] if i else {})
+                db.execute("INSERT INTO settings VALUES ('library_imported','1')")
 
     @contextmanager
     def connection(self, write=False):
@@ -214,6 +233,60 @@ class Store:
         if not re.fullmatch(r"[0-9a-f]{32}", chat):
             raise RequestError("无效的对话编号。", 404)
         return self.path.parent / "media" / self.path.stem / chat
+
+    @property
+    def library_dir(self):
+        return self.path.parent / "media" / self.path.stem / "library"
+
+    def _collect(self, db, chat, block, previous):
+        folder = self.media_dir(chat)
+        name = block.get("file", "")
+        if not MEDIA_FILE.fullmatch(name) or folder.is_symlink():
+            return
+        source = folder / name
+        if source.is_symlink() or not source.is_file():
+            return
+        self.library_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+
+        def retain(path):
+            # 同一文件有两个独立目录项。删除对话不会影响资料，也无需再占一份视频空间。
+            saved = self.library_dir / path.name
+            try:
+                saved.hardlink_to(path)
+            except FileExistsError:
+                if saved.is_symlink() or not saved.is_file():
+                    raise
+            except OSError:
+                # 部分外置存储不支持硬链接。
+                shutil.copy2(path, saved)
+
+        retain(source)
+        preview = block.get("preview")
+        if (name.endswith(".glb") and preview and MEDIA_FILE.fullmatch(preview)
+                and preview.endswith((".png", ".webp", ".jpg"))
+                and not (folder / preview).is_symlink() and (folder / preview).is_file()):
+            retain(folder / preview)
+        else:
+            preview = None
+        title = previous.get("subject") if previous.get("name") in (
+            "generate_image", "generate_video", "generate_3d") else None
+        db.execute("INSERT OR IGNORE INTO library(file,preview,model,title,created) VALUES(?,?,?,?,?)",
+                   (name, preview, block["model"], (title or block["model"])[:100], source.stat().st_mtime_ns // 1000000))
+
+    def library(self):
+        with self.connection() as db:
+            rows = db.execute("SELECT * FROM library ORDER BY created DESC, rowid DESC")
+            return [dict(row) for row in rows if (self.library_dir / row["file"]).is_file()]
+
+    def remove_item(self, name):
+        with self.connection(True) as db:
+            row = db.execute("SELECT file,preview FROM library WHERE file=?", (name,)).fetchone()
+            if not row:
+                raise RequestError("该资料已移除或不存在。", 404)
+            for file in row:
+                if file:
+                    (self.library_dir / file).unlink(missing_ok=True)
+            db.execute("DELETE FROM library WHERE file=?", (name,))
 
     def clear(self, chat):
         with self.connection(True) as db:
@@ -361,4 +434,7 @@ class Store:
             )
             if not cursor.rowcount:
                 return False  # deleted or cancelled while a token was in flight
+            # Reply.emit 在每个生成结果到达时立即保存。后续文本和完成事件不重复收录。
+            if status == "streaming" and blocks and blocks[-1]["type"] == "media":
+                self._collect(db, chat, blocks[-1], blocks[-2] if len(blocks) > 1 else {})
             return True

@@ -30,6 +30,7 @@ GROUPS = {
     "日期时间": (None, ("get_current_time",)),
     "文生图": (None, ("generate_image",)),
     "文生视频": (None, ("generate_video",)),
+    "文生3D": (None, ("generate_3d",)),
     "浏览目录与读取文件或图片": (None, ("ls", "read")),
     "查找文件与搜索文本": (None, ("find", "grep")),
     "写入与编辑文件": (None, ("write", "edit")),
@@ -63,7 +64,8 @@ def groups_for(mode: str) -> dict:
     return {name: value for name, value in GROUPS.items() if name not in WRITE_GROUPS}
 
 
-def for_question(base: Agent, pool: MCPPool, mode: str = "qa", *, allowed_groups=None, media_dir=None) -> Agent:
+def for_question(base: Agent, pool: MCPPool, mode: str = "qa", *, allowed_groups=None,
+                 media_dir=None, choose_media=None) -> Agent:
     """每个问题独立创建工具列表，审批恢复时继续使用同一个 Agent。"""
     groups = groups_for(mode)
     if allowed_groups is not None:
@@ -77,13 +79,16 @@ def for_question(base: Agent, pool: MCPPool, mode: str = "qa", *, allowed_groups
             "用户要求联网检索、阅读网页，或需要核实时效性信息时，按需加载「Exa网页搜索与读取」。"
             "普通问答、仅需处理已有资料或用户要求不联网时，不要调用网页工具。"
         )
-    if "文生图" in groups or "文生视频" in groups:
-        if media_dir is not None:
-            local_tools = LOCAL_TOOLS | generation_tools(media_dir)
+    media_groups = [group for group in ("文生图", "文生视频", "文生3D") if group in groups]
+    if media_groups:
+        if choose_media is not None:
+            local_tools = LOCAL_TOOLS | generation_tools(media_dir, choose_media=choose_media)
         assistant.instructions += (
-            "当前会话支持文生图和文生视频，生成结果由应用自行保存。"
-            "仅当用户明确要求实际生成图片或视频时才加载对应工具，按用户要求描述画面。"
-            "介绍模型、撰写提示词或分析附件时不要调用。生成会计费，不要自行重复提交或重试。"
+            f"当前会话支持{'、'.join(media_groups)}，生成结果由应用自行保存。"
+            "仅在用户明确要求实际生成图片、视频或 3D 模型文件时加载对应工具。3D 风格插画仍用文生图。"
+            "介绍模型、撰写提示词或分析附件时不要调用。文生视频固定有声，无法生成静音视频。"
+            "每次调用均由应用向用户展示估价并确认规格，完全控制模式也一样。不要另行询问计费档位或代选。"
+            "生成会计费，取消或失败后停止，不要自行重复提交或重试。"
             "成功后简短说明结果，不编造链接或画面细节。"
         )
     active = {}

@@ -194,9 +194,17 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
                              {"load_tools", "ask_clarification", "notion-search", "notion-fetch"})
         self.assertEqual(server.call_tool.await_count, 2)
 
+    async def test_homepage_greeting_name(self):
+        for name in ("  小林  ", ""):
+            with patch.dict(os.environ, {"SOY_GREETING_NAME": name}):
+                for client in (self.local, self.lan):
+                    response = await client.post("/api/index", json={})
+                    self.assertEqual(response.json()["greeting_name"], name.strip())
+
     async def test_access_and_static_files(self):
         for path in ("/", "/web.js", "/pet.js", "/assets/soybean.png", "/chat.css", "/markdown-it.js",
-                     "/citations.js", "/clarification.js", "/activity.js", "/toolbox.js", "/completions.js"):
+                     "/citations.js", "/clarification.js", "/activity.js", "/toolbox.js", "/completions.js",
+                     "/model-viewer.min.js", "/library.js", "/starters.js", "/dictation.js"):
             self.assertEqual((await self.local.get(path)).status_code, 200)
         for path in ("/bot02.py", "/settings.json", "/chat_store.py"):
             self.assertEqual((await self.local.get(path)).status_code, 404)
@@ -255,8 +263,8 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(set(lan["mcp"]), {"exa", "amap", "notion"})
             self.assertEqual(set(lan["mcp"]["notion"]["tools"]), {"notion-search", "notion-fetch"})
             self.assertEqual(sum(len(service["tools"]) for service in local["mcp"].values()), 11)
-            self.assertEqual(len({t for names in local["tools"]["full"].values() for t in names}), 22)
-            self.assertEqual(local["custom_tools"], ["get_current_time", "generate_image", "generate_video",
+            self.assertEqual(len({t for names in local["tools"]["full"].values() for t in names}), 23)
+            self.assertEqual(local["custom_tools"], ["get_current_time", "generate_image", "generate_video", "generate_3d",
                                                      "convert_live_photo"])
             self.assertEqual(lan["custom_tools"], local["custom_tools"])
             lan_tools = {name for group in lan["tools"]["qa"].values() for name in group}
@@ -352,51 +360,106 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
         other_lan = await self.browser(False)
         await self.check_generated_media(self.lan, self.local, other_lan)
 
+    async def confirm_scale(self, client, chat, name, duration=None, *, previous=None, label=None, **fields):
+        msg = await self.pending_question(client, chat, previous)
+        pending = msg["clarification"]
+        models = pending["models"]
+        selected = next(item for item in models if item["label"] == label) if label else models[-1]
+        self.assertIn(name, selected["rates"])
+        payload = dict(chat=chat, message=msg["id"], action="clarify", id=pending["id"], answer=name,
+                       duration=duration, mediaModel=selected["id"], ratio=selected["ratio"])
+        payload.update(fields)
+        if len(models) > 1:
+            for bad in (dict(mediaModel=None), dict(mediaModel="other"), dict(ratio="99:1"),
+                        dict(audio="y"), dict(enhance=0)):
+                self.assertEqual((await client.post("/api/control", json=payload | bad)).status_code, 400)
+        for invalid in (["伪造规格", ""] if duration is None else [None, selected["minimum"] - 1, 46, 5.5, "10"]):
+            bad = {"answer": invalid} if duration is None else {"duration": invalid}
+            self.assertEqual((await client.post("/api/control", json=payload | bad)).status_code, 400)
+        (await client.post("/api/control", json=payload)).raise_for_status()
+        self.assertEqual((await client.post("/api/control", json=payload)).status_code, 409)
+        return pending
+
     async def check_generated_media(self, client, *others):
         chat = await self.new(client)
         for other in others:
             await self.new(other)
         image = (web.ROOT / "docs/assets/soybean.png").read_bytes()
         video = (web.ROOT / "tests/fixtures/clip.mp4").read_bytes()
+        glb = struct.pack("<4sIII4s", b"glTF", 2, 48, 28, b"JSON") + b'{"asset":{"version":"2.0"}} '
         requests = []
+        results = {
+            "generation": {"choices": [{"message": {"content": [
+                {"image": "https://p4-fdl.klingai.com/image?token=private"}]}}]},
+            "video-synthesis": {"video_url": "https://v4-fdl.kechuangai.com/clip?token=private"},
+            "3d-generation": {"results": [{"pbr_model_url": "https://openapi.cdn.tripo3d.com/model?token=private",
+                                           "rendered_image_url": "https://openapi.cdn.tripo3d.com/image"}]},
+        }
 
         def respond(request):
             requests.append(request)
-            if request.url.path.endswith("/images/generations"):
-                return httpx.Response(200, json={"data": [{"b64_json": base64.b64encode(image).decode()}]})
-            if request.url.path.endswith("/video-synthesis"):
-                return httpx.Response(200, json={"output": {"task_id": "job1", "task_status": "PENDING"}})
-            if request.url.path == "/api/v1/tasks/job1":
-                return httpx.Response(200, json={"output": {
-                    "task_status": "SUCCEEDED", "video_url": "https://example.oss.aliyuncs.com/clip?token=private",
-                }})
-            return httpx.Response(200, content=video)
+            name = request.url.path.split("/")[-1]
+            if request.method == "POST":
+                return httpx.Response(200, json={"output": {"task_id": name, "task_status": "PENDING"}})
+            if request.url.path.startswith("/api/v1/tasks/"):
+                return httpx.Response(200, json={"output": {"task_status": "SUCCEEDED", **results[name]}})
+            return httpx.Response(200, content={"image": image, "clip": video, "model": glb}[name])
 
         self.answers = [
-            ("load_tools", {"group": "文生图"}), ("generate_image", {"prompt": "大豆插画", "size": "1024x1024"}),
+            ("load_tools", {"group": "文生图"}), ("generate_image", {"prompt": "大豆插画", "ratio": "3:2"}),
             ("load_tools", {"group": "文生视频"}),
-            ("generate_video", {"prompt": "幼苗", "duration": 2, "resolution": "480P", "ratio": "16:9"}),
+            ("generate_video", {"prompt": "幼苗", "duration": 5, "ratio": "16:9"}),
+            ("load_tools", {"group": "文生3D"}), ("generate_3d", {"prompt": "豆荚"}),
             "生成完成。", "收到。",
         ]
         with patch.dict(os.environ, DASHSCOPE_API_KEY="test-media-key"), patch("media_tools.POLL_SECONDS", 0), \
                 patch("media_tools.AsyncClient", side_effect=lambda **kw: httpx.AsyncClient(transport=httpx.MockTransport(respond))):
-            events = await self.chat(client, chat, "生成插画和视频", web=False)
+            stream = asyncio.create_task(self.chat(client, chat, "生成插画、视频和 3D 模型", web=False))
+            await self.pending_question(client, chat)
+            self.assertFalse(requests)
+            offer = await self.confirm_scale(client, chat, "4K")
+            self.assertEqual(offer["models"][-1]["rates"], {"2K": 40, "4K": 60, "8K": 100})
+            offer = await self.confirm_scale(client, chat, "480P 样片", 7, previous=offer)
+            self.assertEqual(offer["models"][-1]["duration"], 5)
+            self.assertEqual(offer["models"][-1]["rates"], {"480P 样片": 40, "1080P 正片": 150})
+            offer = await self.confirm_scale(client, chat, "Ultra · 8K 贴图", previous=offer)
+            self.assertEqual(offer["models"][0]["rates"]["Ultra · 8K 贴图"], 420)
+            events = await asyncio.wait_for(stream, 3)
         self.assertEqual(events[-1]["type"], "done", events)
         media = [e for e in events if e["type"] == "media"]
-        self.assertEqual([e["model"] for e in media], ["qwen-image-3.0-pro", "wan3.0-video"], events)
-        self.assertEqual([r.method for r in requests], ["POST", "POST", "GET", "GET"])
-        self.assertEqual(json.loads(requests[0].content)["model"], "qwen-image-3.0-pro")
-        self.assertEqual(requests[1].headers["X-DashScope-Async"], "enable")
-        self.assertIs(json.loads(requests[1].content)["parameters"]["audio"], True)
-        self.assertEqual(requests[2].headers["Authorization"], "Bearer test-media-key")
-        self.assertNotIn("Authorization", requests[3].headers)
+        self.assertEqual([e["model"] for e in media], ["Kling Image 4.0", "Kling 4.5 Preview", "Tripo H3.1"], events)
+        self.assertEqual([r.method for r in requests], ["POST", "GET", "GET"] * 3 + ["GET"])
+        submissions = [r for r in requests if r.method == "POST"]
+        self.assertEqual([r.url.path.removeprefix("/api/v1/services/aigc/") for r in submissions],
+                         ["image-generation/generation", "video-generation/video-synthesis", "video-generation/3d-generation"])
+        payloads = [json.loads(r.content) for r in submissions]
+        self.assertEqual([p["model"] for p in payloads], ["kling/kling-v4-image-generation",
+                         "kling/kling-v4.5-preview-video-generation", "Tripo/Tripo-H3.1"])
+        self.assertEqual(payloads[0]["input"], {"messages": [{"role": "user", "content": [{"text": "大豆插画"}]}]})
+        self.assertEqual(payloads[0]["parameters"], dict(result_type="single", n=1, resolution="4k", aspect_ratio="3:2"))
+        self.assertEqual(payloads[1]["parameters"], dict(duration=7, resolution="480p", aspect_ratio="16:9"))
+        self.assertEqual(payloads[2]["input"], {"prompt": "豆荚"})
+        self.assertEqual(payloads[2]["parameters"], dict(geometry_quality="ultra", texture=True, pbr=True,
+                                                        texture_quality="extreme"))
+        for request in requests:
+            if request.method == "POST":
+                self.assertEqual(request.headers["X-DashScope-Async"], "enable")
+            if request.url.host == "cn-beijing.maas.qianwenaiapi.com":
+                self.assertEqual(request.headers["Authorization"], "Bearer test-media-key")
+            else:
+                self.assertNotIn("Authorization", request.headers)
         self.assertNotIn("token=private", str(events) + str(self.calls))
         self.assertNotIn("test-media-key", str(events) + str(self.calls))
         saved = (await client.post("/api/open", json=dict(chat=chat))).json()["messages"][-1]
         self.assertEqual([b for b in saved["blocks"] if b["type"] == "media"], media)
-        photo, clip = [f"/media/{chat}/{e['file']}" for e in media]
+        photo, clip, model = [f"/media/{chat}/{e['file']}" for e in media]
+        preview = f"/media/{chat}/{media[-1]['preview']}"
         self.assertEqual((await client.get(photo)).content, image)
-        for path in (photo, clip):
+        self.assertEqual((await client.get(preview)).content, image)
+        download = await client.get(model)
+        self.assertEqual(download.headers["content-type"], "model/gltf-binary")
+        self.assertEqual(download.content, glb)
+        for path in (photo, clip, model, preview):
             for other in others:
                 self.assertEqual((await other.get(path)).status_code, 404)
             self.assertEqual((await client.get(path, headers={"sec-fetch-site": "cross-site"})).status_code, 403)
@@ -405,17 +468,124 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(part.content, video[4:12])
         await self.chat(client, chat, "谢谢")
         history = self.calls[-1]["messages"][-2]["content"]
-        self.assertIn("[已生成图片]", history)
-        self.assertIn("[已生成视频]", history)
+        for label in ("[已生成图片]", "[已生成视频]", "[已生成 3D 模型]", "7 秒 · 约 ¥2.80"):
+            self.assertIn(label, history)
+        items = (await client.post("/api/library", json={})).json()
+        self.assertEqual([item["file"] for item in items], [e["file"] for e in reversed(media)])
+        self.assertEqual([item["title"] for item in items], ["豆荚", "幼苗", "大豆插画"])
+        self.assertEqual(items[0]["preview"], media[-1]["preview"])
+        for other in others:
+            self.assertEqual((await other.post("/api/library", json={})).json(), [])
+            denied = await other.post("/api/library-remove", json={"file": items[0]["file"]})
+            self.assertEqual(denied.status_code, 404)
+            self.assertEqual((await other.get("/library/" + items[0]["file"])).status_code, 404)
         await client.post("/api/delete", json=dict(chat=chat))
-        for path in (photo, clip):
+        for path in (photo, clip, model, preview):
             self.assertEqual((await client.get(path)).status_code, 404)
+        for file, content in [(items[0]["file"], glb), (items[0]["preview"], image),
+                              (items[1]["file"], video), (items[2]["file"], image)]:
+            path = "/library/" + file
+            self.assertEqual((await client.get(path)).content, content)
+            self.assertEqual((await client.get(path, headers={"sec-fetch-site": "cross-site"})).status_code, 403)
+        part = await client.get("/library/" + items[1]["file"], headers={"Range": "bytes=4-11"})
+        self.assertEqual(part.content, video[4:12])
+        (await client.post("/api/library-remove", json={"file": items[0]["file"]})).raise_for_status()
+        self.assertEqual((await client.get("/library/" + items[0]["file"])).status_code, 404)
+        self.assertEqual((await client.get("/library/" + items[0]["preview"])).status_code, 404)
+        self.assertEqual((await client.post("/api/library", json={})).json(), items[1:])
+
+    async def test_import_existing_media_once_and_retain_across_clear_and_restart(self):
+        chat = await self.new(self.local)
+        store = self.server.stores["local"]
+        folder = store.media_dir(chat)
+        folder.mkdir(parents=True)
+        keep, remove, missing = [n * 32 + ".png" for n in "abc"]
+        for file in (keep, remove):
+            (folder / file).write_bytes(b"existing")
+        # Simulate the previous schema and messages, with one externally deleted file.
+        with store.connection(True) as db:
+            db.execute("DROP TABLE library")
+            db.execute("DELETE FROM settings WHERE key='library_imported'")
+        _, _, reply, _ = store.begin(chat, "旧对话")
+        blocks = [dict(type="media", model="旧模型", file=f) for f in (keep, remove, missing)]
+        store.checkpoint(chat, reply["id"], blocks, "done")
+        store = web.Store(store.path)
+        self.assertEqual({i["file"] for i in store.library()}, {keep, remove})
+        store.remove_item(remove)
+        self.assertTrue((folder / remove).is_file())
+        store = web.Store(store.path)
+        self.assertEqual([i["file"] for i in store.library()], [keep])
+        store.clear(chat)
+        self.assertFalse(folder.exists())
+        self.assertEqual((await self.local.get("/library/" + keep)).content, b"existing")
+        self.assertEqual((await self.local.get("/library/" + remove)).status_code, 404)
+
+    async def test_qwen_and_happywan_generation_and_history(self):
+        chat = await self.new(self.local)
+        self.answers = [
+            ("load_tools", {"group": "文生图"}), ("generate_image", {"prompt": "豆子", "ratio": "1:1"}),
+            ("load_tools", {"group": "文生视频"}),
+            ("generate_video", {"prompt": "发芽", "duration": 5, "ratio": "16:9"}),
+            "完成",
+        ]
+        requests = []
+
+        def respond(request):
+            if request.method == "POST":
+                body = json.loads(request.content)
+                requests.append(body)
+                return httpx.Response(200, json={"output": {"task_id": body["model"].split("-")[0],
+                                                            "task_status": "PENDING"}})
+            url = "https://dashscope-result-bj.oss-cn-beijing.aliyuncs.com/"
+            if request.url.path.endswith("/qwen"):
+                content = [{"image": url + "photo.png"}]
+                result = {"choices": [{"message": {"content": content}}]}
+            elif request.url.path.endswith("/happywan"):
+                result = {"video_url": url + "clip.mp4"}
+            else:
+                path = "docs/assets/soybean.png" if request.url.path.endswith(".png") else "tests/fixtures/clip.mp4"
+                return httpx.Response(200, content=(web.ROOT / path).read_bytes())
+            return httpx.Response(200, json={"output": dict(task_status="SUCCEEDED", **result)})
+
+        with patch.dict(os.environ, DASHSCOPE_API_KEY="test"), patch("media_tools.POLL_SECONDS", 0), \
+                patch("media_tools.AsyncClient", side_effect=lambda **kw: httpx.AsyncClient(transport=httpx.MockTransport(respond))):
+            stream = asyncio.create_task(self.chat(self.local, chat, "画图和生成视频"))
+            image = await self.confirm_scale(self.local, chat, "2K", label="qwen-image-3.0-pro",
+                                             enhance=False, ratio="9:16")
+            self.assertEqual(image["models"][0]["rates"], {"1K": 25, "2K": 50})
+            video = await self.confirm_scale(self.local, chat, "720P", 2, previous=image, label="HappyWan",
+                                             audio=False, ratio="adaptive")
+            self.assertEqual(video["models"][0]["rates"], {"480P": 30, "720P": 60, "1080P": 120})
+            events = await asyncio.wait_for(stream, 3)
+        self.assertEqual(events[-1]["type"], "done", events)
+        self.assertEqual([r["model"] for r in requests], ["qwen-image-3.0-pro", "happywan"])
+        self.assertEqual(requests[0]["input"]["messages"][0]["content"], [{"text": "豆子"}])
+        self.assertEqual(requests[0]["parameters"], dict(n=1, size="1440*2560", prompt_extend=False))
+        self.assertEqual(requests[1]["input"], dict(prompt="发芽"))
+        self.assertEqual(requests[1]["parameters"], dict(duration=2, resolution="720P", ratio="adaptive",
+                                                         reference_task_type="auto", audio=False))
+        answers = [e["answer"] for e in events if e["type"] == "clarified"]
+        self.assertIn("2K · 约 ¥0.50", answers[0])
+        self.assertIn("静音 · 720P · 2 秒 · 约 ¥1.20", answers[1])
+        items = (await self.local.post("/api/library", json={})).json()
+        self.assertEqual([item["model"] for item in items], ["HappyWan", "qwen-image-3.0-pro"])
+
+    async def test_cancel_before_paid_submission(self):
+        chat = await self.new(self.local)
+        self.answers = [("load_tools", {"group": "文生3D"}), ("generate_3d", {"prompt": "豆荚"})]
+        with patch.dict(os.environ, DASHSCOPE_API_KEY="test"), patch("media_tools.AsyncClient") as client:
+            stream = asyncio.create_task(self.chat(self.local, chat, "生成 3D 豆荚", mode="full"))
+            msg = await self.pending_question(self.local, chat)
+            self.assertEqual(msg["clarification"]["models"][0]["rates"]["标准 · 无贴图"], 70)
+            (await self.local.post("/api/control", json=dict(chat=chat, message=msg["id"], action="stop"))).raise_for_status()
+            self.assertEqual((await asyncio.wait_for(stream, 3))[-1]["type"], "stopped")
+            client.assert_not_called()
 
     async def test_media_failure_does_not_publish_files_or_resubmit(self):
         chat = await self.new(self.local)
         self.answers = [
             ("load_tools", {"group": "文生视频"}),
-            ("generate_video", {"prompt": "晨光", "duration": 2, "resolution": "480P", "ratio": "16:9", "audio": False}),
+            ("generate_video", {"prompt": "晨光", "duration": 3, "ratio": "16:9"}),
             "视频生成失败。",
         ]
         calls = []
@@ -426,9 +596,11 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
 
         with patch.dict(os.environ, DASHSCOPE_API_KEY="test-media-key"), \
                 patch("media_tools.AsyncClient", side_effect=lambda **kw: httpx.AsyncClient(transport=httpx.MockTransport(denied))):
-            events = await self.chat(self.local, chat, "生成一段静音视频", mode="full")
+            stream = asyncio.create_task(self.chat(self.local, chat, "生成一段视频", mode="full"))
+            await self.confirm_scale(self.local, chat, "1080P 正片", 3)
+            events = await asyncio.wait_for(stream, 3)
         self.assertEqual([r.method for r in calls], ["POST"])
-        self.assertIs(json.loads(calls[0].content)["parameters"]["audio"], False)
+        self.assertEqual(json.loads(calls[0].content)["parameters"]["resolution"], "1080p")
         self.assertNotIn("private server details", str(events) + str(self.calls))
         self.assertFalse(any(e["type"] == "media" for e in events))
         failure = next(e for e in events if e["type"] == "tool" and e["name"] == "generate_video")
@@ -454,11 +626,11 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
         saved = (await self.local.post("/api/open", json=dict(chat=chat))).json()["messages"]
         self.assertIn(tool, saved[-1]["blocks"])
 
-    async def pending_question(self, client, chat):
+    async def pending_question(self, client, chat, previous=None):
         async with asyncio.timeout(3):
             while True:
                 messages = (await client.post("/api/open", json=dict(chat=chat))).json()["messages"]
-                if messages and messages[-1].get("clarification"):
+                if messages and messages[-1].get("clarification") and messages[-1]["clarification"] != previous:
                     return messages[-1]
                 if messages and messages[-1]["status"] != "streaming":
                     self.fail(messages[-1])

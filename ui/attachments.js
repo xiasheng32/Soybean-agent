@@ -36,16 +36,103 @@ export function messageImages(chat, images) {
   return row;
 }
 
-export function generatedMedia(chat, block, onLoad) {
+// 仅在对话中有 3D 模型时加载查看器。切换对话后释放几何和贴图缓存。
+let viewerReady;
+async function loadViewer() {
+  const gl = document.createElement('canvas').getContext('webgl2');
+  if (!gl) throw Error('WebGL 不可用');
+  gl.getExtension('WEBGL_lose_context')?.loseContext();
+  const { ModelViewerElement } = await import('./model-viewer.min.js');
+  ModelViewerElement.modelCacheSize = 0;
+  ModelViewerElement.mapURLs(value => {
+    // GLB 自带贴图。只允许同源的会话模型和解析内嵌图片时创建的临时地址。
+    const url = new URL(value, location.href);
+    if (url.origin === location.origin &&
+        (url.protocol === 'blob:' || /^\/(?:media\/[a-f0-9]{32}|library)\/[a-f0-9]{32}\.glb$/.test(url.pathname))) return value;
+    throw Error('不支持外部模型资源');
+  });
+}
+
+function modelPreview(url, name, poster) {
+  const stage = el('div', 'model-stage');
+  const bar = el('div', 'model-bar');
+  const hint = el('span', '', '正在加载 3D 模型…');
+  hint.setAttribute('role', 'status');
+  const controls = el('div', 'model-controls');
+  controls.hidden = true;
+  bar.append(hint, controls);
+  stage.append(bar);
+
+  function fallback() {
+    if (document.fullscreenElement === stage) document.exitFullscreen();
+    stage.classList.add('unavailable');
+    stage.querySelector('model-viewer')?.remove();
+    controls.hidden = true;
+    hint.textContent = '无法交互预览，仍可下载 GLB 文件';
+    if (poster) stage.prepend(thumbnail(poster, name + ' 模型预览', true));
+  }
+  viewerReady ??= loadViewer();
+  viewerReady.then(() => {
+    if (!stage.isConnected) return;
+    const model = el('model-viewer');
+    model.alt = name + ' 生成的 3D 模型，可拖动旋转、缩放和平移';
+    model.cameraControls = true;
+    model.interactionPrompt = 'none';
+    model.touchAction = 'pan-y';
+    model.shadowIntensity = 0.7;
+    model.loading = 'lazy';
+    // 默认的平移标记透明时也会拦截从画面中心开始的拖动。
+    const target = el('span', 'model-pan-target');
+    target.slot = 'pan-target';
+    model.append(target);
+    if (poster) model.poster = poster;
+    model.addEventListener('error', fallback, { once: true });
+    model.addEventListener('load', () => {
+      const { x, y, z } = model.getDimensions();
+      if (!(Math.max(x, y, z) > 0)) return fallback();
+      controls.hidden = false;
+      hint.textContent = matchMedia('(pointer: coarse)').matches
+        ? '拖动旋转 · 双指缩放或平移' : '拖动旋转 · 滚轮缩放 · 右键平移';
+    }, { once: true });
+    controls.append(
+      tool('缩小模型', 'minus', () => model.zoom(-2)),
+      tool('放大模型', 'plus', () => model.zoom(2)),
+      tool('重置视角', 'refresh', () => {
+        model.cameraOrbit = 'auto auto auto';
+        model.cameraTarget = 'auto auto auto';
+        model.fieldOfView = 'auto';
+        model.jumpCameraToGoal();
+      }),
+    );
+    if (document.fullscreenEnabled) {
+      const expand = tool('全屏查看模型', 'fullscreen', () => document.fullscreenElement === stage
+        ? document.exitFullscreen() : stage.requestFullscreen());
+      stage.onfullscreenchange = () => {
+        const full = document.fullscreenElement === stage;
+        expand.title = full ? '退出全屏' : '全屏查看模型';
+        expand.setAttribute('aria-label', expand.title);
+        expand.replaceChildren(icon(full ? 'restore' : 'fullscreen'));
+      };
+      controls.append(expand);
+    }
+    model.src = url;
+    stage.prepend(model);
+  }).catch(fallback);
+  return stage;
+}
+
+export function generatedMedia(chat, block, onLoad = null) {
   const video = block.file.endsWith('.mp4');
-  const url = '/media/' + chat + '/' + block.file;
+  const model = block.file.endsWith('.glb');
+  const base = chat ? '/media/' + chat + '/' : '/library/';
+  const url = base + block.file;
   const card = el('figure', 'generated-media');
   const caption = el('figcaption');
   const label = el('span', '', block.model);
   const save = el('a');
   save.href = url;
-  save.download = block.model + '-' + block.file.slice(0, 8) + (video ? '.mp4' : '.png');
-  save.append(icon('download'), video ? '下载视频' : '下载图片');
+  save.download = block.model + '-' + block.file.slice(0, 8) + block.file.slice(block.file.lastIndexOf('.'));
+  save.append(icon('download'), model ? '下载 3D 模型（GLB）' : video ? '下载视频' : '下载图片');
   caption.append(label, save);
   if (video) {
     const player = el('video');
@@ -57,6 +144,10 @@ export function generatedMedia(chat, block, onLoad) {
     player.onerror = () => { label.textContent = '视频无法预览'; };
     player.src = url;
     card.append(player);
+  } else if (model) {
+    card.classList.add('generated-model');
+    const poster = block.preview && base + block.preview;
+    card.append(modelPreview(url, block.model, poster));
   } else {
     const preview = thumbnail(url, block.model + ' 生成的图片', true);
     preview.querySelector('img').onload = onLoad;

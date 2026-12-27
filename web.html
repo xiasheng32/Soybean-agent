@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <meta name="color-scheme" content="light" />
-    <title>Soybean agent v0.2.2</title>
+    <title>Soybean agent v0.3.0</title>
     <link rel="icon" type="image/png" sizes="32x32" href="/assets/soybean-32.png" />
     <link rel="apple-touch-icon" href="/assets/soybean.png" />
     <link rel="preload" as="font" type="font/woff2" href="/assets/JetBrainsMono.woff2" crossorigin />
@@ -21,43 +21,61 @@
   </head>
   <body>
     <div id="shade" hidden></div>
+    <button
+      type="button"
+      id="sidebar-toggle"
+      class="icon"
+      aria-controls="sidebar"
+      aria-expanded="true"
+      aria-label="收起侧栏"
+      title="收起侧栏"
+      data-icon="panel"
+    ></button>
     <aside id="sidebar" aria-label="会话侧栏">
       <div class="brand">
-        <img class="brand-logo" src="/assets/soybean.png" alt="" /><a class="home-link" href="https://xiasheng32.github.io/Soybean-agent/" title="访问 Soybean agent 官网" target="_blank" rel="noopener noreferrer">Soybean agent</a>
-        <button
-          id="collapse"
-          class="icon"
-          aria-label="收起侧栏"
-          title="收起侧栏"
-          data-icon="panel"
-        ></button>
+        <a class="home-link" href="https://xiasheng32.github.io/Soybean-agent/" title="访问 Soybean agent 官网" target="_blank" rel="noopener noreferrer">Soybean agent</a>
       </div>
-      <button id="new"><span data-icon="plus"></span>新建对话</button>
+      <button id="new"><span data-icon="compose"></span>新建对话</button>
+      <button id="library-open" aria-haspopup="dialog" aria-controls="library" disabled>
+        <span data-icon="library"></span>资料空间
+      </button>
       <div class="caption">最近对话</div>
       <nav id="history" aria-label="对话历史"></nav>
       <div id="connection-notice" role="status"></div>
-      <button type="button" id="tools-toggle" aria-controls="toolbox" aria-expanded="false" disabled>
-        <span data-icon="toolbox"></span><span id="tools-count">工具与 MCP</span><span data-icon="chevron"></span>
-      </button>
+      <div class="sidebar-footer">
+        <button type="button" id="tools-toggle" aria-controls="toolbox" aria-expanded="false" disabled>
+          <span data-icon="toolbox"></span><span id="tools-count">工具与 MCP</span><span data-icon="chevron"></span>
+        </button>
+      </div>
+      <div id="sidebar-resize" role="separator" tabindex="0" aria-orientation="vertical"
+        aria-label="调整侧栏宽度" aria-controls="sidebar" title="拖动调整侧栏宽度，双击恢复默认"></div>
     </aside>
     <section id="toolbox" aria-labelledby="tools-heading" inert>
-      <div class="tools-head">
-        <h2 id="tools-heading">工具与 MCP</h2>
-        <span id="tools-mode"></span>
-        <button class="icon" id="tools-close" type="button" aria-label="关闭工具面板" data-icon="close"></button>
-      </div>
-      <div class="tools-scroll">
-        <div id="tools-local"></div>
-        <div class="tools-services">
-          <span>MCP 服务 · 按需连接</span>
-          <button class="icon" id="tools-refresh" type="button" aria-label="刷新 MCP 状态" title="刷新 MCP 状态" data-icon="refresh"></button>
+      <div class="tools-menu">
+        <div class="tools-head">
+          <h2 id="tools-heading">工具与 MCP</h2>
+          <span id="tools-mode"></span>
+          <button class="icon" id="tools-close" type="button" aria-label="关闭工具面板" data-icon="close"></button>
         </div>
-        <div id="tools-mcp"></div>
+        <div class="tools-scroll">
+          <div id="tools-local"></div>
+          <div class="tools-services">
+            <span>MCP 服务 · 按需连接</span>
+            <button class="icon" id="tools-refresh" type="button" aria-label="刷新 MCP 状态" title="刷新 MCP 状态" data-icon="refresh"></button>
+          </div>
+          <div id="tools-mcp"></div>
+        </div>
       </div>
+      <section id="tools-detail" aria-labelledby="tools-title" tabindex="-1" hidden>
+        <div class="tools-head">
+          <button class="icon" id="tools-back" type="button" aria-label="返回工具与 MCP" data-icon="back"></button>
+          <h3 id="tools-title"></h3>
+        </div>
+        <div class="tools-scroll"></div>
+      </section>
     </section>
     <main>
       <header class="top">
-        <button class="icon" id="expand" data-icon="panel" aria-label="打开侧栏" title="打开侧栏"></button>
         <div id="chat-title"></div>
         <button
           class="icon"
@@ -73,21 +91,59 @@
             <button class="brand-logo" id="chat-pet" type="button" aria-label="逗逗小豆芽" disabled>
               <img src="/assets/soybean.png" alt="" />
             </button>
-            今天想聊点什么？
+            <span id="greeting"></span>
           </h1>
         </div>
         <section id="conversation" aria-label="对话内容"></section>
         <div class="input-area">
           <div id="pet-dock"></div>
+          <button type="button" id="media-resume" hidden>继续选择生成参数</button>
           <section id="clarify" aria-labelledby="clarify-question" inert>
             <div class="clarify-card">
               <div class="clarify-heading">
+                <button type="button" id="media-back" class="icon" data-icon="back" aria-label="重新选择模型" title="重新选择模型" hidden></button>
                 <span data-icon="reply"></span>
                 <h2 id="clarify-question" aria-live="polite"></h2>
+                <button type="button" id="media-later" class="icon" data-icon="close" aria-label="稍后选择" title="稍后选择" hidden></button>
                 <button type="button" class="icon" aria-controls="clarify-options" id="clarify-toggle"></button>
               </div>
+              <div id="media-models" hidden></div>
+              <div id="media-3d" hidden>
+                <fieldset>
+                  <legend>几何精度</legend>
+                  <div id="media-geometry"></div>
+                </fieldset>
+                <fieldset>
+                  <legend>贴图</legend>
+                  <div id="media-texture"></div>
+                </fieldset>
+                <div class="model-estimate">
+                  <span>预估总价</span>
+                  <span id="media-breakdown"></span>
+                  <output id="media-total" aria-label="预估总价"></output>
+                </div>
+              </div>
+              <div id="media-fields" hidden>
+                <label>画幅<select id="media-ratio"></select></label>
+                <label id="media-enhance-row">提示词
+                  <select id="media-enhance"><option value="on">自动优化</option><option value="off">使用原文</option></select>
+                </label>
+                <label id="media-sound">声音
+                  <select id="media-audio"><option value="on">有声</option><option value="off">静音</option></select>
+                  <strong id="media-fixed">固定有声</strong>
+                </label>
+                <label id="media-time"><span id="media-range"></span>
+                  <input id="media-seconds" type="number" inputmode="numeric" max="45" step="1" required />
+                </label>
+              </div>
+              <div id="media-tier-label" hidden></div>
               <div id="clarify-options" role="group" aria-labelledby="clarify-question">
                 <div class="clarify-list"></div>
+              </div>
+              <div id="media-actions" hidden>
+                <span id="media-note" role="status"></span>
+                <button type="button" id="media-cancel">取消生成</button>
+                <button type="submit" form="form" id="media-confirm" disabled>确认生成</button>
               </div>
             </div>
           </section>
@@ -101,6 +157,10 @@
               <div id="completion-note" role="status" hidden></div>
             </div>
             <div id="attachments" aria-label="待发送的图片" role="group" hidden></div>
+            <div id="voice-bar" hidden>
+              <span id="voice-status" role="status"></span>
+              <button type="button" id="voice-cancel" title="取消语音输入 (Esc)">取消</button>
+            </div>
             <textarea
               id="prompt"
               rows="2"
@@ -142,6 +202,8 @@
                   </span>
                 </div>
               </div>
+              <button type="button" class="icon" id="voice-input" data-icon="mic" aria-label="语音输入"
+                aria-pressed="false" title="语音输入（普通话）" disabled></button>
               <div class="reply-controls">
                 <div id="generation-actions" hidden>
                   <button id="pause" type="button" title="暂停输出" aria-label="暂停输出" data-icon="pause"></button>
@@ -158,8 +220,8 @@
               </div>
             </div>
           </form>
-          <section id="starters" aria-label="大豆栽培、育种与植保提问建议">
-            <div id="starter-topics"></div>
+          <section id="starters" aria-label="大豆提问建议">
+            <div id="starter-topics" role="group" aria-label="选择提问方向"></div>
             <div id="starter-panel" role="group" aria-labelledby="starter-title" hidden>
               <div class="starter-card">
                 <div class="starter-head">
@@ -173,6 +235,48 @@
         </div>
       </div>
     </main>
+    <dialog id="media-dialog" aria-labelledby="clarify-question"></dialog>
+    <dialog id="library" aria-labelledby="library-title">
+      <div class="library-head">
+        <button class="icon" id="library-back" aria-label="返回资料列表" data-icon="back" hidden></button>
+        <h2 id="library-title">资料空间</h2>
+        <span id="library-count"></span>
+        <button class="icon" id="library-close" aria-label="关闭资料空间" data-icon="close"></button>
+      </div>
+      <section id="library-list">
+        <div class="library-tools">
+          <div id="library-filters" role="group" aria-label="资料类型">
+            <button data-kind="all" aria-pressed="true">全部</button>
+            <button data-kind="image" aria-pressed="false">图片</button>
+            <button data-kind="video" aria-pressed="false">视频</button>
+            <button data-kind="model" aria-pressed="false">3D 模型</button>
+          </div>
+          <label class="library-search">
+            <span data-icon="search"></span>
+            <input id="library-search" type="search" placeholder="搜索名称或模型" aria-label="搜索资料" />
+          </label>
+        </div>
+        <div id="library-scroll">
+          <div id="library-grid"></div>
+          <div id="library-empty" role="status" hidden></div>
+          <button id="library-more" hidden>加载更多</button>
+        </div>
+        <p class="library-note">自动保存生成的图片、视频和 3D 模型。删除对话后仍可查看。</p>
+      </section>
+      <section id="library-detail" hidden>
+        <div id="library-preview"></div>
+        <div class="library-info">
+          <div><h3 id="library-name"></h3><span id="library-date"></span></div>
+          <button id="library-remove"><span data-icon="trash"></span>移除</button>
+        </div>
+        <div id="library-confirm" hidden>
+          <p>从资料空间移除后无法恢复，原对话中的文件不受影响。</p>
+          <button id="library-cancel">取消</button>
+          <button id="library-delete">确认移除</button>
+        </div>
+        <p id="library-error" role="alert"></p>
+      </section>
+    </dialog>
     <dialog id="image-viewer" aria-label="图片预览">
       <button class="icon" type="button" data-icon="close" aria-label="关闭预览" title="关闭预览"></button>
       <img alt="" />

@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#b3e5fb">
+  <title>Soybean agent v0.2.2</title>
+  <meta name="description" content="和小豆芽一起选豆种、查天气、读田间记录、找研究文献，还能在浏览器里生成大豆插画和视频。">
+  <meta property="og:title" content="Soybean agent v0.2.2 · 大豆种植与科研 AI 助手">
+  <meta property="og:description" content="从选种到科研，看看小豆芽如何帮你读懂资料、整理田间记录，制作大豆图像与视频。">
+  <meta property="og:image" content="https://xiasheng32.github.io/Soybean-agent/v0.2.2/shots/home.webp?v=0.2.2">
+  <meta property="og:url" content="https://xiasheng32.github.io/Soybean-agent/">
+  <meta property="og:locale" content="zh_CN">
+  <link rel="canonical" href="https://xiasheng32.github.io/Soybean-agent/">
+  <link rel="icon" type="image/png" sizes="32x32" href="../assets/soybean-32.png">
+  <link rel="apple-touch-icon" href="../assets/soybean.png">
+  <link rel="preload" as="font" type="font/woff2" href="../assets/JetBrainsMono.woff2" crossorigin>
+  <link rel="stylesheet" href="style.css?v=0.2.2">
+  <script type="module" src="main.js?v=0.2.2"></script>
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="github" viewBox="0 0 24 24">
+      <path fill="currentColor" stroke="none" d="M12 .7a11.6 11.6 0 0 0-3.67 22.61c.58.11.79-.25.79-.56v-2.17c-3.23.7-3.91-1.37-3.91-1.37-.53-1.34-1.29-1.7-1.29-1.7-1.05-.72.08-.71.08-.71 1.17.08 1.78 1.2 1.78 1.2 1.04 1.77 2.72 1.26 3.39.96.1-.75.41-1.26.74-1.55-2.58-.29-5.29-1.29-5.29-5.73 0-1.27.45-2.31 1.2-3.12-.12-.3-.52-1.48.11-3.08 0 0 .98-.31 3.19 1.19a11.04 11.04 0 0 1 5.81 0c2.21-1.5 3.19-1.19 3.19-1.19.63 1.6.23 2.78.11 3.08.75.81 1.2 1.85 1.2 3.12 0 4.46-2.72 5.43-5.31 5.72.42.36.79 1.07.79 2.16v3.19c0 .31.21.68.8.56A11.6 11.6 0 0 0 12 .7Z"/>
+    </symbol>
+    <symbol id="out" viewBox="0 0 24 24"><path d="M6 18 18 6M6 6h12v12"/></symbol>
+    <symbol id="down" viewBox="0 0 24 24"><path d="M12 4v16m-7-7 7 7 7-7"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+    <symbol id="left" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+    <symbol id="expand" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></symbol>
+    <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V3H5a2 2 0 0 0-2 2v10h2"/></symbol>
+    <symbol id="tick" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+    <symbol id="spark" viewBox="0 0 11 13">
+      <path fill="#ffb82f" d="M5 0h1v3h1v1h1v1h3v2H8v1H7v1H6v4H5v-3H4V9H3V8H2V7H0V5h3V4h1V3h1Z"/>
+      <path fill="#fff0a1" d="M5 2h1v3h1v1h2v1H6v2H5V7H3V6h1V5h1Z"/>
+    </symbol>
+  </svg>
+  <a class="skip" href="#preview">跳到应用场景</a>
+  <header id="head">
+    <div class="bar">
+      <a class="brand" href="#top"><img src="../assets/soybean.png" width="39" height="39" alt="">Soybean agent</a>
+      <nav id="links" aria-label="页面导航">
+        <a href="#preview">应用场景</a>
+        <a href="#media">图像与视频</a>
+        <a href="#tools">常见问题</a>
+        <a href="#start">快速开始</a>
+      </nav>
+      <a href="https://github.com/xiasheng32/Soybean-agent" class="repo" target="_blank" rel="noopener" aria-label="在 GitHub 上查看仓库">
+        <svg class="icon"><use href="#github"/></svg><span>GitHub</span><svg class="icon"><use href="#out"/></svg>
+      </a>
+      <button class="menu round" aria-label="展开导航" aria-controls="links" aria-expanded="false">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M4 8h16M4 16h16"/></svg>
+      </button>
+    </div>
+  </header>
+  <main>
+    <section id="top" class="hero" aria-labelledby="title">
+      <picture class="meadow">
+        <source media="(max-width: 600px), (max-aspect-ratio: 9/10)" srcset="../assets/meadow-mobile.webp">
+        <img src="../assets/meadow.webp" alt="" fetchpriority="high">
+      </picture>
+
+      <div class="intro">
+        <h1 id="title"><img src="../assets/wordmark.svg" alt="Soybean agent" width="730" height="85"></h1>
+        <p>面向大豆种植与科研的 AI 助手</p>
+        <div class="actions">
+          <a class="button primary" href="#start">快速开始<svg class="icon"><use href="#arrow"/></svg></a>
+          <a class="button secondary" href="#preview">应用场景<svg class="icon"><use href="#down"/></svg></a>
+        </div>
+      </div>
+
+      <div class="breeze" aria-hidden="true">
+        <i></i><i></i><i></i><i></i><i></i>
+      </div>
+      <div class="stage">
+        <div class="shadow"></div>
+        <button class="pet" id="sprout" aria-label="和小豆芽互动，切换动作" title="点点小豆芽">
+          <img src="../assets/soybean.png" alt="" width="192" height="192">
+        </button>
+        <svg class="spark one" aria-hidden="true"><use href="#spark"/></svg>
+        <svg class="spark two" aria-hidden="true"><use href="#spark"/></svg>
+        <svg class="spark three" aria-hidden="true"><use href="#spark"/></svg>
+      </div>
+      <a class="more" href="#preview" aria-label="向下浏览">
+        <svg viewBox="0 0 18 14"><path d="M1 0h4v2h2v2h4V2h2V0h4v3h-2v2h-2v2h-2v1H7V7H5V5H3V3H1Z"/><path transform="translate(0 6)" opacity=".5" d="M1 0h4v2h2v2h4V2h2V0h4v3h-2v2h-2v2h-2v1H7V7H5V5H3V3H1Z"/></svg>
+      </a>
+      <button type="button" class="motion round" aria-label="暂停动效" title="暂停动效" hidden>
+        <svg class="icon" viewBox="0 0 24 24"><path class="pause" d="M8 6v12M16 6v12"/><path class="play" d="m7 4 12 8-12 8Z"/></svg>
+      </button>
+    </section>
+
+    <section class="wrap showcase" id="preview" aria-labelledby="preview-title">
+      <div class="section-head">
+        <div class="kicker">应用场景</div>
+        <h2 id="preview-title">从选豆种到查文献</h2>
+      </div>
+      <div class="tour">
+        <div class="choices" role="group" aria-label="选择大豆应用场景">
+          <button class="choice" aria-pressed="true" data-pose="plant"><svg aria-hidden="true"><use href="../assets/topics.svg#seed"/></svg>大豆选种</button>
+          <button class="choice" aria-pressed="false" data-pose="water"><svg aria-hidden="true"><use href="../assets/topics.svg#sprout"/></svg>播种出苗</button>
+          <button class="choice" aria-pressed="false" data-pose="pick"><svg aria-hidden="true"><use href="../assets/topics.svg#field"/></svg>田间管理</button>
+          <button class="choice" aria-pressed="false" data-pose="inspect"><svg aria-hidden="true"><use href="../assets/topics.svg#pest"/></svg>病虫防治</button>
+          <button class="choice" aria-pressed="false" data-pose="browse"><svg aria-hidden="true"><use href="../assets/topics.svg#book"/></svg>科研前沿</button>
+        </div>
+        <div class="examples">
+          <div class="story">
+            <button class="pet" id="guide" aria-label="和小豆芽互动" title="点点小豆芽"></button>
+            <div aria-live="polite">
+              <article>
+                <h3>看大豆种子包装，怎么知道适不适合本地种？</h3>
+                <p>拍下包装正反面，告诉小豆芽种植地点和播种月份。它会帮你核对适宜种植区域、生育期和播种方式。</p>
+              </article>
+              <article hidden>
+                <h3>看看本地天气，这几天适合播大豆吗？</h3>
+                <p>接入高德天气后，小豆芽会先问清地块位置。你可以再补充地温和土壤墒情，和预报一起对照。</p>
+              </article>
+              <article hidden>
+                <h3>根据田间记录，哪块大豆田最需要先复查？</h3>
+                <p>在电脑上用 <code>@</code> 引用巡田表格，让小豆芽按地块比较两次记录，找出打蔫植株增加最多的地方。</p>
+              </article>
+              <article hidden>
+                <h3>帮我查查，本地大豆每株有多少蚜虫才要治？</h3>
+                <p>点输入框下方的「植保」，选中这条问题，补上所在县、豆苗长到哪一步和叶背的虫量。请小豆芽查找当地植保部门的建议，点开来源核对。</p>
+              </article>
+              <article hidden>
+                <h3>为大豆蛋白与油分协同改良拟中英文检索词</h3>
+                <p>先按作物、品质和研究方向拆解关键词，再组合检索式。接入 Exa 后，还可以继续查找论文、核对原文。</p>
+              </article>
+            </div>
+            <button class="copy-prompt"><svg class="icon"><use href="#copy"/></svg><span role="status">复制问题</span></button>
+          </div>
+          <figure class="screen">
+            <button class="shot" aria-label="放大当前网页截图" aria-haspopup="dialog">
+              <img class="active" src="shots/seed.webp?v=0.2.2" width="2032" height="1448" alt="小豆芽列出种子包装上值得核对的信息" loading="lazy">
+              <img src="shots/sowing.webp?v=0.2.2" width="2032" height="1448" alt="查询播种天气前，输入框上方提示补充地块所在的县或乡镇" loading="lazy">
+              <img src="shots/field.webp?v=0.2.2" width="2032" height="1448" alt="读取田间记录，比较北坡田、河西田和南沟田的打蔫株数" loading="lazy">
+              <img src="shots/pest.webp?v=0.2.2" width="2032" height="1448" alt="植保下的豆苗发黄、查蚜虫、除草、查虫路线图和剥荚查虫视频建议" loading="lazy">
+              <img src="shots/research.webp?v=0.2.2" width="2032" height="1448" alt="大豆蛋白和油分协同改良的中英文关键词与检索式" loading="lazy">
+              <span class="round"><svg class="icon"><use href="#expand"/></svg></span>
+            </button>
+            <figcaption>
+              <span class="count">01 / 05</span>网页实拍 · 示例对话
+              <button class="round prev" aria-label="上一个场景"><svg class="icon"><use href="#left"/></svg></button>
+              <button class="round next" aria-label="下一个场景"><svg class="icon"><use href="#left"/></svg></button>
+            </figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section class="media" id="media" aria-labelledby="media-title">
+      <div class="wrap">
+        <div class="section-head">
+          <div class="kicker">图像与视频</div>
+          <h2 id="media-title">画一枝豆荚，听豆田的清晨</h2>
+        </div>
+        <div class="samples">
+          <article>
+            <a class="art" href="../media/pods.png" target="_blank" rel="noopener" aria-label="在新标签页查看大豆荚水彩插画原图">
+              <img src="../media/pods.webp" width="1536" height="864" alt="阳光下饱满的绿色大豆荚与远处的豆田，水彩风格" loading="lazy">
+              <span class="round"><svg class="icon"><use href="#expand"/></svg></span>
+            </a>
+            <h3>文生图 <small>Qwen-Image-3.0-Pro</small></h3>
+            <p id="image-prompt">画一张横版水彩插画，绿叶间挂着饱满的青色大豆荚，细绒毛在阳光下发亮。远处是连绵的豆田和蓝天白云，保留水彩纸的纹理，不加文字。</p>
+            <div class="sample-actions">
+              <button class="copy-prompt" data-copy="#image-prompt" aria-label="复制绘图提示词"><svg class="icon"><use href="#copy"/></svg><span role="status">复制提示词</span></button>
+              <a href="../media/pods.png" download>下载原图<svg class="icon"><use href="#down"/></svg></a>
+            </div>
+          </article>
+          <article>
+            <div class="film">
+              <video controls playsinline preload="none" poster="../media/seedling.webp" width="1280" height="720" aria-label="阳光下随风轻摇的大豆幼苗，有鸟鸣和树叶沙沙声" src="../media/seedling.mp4">
+                <track kind="captions" srclang="zh" label="中文" src="../media/seedling.vtt?v=0.2.2">
+              </video>
+              <button class="watch" aria-label="播放 5 秒有声视频" hidden>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8Z"/></svg>
+                <span>有声 · 0:05</span>
+              </button>
+            </div>
+            <p class="film-status" role="alert" hidden>视频未能播放，请使用下方的「下载视频」在本机查看。</p>
+            <h3>文生视频 <small>Wan3.0-Video</small></h3>
+            <p id="video-prompt">生成一段 5 秒的微距视频，清晨的大豆幼苗在微风中轻轻摇曳，叶片上的露珠映着阳光。背景是虚化的绿色豆田，镜头缓慢推进。视频有鸟鸣和树叶沙沙声，横版 16:9，720P。</p>
+            <div class="sample-actions">
+              <button class="copy-prompt" data-copy="#video-prompt" aria-label="复制视频提示词"><svg class="icon"><use href="#copy"/></svg><span role="status">复制提示词</span></button>
+              <a href="../media/seedling.mp4" download>下载视频<svg class="icon"><use href="#down"/></svg></a>
+            </div>
+          </article>
+        </div>
+        <p class="note">插画和视频均由 Soybean agent 调用 AI 模型生成。复制提示词到对话中即可试用，生成图片和视频可能单独计费。</p>
+      </div>
+    </section>
+
+    <section id="tools" class="capabilities" aria-labelledby="tools-title">
+      <div class="wrap tool-layout">
+        <div class="section-head">
+          <div class="kicker">常见问题</div>
+          <h2 id="tools-title">和小豆芽一起工作</h2>
+          <p>在自己的电脑上启动服务，用浏览器提问。默认使用问答模式，本地操作只读。</p>
+          <button class="pet small" id="helper" aria-label="切换小豆芽的动作" title="点点小豆芽">
+            <img src="../assets/soybean.png" alt="" width="96" height="96">
+          </button>
+        </div>
+        <div class="details">
+          <details open data-pose="inspect">
+            <summary>怎样让它看照片和田间记录？</summary>
+            <p>在输入框选择或拖入叶片、种子包装的照片。用 iPhone 拍的实况照片可以直接从相册选取。「实况照片转换」会自动提取静态主图，转成 JPEG 供模型识别。支持 HEIC、HEIF 和 Safari 导出的多图层 JPEG。</p>
+            <p>在本机网页输入 <code>@</code>，可以选择 <code>workspace/</code> 中的 Excel、PDF、Word 等文件。助手能读取当前账号有权访问的本地路径，问题和引用内容可能会发送给模型服务，请避开敏感信息。</p>
+          </details>
+          <details data-pose="browse">
+            <summary>如何查找论文和当地天气？</summary>
+            <p>在 <code>.env</code> 里填写 <code>EXA_API_KEY</code> 后，可以搜索网页和阅读资料。填写 <code>AMAP_MAPS_API_KEY</code> 后，还能查询天气预报。重启服务后，在「工具与 MCP」中查看配置状态，点击回答中的来源查看原文。</p>
+          </details>
+          <details data-pose="draw">
+            <summary>可以指定图片尺寸和视频时长吗？</summary>
+            <p>可以。在问题里写明尺寸，例如「画一张 1280×832 的大豆播种示意图」。视频支持 2 至 30 秒，可选 480P、720P 或 1080P，默认有声，也可以在提示词中指定「静音」。生成的 PNG 和 MP4 都可在对话里下载。</p>
+          </details>
+          <details data-pose="listen">
+            <summary>能在手机上使用吗？</summary>
+            <p>手机和电脑连入同一个可信局域网后，在手机浏览器打开电脑启动服务时显示的完整局域网链接。手机可以上传照片、提问、生成图片和视频，也能搜索和读取已授权的 Notion 页面。请只向可信设备分享链接，生成内容会使用电脑上的账号额度。</p>
+            <p>输入 <code>/help</code> 查看自己的用户号。手机上输入 <code>/quit</code> 只退出当前标签页，其他人可以继续使用。只有运行服务的电脑能关闭整个服务。</p>
+          </details>
+          <details data-pose="browse">
+            <summary>怎样复制回答里的代码？</summary>
+            <p>点击灰色代码块右上角的复制按钮，即可复制整段代码并保留缩进。左上角显示语言名称，支持 Python、R、Go、JavaScript、SQL 等语言的语法高亮。</p>
+          </details>
+          <details data-pose="think">
+            <summary>需要开启完全控制吗？</summary>
+            <p>提问、查资料和生成图片或视频都可以使用问答模式。如果在本机切换到完全控制，写文件、执行命令和编辑已授权的 Notion 页面会直接执行，操作前不会逐项确认。仅在可信任务中开启，用完请切回问答模式。</p>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <section class="wrap install" id="start" aria-labelledby="install-title">
+      <div class="section-head">
+        <div class="kicker">快速开始</div>
+        <h2 id="install-title">在浏览器里打开小豆芽</h2>
+        <p>准备好 Git、Python 3.13 或更高版本，以及千问平台的 API 密钥。<br>以下命令适用于 macOS 和 Linux。</p>
+      </div>
+      <div class="guide">
+        <section>
+          <h3>下载项目并安装依赖</h3>
+          <pre><code>git clone https://github.com/xiasheng32/Soybean-agent.git
+cd Soybean-agent
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt</code></pre>
+        </section>
+        <section>
+          <h3>配置模型密钥</h3>
+          <p>运行下方命令复制配置模板。在本地打开 <code>.env</code>，把密钥填在 <code>DASHSCOPE_API_KEY=</code> 后面并保存。</p>
+          <pre><code>cp -n .env.example .env</code></pre>
+        </section>
+        <section>
+          <h3>启动网页服务</h3>
+          <pre><code>python bot02-web.py</code></pre>
+          <p>浏览器会自动打开。在输入框下方选择「栽培」「育种」或「植保」，点选一条建议，补充自己的情况后再发送。</p>
+        </section>
+      </div>
+      <a class="button primary" href="https://github.com/xiasheng32/Soybean-agent#readme" rel="noopener" target="_blank">
+        <svg class="icon"><use href="#github"/></svg>查看完整文档<svg class="icon"><use href="#out"/></svg>
+      </a>
+    </section>
+  </main>
+  <footer id="footer">
+    <div class="skate-rail">
+      <button type="button" class="pet" id="skater" aria-label="让小豆芽表演滑板招式" disabled></button>
+    </div>
+    <div class="wrap">
+      <a class="brand" href="#top"><img src="../assets/soybean.png" width="32" height="32" alt="">Soybean agent</a>
+      <details class="versions">
+        <summary aria-label="切换官网版本">v0.2.2<svg class="icon"><use href="#left"/></svg></summary>
+        <div>
+          <a href="../">v0.3.0 <small>返回新版官网</small></a>
+          <a href="#top" aria-current="page">v0.2.2 <small>旧版官网</small></a>
+          <a href="../v0.1.0/">v0.1.0 <small>旧版官网</small></a>
+        </div>
+      </details>
+      <button type="button" class="motion round" aria-label="暂停动效" title="暂停动效" hidden>
+        <svg class="icon" viewBox="0 0 24 24"><path class="pause" d="M8 6v12M16 6v12"/><path class="play" d="m7 4 12 8-12 8Z"/></svg>
+      </button>
+      <a class="up" href="#top">回到顶部<svg class="icon"><use href="#down"/></svg></a>
+    </div>
+  </footer>
+  <dialog aria-label="网页截图大图">
+    <div class="viewer">
+      <div class="viewer-bar">
+        <button class="round prev" aria-label="上一张"><svg class="icon"><use href="#left"/></svg></button>
+        <span class="caption" aria-live="polite">大豆选种</span>
+        <button class="round next" aria-label="下一张"><svg class="icon"><use href="#left"/></svg></button>
+        <button class="round close" aria-label="关闭大图" autofocus><svg class="icon"><use href="#close"/></svg></button>
+      </div>
+      <div class="zoom"><picture><img alt=""></picture></div>
+    </div>
+  </dialog>
+</body>
+</html>

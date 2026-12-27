@@ -7,6 +7,7 @@ import os
 import re
 import shlex
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -17,6 +18,7 @@ from io import StringIO
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
+import httpx
 from agents import ModelResponse, RunConfig, Runner, Usage, custom_span, trace
 from agents.mcp import MCPServerStreamableHttp
 from agents.tool_context import ToolContext
@@ -39,7 +41,7 @@ if __name__ == "__main__":
     sys.dont_write_bytecode = True
 
 if __package__:
-    from . import bot02, welcome
+    from . import bot02, media_tools, welcome
     from .bot02 import agent, approve_actions, confirm_actions, make_run_config
     from .command_input import COMMANDS, SlashCompleter, command_session
     from .core_tools import CORE_TOOLS
@@ -51,6 +53,7 @@ if __package__:
     from .vision import forward_tool_images, user_message
 else:
     import bot02
+    import media_tools
     import welcome
     from bot02 import agent, approve_actions, confirm_actions, make_run_config
     from command_input import COMMANDS, SlashCompleter, command_session
@@ -628,6 +631,98 @@ class CoreToolsTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(run.await_args_list[1].args[1][0]["content"], "旧回复")
         self.assertEqual(run.await_args.args[1], [{"role": "user", "content": "新问题"}])
 
+    async def test_terminal_media_choice_each_time(self):
+        output = StringIO()
+        console = bot02.Console(file=output, width=100, color_system=None)
+        timer = bot02.ThinkingTimer(ToolCalls(console), None)
+        self.tools.update(media_tools.generation_tools(choose_media=timer.choose_media))
+        with (
+            patch.dict(os.environ, DASHSCOPE_API_KEY="offline"),
+            patch.object(console, "input", side_effect=[
+                "0", "", "2", "", "46", "8", "2", "1", "1",
+                "1", "2", "2", "1", "1", "", "2", "2", "2", EOFError(),
+            ]),
+            patch.object(media_tools, "AsyncClient") as client,
+            patch.object(media_tools, "_generate", new_callable=AsyncMock) as generate,
+            patch.object(media_tools, "_save_result", new_callable=AsyncMock, return_value="已保存"),
+        ):
+            for name in ("generate_image", "generate_3d"):
+                self.assertIn("取消", await self.call(name, prompt="豆荚"))
+            client.assert_not_called()
+            self.assertEqual(await self.call("generate_video", prompt="豆荚", duration=5), "已保存")
+            self.assertEqual(generate.await_args.args[-1], dict(duration=8, resolution="1080p", aspect_ratio="16:9"))
+            self.assertEqual(await self.call("generate_3d", prompt="豆荚"), "已保存")
+            self.assertEqual(generate.await_args.args[-1], dict(geometry_quality="standard", texture=False, pbr=False))
+            self.assertEqual(await self.call("generate_image", prompt="豆荚"), "已保存")
+            self.assertEqual(generate.await_args.args[-3], "qwen-image-3.0-pro")
+            self.assertEqual(generate.await_args.args[-1], dict(n=1, size="1280*720", prompt_extend=False))
+            self.assertEqual(await self.call("generate_video", prompt="豆荚"), "已保存")
+            self.assertEqual(generate.await_args.args[-3], "happywan")
+            self.assertEqual(generate.await_args.args[-1], dict(reference_task_type="auto", resolution="720P",
+                                                               duration=2, ratio="16:9", audio=False))
+            self.assertIn("取消", await self.call("generate_3d", prompt="豆荚"))
+            self.assertEqual(generate.await_count, 4)
+        for text in ("Kling Image 4.0", "1080P 正片 · 8 秒 · 约 ¥12.00", "标准 · 无贴图 · 约 ¥0.70",
+                     "1K · 约 ¥0.25", "720P · 2 秒 · 约 ¥1.20"):
+            self.assertIn(text, output.getvalue())
+
+    async def test_media_no_submission_without_valid_confirmation(self):
+        self.tools.update(media_tools.generation_tools())
+        with patch.dict(os.environ, DASHSCOPE_API_KEY="offline"), patch.object(media_tools, "AsyncClient") as client:
+            for name in ("generate_image", "generate_video", "generate_3d"):
+                self.assertIn("未确认", await self.call(name, prompt="豆荚"))
+            choose = AsyncMock()
+            self.tools.update(media_tools.generation_tools(choose_media=choose))
+            self.assertIn("1024", await self.call("generate_3d", prompt="豆" * 1025))
+            self.assertIn("时长", await self.call("generate_video", prompt="豆荚", duration=1))
+            self.assertIn("描述", await self.call("generate_image", prompt=" "))
+            choose.assert_not_awaited()
+            client.assert_not_called()
+
+    def test_tripo_geometry_texture_prices_and_parameters(self):
+        offer = media_tools.tripo_offer()
+        option, = offer.models
+        self.assertEqual(option.geometry, {"标准": 70, "Ultra": 210})
+        self.assertEqual(option.textures, {"无贴图": 0, "2K 贴图": 70, "4K 贴图": 140, "8K 贴图": 210})
+        for geometry, base in option.geometry.items():
+            for texture, extra in option.textures.items():
+                result = offer.select(f"{geometry} · {texture}")
+                self.assertIn(f"¥{(base + extra)/100:.2f}", result.summary)
+                quality = {"2K 贴图": "standard", "4K 贴图": "detailed", "8K 贴图": "extreme"}.get(texture)
+                params = dict(geometry_quality="standard" if geometry == "标准" else "ultra",
+                              texture=bool(quality), pbr=bool(quality))
+                if quality:
+                    params["texture_quality"] = quality
+                self.assertEqual(result.parameters, params)
+        for invalid in ("Ultra", "标准 · 1K 贴图", "无贴图"):
+            with self.assertRaises(ValueError):
+                offer.select(invalid)
+
+    async def test_tripo_untextured_download_survives_missing_preview(self):
+        glb = struct.pack("<4sIII4s", b"glTF", 2, 48, 28, b"JSON") + b'{"asset":{"version":"2.0"}} '
+        selection = media_tools.tripo_offer().select("标准 · 无贴图")
+        downloads = []
+
+        def respond(request):
+            downloads.append(request.url.path)
+            if request.url.path == "/expired":
+                return httpx.Response(403)
+            return httpx.Response(200, content=glb if request.url.path == "/model" else b"invalid")
+
+        root = "https://openapi.cdn.tripo3d.com"
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+            for field, preview in (("base_model_url", root + "/expired"), ("model_url", "https://bad:port/")):
+                result = await media_tools._save_result(client, self.root, media_tools.TRIPO_MODEL, {
+                    "results": [{field: root + "/model", "rendered_image_url": preview}],
+                }, selection)
+                self.assertNotIn("preview", result)
+                self.assertEqual((self.root / result["file"]).read_bytes(), glb)
+            for url in (root + "/broken", "https://tripo3d.com.example.org/file"):
+                with self.assertRaises(media_tools.GenerationError):
+                    await media_tools._save(client, self.root, media_tools.TRIPO_MODEL, url)
+        self.assertEqual(downloads, ["/model", "/expired", "/model", "/broken"])
+        self.assertEqual(len(list(self.root.iterdir())), 2)
+
     async def test_welcome_and_tools_stay_offline(self):
         output = StringIO()
         console = bot02.Console(file=output, width=80, height=24, color_system=None)
@@ -645,10 +740,10 @@ class CoreToolsTest(unittest.IsolatedAsyncioTestCase):
         screen = output.getvalue()
         self.assertEqual(screen.count("/quit"), 1)
         self.assertEqual(screen.count("已连接 0/3"), 1)
-        self.assertEqual(screen.count("4 个自定义工具  ·  3 个 MCP 服务"), 2)
-        self.assertIn("自定义工具 · 4 个", screen)
+        self.assertEqual(screen.count("5 个自定义工具  ·  3 个 MCP 服务"), 2)
+        self.assertIn("自定义工具 · 5 个", screen)
         custom, operations = screen.split("本地操作")
-        for name in ("get_current_time", "generate_image", "generate_video", "convert_live_photo"):
+        for name in ("get_current_time", "generate_image", "generate_video", "generate_3d", "convert_live_photo"):
             self.assertIn(name, custom)
             self.assertNotIn(name, operations)
         for tool in CORE_TOOLS:

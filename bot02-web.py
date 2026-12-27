@@ -3,6 +3,7 @@ import argparse
 import asyncio
 import ipaddress
 import json
+import os
 import re
 import secrets
 import socket
@@ -22,19 +23,20 @@ from starlette.routing import Route
 
 import bot02 as bot
 from mcp_servers import ALLOWED_TOOLS, SERVICE_NAMES, configuration_status
+from media_tools import MODEL_NAMES
 from tool_calls import primary, summarize_result
 from tool_loader import CUSTOM_TOOLS, INPUT_TOOLS, groups_for
 from vision import IMAGE_TYPES
 
 from ui.resources import FILES, MAX_CHAT_BYTES, PAGE_CSP, decode_images
-from ui.chat_store import MAX_IMAGE_BYTES, MAX_IMAGE_EDGE, MAX_IMAGES, RequestError, Store, encode, field
+from ui.chat_store import MAX_IMAGE_BYTES, MAX_IMAGE_EDGE, MAX_IMAGES, MEDIA_FILE, RequestError, Store, encode, field
 from ui.presence import Presence
 from ui.sources import SourceIndex
 
 ROOT = Path(__file__).resolve().parent
 UI = ROOT / "ui"
 DATA = Path.home() / ".local/share/soyagent02"
-LAN_GROUPS = {"日期时间", "文生图", "文生视频", "Exa网页搜索与读取",
+LAN_GROUPS = {"日期时间", "文生图", "文生视频", "文生3D", "Exa网页搜索与读取",
               "高德天气预报", "高德地点与周边", "高德驾车路线", "Notion搜索与读取"}
 WEB_HINT = """
 网页端每轮初始工具以此为准：load_tools 和 ask_clarification 都能直接调用。先结合对话、附件判断用户意图。
@@ -44,6 +46,7 @@ WEB_HINT = """
 每次只问最影响结果的一件事。给出 2–4 个具体不同的简短选项，需填写地名等具体值时传空数组。
 问题明确、细节无关紧要或用户已让你自行选择时直接回答。不要把知识不确定或检索失败转给用户决定。
 ask_clarification 返回的是用户本人对本轮问题的补充。不要重复询问已知信息。
+付费生成工具会让用户选择适用的模型和参数，展示费用并等待确认，禁止用 ask_clarification 代替或重复询问。
 
 引用网页时，把来源紧跟在对应的结论或条目末尾。检索工具给出的本轮来源编号用【1】或【1，2】表示。
 提及文献、文章时将标题写为 [真实标题](#source-1)，后接作者、年份与简述，句末标【1】。
@@ -150,6 +153,7 @@ class Reply(bot.RunHooks):
         self.state = dict(model=model, effort=effort, webEnabled=web, pausedAt=None, pausedMs=0,
                           web=None, clarification=None)
         self.answer = None
+        self.offer = None
         self.ask_tool = function_tool(self.ask_clarification)
         self.sources = SourceIndex()
         self.tools = {}
@@ -190,18 +194,32 @@ class Reply(bot.RunHooks):
             return "请勿重复追问，使用用户已提供的补充。"
         choices = (s.strip() for s in options)
         options = list(dict.fromkeys(s for s in choices if 0 < len(s) <= 160))[:4]
+        return await self._ask(question, options)
+
+    async def choose_media(self, offer):
+        # 每次都生成新的确认 ID，普通追问和此前的选择都不能授权扣费。
+        await self.ready.wait()
+        if self.stopped or self.answer is not None:
+            return None
+        return await self._ask(offer.question, [], offer)
+
+    async def _ask(self, question, options, offer=None):
         self.answer = asyncio.get_running_loop().create_future()
+        self.offer = offer
         self.state["clarification"] = dict(id=secrets.token_hex(16), question=question, options=options)
+        if offer:
+            self.state["clarification"]["models"] = [model.public() for model in offer.models]
         started = time.monotonic()
         self.send("control", **self.state)
         try:
             answer = await self.answer
         finally:
             self.answer = None
+            self.offer = None
             self.state["clarification"] = None
             self.state["pausedMs"] += int((time.monotonic() - started) * 1000)
             self.send("control", **self.state)
-        self.emit(dict(type="clarified", question=question, answer=answer))
+        self.emit(dict(type="clarified", question=question, answer=answer.summary if offer else answer))
         return answer
 
     def clarify(self, data):
@@ -209,7 +227,14 @@ class Reply(bot.RunHooks):
         if (self.stopped or not pending or pending["id"] != data.get("id")
                 or self.answer.done()):
             raise RequestError("这次追问已结束，请查看最新回答。", 409)
-        self.answer.set_result(field(data, "answer", 4000))
+        answer = field(data, "answer", 4000)
+        if self.offer:
+            try:
+                answer = self.offer.select(answer, data.get("duration"), model=data.get("mediaModel"),
+                                           ratio=data.get("ratio"), audio=data.get("audio"), enhance=data.get("enhance"))
+            except ValueError as error:
+                raise RequestError(str(error)) from error
+        self.answer.set_result(answer)
 
     def send(self, kind, **data):
         self.events.put_nowait(encode(dict(type=kind, **data)) + "\n")
@@ -259,9 +284,10 @@ class Reply(bot.RunHooks):
             agent.tools.append(self.ask_tool)
         info, label, started = self.tools.pop(context.tool_call_id)
         text, failed = summarize_result(result)
-        media = tool.name in ("generate_image", "generate_video") and isinstance(result, dict) and "file" in result
+        media = (tool.name in ("generate_image", "generate_video", "generate_3d")
+                 and isinstance(result, dict) and "file" in result)
         if media:
-            text = result["model"]
+            text = result["scale"]
         if tool.name in ("web_search_exa", "web_fetch_exa") and not failed:
             items = self.sources.register(context.tool_call_id, result,
                                           context.tool_arguments if tool.name == "web_fetch_exa" else None)
@@ -273,7 +299,10 @@ class Reply(bot.RunHooks):
         self.emit(dict(info, type="tool", label=f"{label} · {time.monotonic()-started:.1f}s  {text}", failed=failed))
         self.tool_status()
         if media:
-            self.emit(dict(type="media", file=result["file"], model=result["model"]))
+            block = dict(type="media", file=result["file"], model=MODEL_NAMES[result["model"]])
+            if result.get("preview"):
+                block["preview"] = result["preview"]
+            self.emit(block)
 
     async def generate(self):
         history = model_history(self.history)
@@ -292,14 +321,14 @@ class Reply(bot.RunHooks):
             pool.callback(pool.servers.clear)
             agent = bot.for_question(bot.agent, pool, self.mode,
                                      allowed_groups=available(self.mode, self.local, self.web),
-                                     media_dir=self.db.media_dir(self.chat["id"]))
+                                     media_dir=self.db.media_dir(self.chat["id"]), choose_media=self.choose_media)
             agent.model = bot.OpenAIChatCompletionsModel(model=self.model, openai_client=bot.client)
             agent.tools.append(self.ask_tool)
             agent.model_settings = agent.model_settings.resolve({"parallel_tool_calls": False})
             agent.instructions += WEB_HINT
             if not self.local:
                 agent.instructions += (
-                    "局域网会话可使用已开放的查询工具、文生图和文生视频，不能访问主机文件或执行命令。"
+                    "局域网会话可使用已开放的查询工具、文生图、文生视频和文生3D，不能访问主机文件或执行命令。"
                     "仅在用户要求时搜索或读取 Notion，不能新建或编辑页面。"
                 )
             if not self.web:
@@ -383,6 +412,7 @@ class Web:
             Route("/chat", self.post, methods=["POST"]),
             Route("/images/{chat}/{image}", self.image),
             Route("/media/{chat}/{file}", self.media),
+            Route("/library/{file}", self.media),
             Route("/{path:path}", static_page),
         ], exception_handlers={RequestError: self.error})
 
@@ -414,14 +444,18 @@ class Web:
     async def media(self, request):
         db = self.media_store(request)
         name = request.path_params["file"]
-        if not re.fullmatch(r"[0-9a-f]{32}\.(png|mp4)", name):
+        if not MEDIA_FILE.fullmatch(name):
             return Response(status_code=404)
-        path = db.media_dir(request.path_params["chat"]) / name
-        if not path.is_file() or path.is_symlink():
+        folder = db.media_dir(request.path_params["chat"]) if "chat" in request.path_params else db.library_dir
+        path = folder / name
+        if folder.is_symlink() or not path.is_file() or path.is_symlink():
             return Response(status_code=404)
         # FileResponse 支持 Range 请求，允许视频拖动进度条。
-        return FileResponse(path, headers={"Cross-Origin-Resource-Policy": "same-origin",
-                                          "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
+        mime = "model/gltf-binary" if path.suffix == ".glb" else None
+        return FileResponse(path, media_type=mime, headers={
+            "Cross-Origin-Resource-Policy": "same-origin", "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        })
 
     async def post(self, request):
         token = request.headers.get("x-soybean", "").encode()
@@ -475,6 +509,7 @@ class Web:
             response = JSONResponse(dict(
                 db.index(), models=models, model=bot.load_choice("model", bot.MODELS, bot.DEFAULT_MODEL),
                 user_no=user_no, page=page,
+                greeting_name=os.getenv("SOY_GREETING_NAME", "").strip(),
                 efforts=bot.EFFORT_LEVELS, mode=bot.load_choice("mode", modes, "qa") if local else "qa",
                 modes=modes, local=local, tools=tools, mcp=mcp_catalog(local),
                 custom_tools=[name for name in CUSTOM_TOOLS if name in visible],
@@ -526,6 +561,11 @@ class Web:
             return JSONResponse(states)
         if action == "new":
             return JSONResponse(db.create())
+        if action == "library":
+            return JSONResponse(await asyncio.to_thread(db.library))
+        if action == "library-remove":
+            db.remove_item(field(data, "file"))
+            return JSONResponse({"ok": True})
         chat = field(data, "chat")
         job = self.jobs.get((db.path, chat))
         if action == "open":

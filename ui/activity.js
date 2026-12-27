@@ -5,7 +5,7 @@ export const actions = {
   write: '写入文件', edit: '编辑文件', bash: '执行命令',
   web_search_exa: '搜索网页', web_fetch_exa: '读取页面',
   get_current_time: '查询时间', maps_weather: '查询天气',
-  generate_image: '生成图片', generate_video: '生成视频',
+  generate_image: '生成图片', generate_video: '生成视频', generate_3d: '生成 3D 模型',
   convert_live_photo: '转换照片',
   maps_geo: '查询地址', maps_text_search: '搜索地点', maps_around_search: '查询周边',
   maps_direction_driving: '规划路线', 'notion-search': '搜索 Notion', 'notion-fetch': '读取 Notion',

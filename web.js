@@ -1,10 +1,13 @@
-import { el, icon, tool, toast, setupPicker, setupStarters } from './ui.js';
+import { el, icon, tool, toast, setupPicker } from './ui.js';
+import { setupStarters } from './starters.js';
+import { setupDictation } from './dictation.js';
 import { generatedMedia, imagePayload, messageImages, setupImages, showDraftImages } from './attachments.js';
 import { answerText, saveDraft, syncClarification } from './clarification.js';
 import { linkCitations, rememberSources, showSourceFallback } from './citations.js';
 import { activityFor } from './activity.js';
 import { setupCodeBlocks, highlightCode } from './code.js';
 import { commands, setupCompletions } from './completions.js';
+import { setupLibrary } from './library.js';
 
 // 链接中的凭据只在当前标签页使用，不进入请求地址或来源头。
 let access = location.hash.slice(1) || sessionStorage.getItem('soyagent02.access') || '';
@@ -221,6 +224,10 @@ async function request(path, data = {}, stream = false, options = {}) {
   return stream ? response : response.json();
 }
 const api = (name, data, options) => request('/api/' + name, data, false, options);
+const library = setupLibrary(api, () => {
+  if (narrow.matches) drawer(false);
+  for (const player of conversation.querySelectorAll('video')) player.pause();
+});
 async function previewPhoto(file) {
   const response = await request('/api/image-preview', { images: [await imagePayload(file)] }, true);
   return { blob: await response.blob(), photo: response.headers.get('X-Photo-Kind') };
@@ -267,21 +274,96 @@ window.addEventListener(
   },
   { passive: true },
 );
+const sidebarToggle = $('sidebar-toggle');
+function setSidebarOpen(open) {
+  const overlay = narrow.matches && open;
+  document.body.classList.toggle('drawer', overlay);
+  document.body.classList.toggle('folded', !narrow.matches && !open);
+  $('shade').hidden = !overlay;
+  sidebarToggle.title = open ? '收起侧栏' : '打开侧栏';
+  sidebarToggle.setAttribute('aria-label', sidebarToggle.title);
+  sidebarToggle.setAttribute('aria-expanded', String(open));
+}
 function drawer(open) {
   if (closed) return;
-  if (narrow.matches) {
-    document.body.classList.toggle('drawer', open);
-    $('shade').hidden = !open;
-  } else document.body.classList.toggle('folded', !open);
+  if (narrow.matches && open) voice.cancel();
+  setSidebarOpen(open);
   closeMenu();
 }
-$('collapse').onclick = () => drawer(false);
-$('expand').onclick = () => drawer(true);
+setSidebarOpen(!narrow.matches);
+sidebarToggle.onclick = () => drawer(sidebarToggle.getAttribute('aria-expanded') !== 'true');
 $('shade').onclick = () => drawer(false);
+function setupSidebarResize() {
+  const grip = $('sidebar-resize');
+  const key = 'soyagent02.sidebarWidth';
+  const defaultWidth = 272;
+  let preferred = defaultWidth, width, min, max, drag;
+  try {
+    const saved = Number(localStorage.getItem(key));
+    if (Number.isInteger(saved) && saved > 0) preferred = saved;
+  } catch {
+    // 禁用本地存储时，本页仍可调整宽度。
+  }
+  function apply(value) {
+    width = Math.max(min, Math.min(max, Math.round(value)));
+    document.documentElement.style.setProperty('--sidebar', width + 'px');
+    grip.setAttribute('aria-valuenow', width);
+    grip.setAttribute('aria-valuetext', width + ' 像素');
+  }
+  function fit() {
+    // 桌面给聊天区留出空间，抽屉模式保留右侧关闭区域。窗口变窄时不覆盖用户偏好。
+    max = narrow.matches ? Math.min(360, innerWidth - 32) : Math.min(420, innerWidth - 450);
+    min = Math.min(224, max);
+    grip.setAttribute('aria-valuemin', min);
+    grip.setAttribute('aria-valuemax', max);
+    apply(preferred);
+  }
+  function save(value) {
+    preferred = value;
+    apply(preferred);
+    try {
+      localStorage.setItem(key, String(preferred));
+    } catch {
+      // 仅保留在当前页面。
+    }
+  }
+  grip.onpointerdown = e => {
+    if (!e.isPrimary || e.button !== 0 || drag) return;
+    e.preventDefault();
+    drag = { id: e.pointerId, start: e.clientX, width };
+    grip.setPointerCapture(e.pointerId);
+    document.body.classList.add('resizing-sidebar');
+  };
+  grip.onpointermove = e => {
+    if (drag?.id === e.pointerId) apply(drag.width + e.clientX - drag.start);
+  };
+  grip.onpointerup = e => {
+    if (drag?.id !== e.pointerId) return;
+    if (width !== drag.width) save(width);
+    grip.releasePointerCapture(e.pointerId);
+  };
+  grip.onlostpointercapture = e => {
+    if (drag?.id !== e.pointerId) return;
+    document.body.classList.remove('resizing-sidebar');
+    drag = null;
+    apply(preferred);
+  };
+  grip.ondblclick = () => save(defaultWidth);
+  grip.onkeydown = e => {
+    const step = e.shiftKey ? 32 : 8;
+    const values = { ArrowLeft: Math.max(min, width - step), ArrowRight: Math.min(max, width + step),
+      Home: min, End: max, Enter: defaultWidth };
+    if (!Object.hasOwn(values, e.key)) return;
+    e.preventDefault();
+    save(values[e.key]);
+  };
+  window.addEventListener('resize', fit);
+  fit();
+}
+setupSidebarResize();
 narrow.addEventListener('change', () => {
   if (closed) return;
-  document.body.classList.remove('drawer', 'folded');
-  $('shade').hidden = true;
+  setSidebarOpen(!narrow.matches || !$('toolbox').inert);
 });
 function closeMenu() {
   menu?.remove();
@@ -345,7 +427,7 @@ function editChat(c, remove) {
     name = $('edit-name');
   $('edit-heading').textContent = remove ? '删除对话？' : '重命名对话';
   $('edit-text').textContent = remove
-    ? '将删除“' + c.title + '”和其中的消息和图片。此操作无法撤销。'
+    ? '将删除“' + c.title + '”中的消息和上传的图片。资料空间中的生成文件会保留。此操作无法撤销。'
     : '';
   $('confirm').textContent = remove ? '删除' : '保存';
   $('confirm').classList.toggle('delete', remove);
@@ -384,6 +466,21 @@ function streamingReply(c) {
   return last?.status === 'streaming' ? last : null;
 }
 
+let greetingTimer;
+function updateGreeting() {
+  clearTimeout(greetingTimer);
+  if (document.hidden || closed) return;
+  const now = new Date(), hour = now.getHours();
+  const salutation = hour < 5 ? '凌晨好' : hour < 9 ? '早上好' : hour < 11 ? '上午好'
+    : hour < 13 ? '中午好' : hour < 18 ? '下午好' : '晚上好';
+  const name = config?.greeting_name;
+  $('greeting').textContent = name ? salutation + '，' + name : salutation;
+  const nextHour = new Date(now);
+  nextHour.setMinutes(60, 0, 0);
+  greetingTimer = setTimeout(updateGreeting, nextHour - now);
+}
+document.addEventListener('visibilitychange', updateGreeting);
+
 // Move one companion between the greeting, current reply and composer.
 // Historical messages and background conversations never get their own timers.
 const pet = $('chat-pet'), greeting = pet.parentElement;
@@ -404,7 +501,7 @@ function updatePet() {
   else if (current?.busy) pose = 'wait';
   else if (last?.role === 'assistant' && last.status === 'done') pose = 'skate';
   else if (activeDraft().images.length) pose = 'photo';
-  else if (input.value) pose = 'listen';
+  else if (voice.active || input.value) pose = 'listen';
   else if (home === greeting) pose = 'wave';
   companion?.set(pose);
 }
@@ -455,9 +552,13 @@ async function controlReply(action) {
 }
 $('pause').onclick = () => controlReply(streamingReply(current)?.pausedAt ? 'resume' : 'pause');
 $('stop').onclick = () => controlReply('stop');
+$('media-cancel').onclick = () => controlReply('stop');
 
+const voice = setupDictation(input, updateForm);
 function updateForm() {
   const pending = streamingReply(current)?.clarification;
+  // Cancel against the old draft before syncClarification swaps in a different one.
+  if (voice.active && pending?.id !== current?.clarifyDraft?.id) return voice.cancel();
   if (pending) completions.close();
   syncClarification(current, pending, updateForm);
   updateControls();
@@ -465,24 +566,28 @@ function updateForm() {
   const draft = activeDraft();
   const reply = draft.clarifyDraft;
   showDraftImages(draft, updateForm, previewPhoto);
-  if (config?.image_limits) $('add-image').disabled = !!reply;
+  if (config?.image_limits) $('add-image').disabled = !!reply || voice.active;
+  $('voice-input').hidden = !!(current?.busy && !reply) || !!reply?.paid || !!reply?.sending;
   $('attachments').hidden = !draft.images.length || !!reply;
-  input.readOnly = !!reply?.sending;
+  input.readOnly = !!reply?.sending || voice.active;
   input.maxLength = reply ? 3600 : 20000;
   input.setAttribute('aria-label', reply ? '补充回答' : '输入问题');
   $('send').title = reply ? '提交补充，继续回答' : '发送';
   $('send').setAttribute('aria-label', $('send').title);
   input.style.height = 'auto';
   input.style.height = Math.min(192, input.scrollHeight) + 'px';
-  $('send').disabled = reply ? reply.sending || !answerText(reply)
-    : ((current?.busy || current?.clearing) && !isQuit()) || (!input.value.trim() && !draft.images.length);
-  if (reply?.choice) input.placeholder = '可补充细节，或直接发送所选答案…';
+  $('send').disabled = voice.active || (reply ? reply.sending || !answerText(reply)
+    : ((current?.busy || current?.clearing) && !isQuit()) || (!input.value.trim() && !draft.images.length));
+  if (voice.active) input.placeholder = '请说话…';
+  else if (reply?.paid) input.placeholder = '请在生成面板中确认参数和费用…';
+  else if (reply?.choice) input.placeholder = '可补充细节，或直接发送所选答案…';
   else if (reply) input.placeholder = pending.options.length && !reply.collapsed
     ? '选择上方选项，或直接输入回答…' : '请输入你的回答…';
   else if (draft.images.length) input.placeholder = '你想了解图片中的什么？';
   else input.placeholder = current?.messages?.length ? '继续提问…' : welcomePlaceholder;
 }
 function activate(c) {
+  voice.cancel();
   if (current !== c) companion?.reset();
   if (current) saveDraft(current);
   closeStarters();
@@ -507,6 +612,7 @@ async function openChat(c) {
     if (narrow.matches) drawer(false);
     return;
   }
+  voice.cancel();
   const response = await api('open', { chat: c.id });
   if (id !== navigation || c.deleted) return;
   if (!c.messages || (!c.stream && c.busy)) {
@@ -530,6 +636,7 @@ function applyCheckpoint(c, next) {
     if (!existing) {
       msg.blocks.push(block);
       addBlock(view, block);
+      if (block.type === 'media') library.refresh();
     } else if (block.type === 'text' && existing.text !== block.text) {
       existing.text = block.text;
       drawText(view.text, block.text, view.sources);
@@ -584,6 +691,7 @@ async function clearChat(c) {
   }
 }
 async function newChat() {
+  voice.cancel();
   if (creating) return creating;
   const id = ++navigation;
   if (current?.messages?.length === 0 && !current.busy && !current.manual && current.title === '新对话') {
@@ -613,7 +721,7 @@ async function newChat() {
 $('new').onclick = $('new-mobile').onclick = run(newChat);
 input.addEventListener('input', updateForm);
 const completions = setupCompletions(input, () => ({
-  config, disabled: !!current?.clarifyDraft,
+  config, disabled: !!current?.clarifyDraft || voice.active,
 }), (prefix, images) => api('files', { prefix, images }));
 input.addEventListener('keydown', (e) => {
   if (completions.handleKey(e)) return;
@@ -719,7 +827,7 @@ function status(c, msg, view) {
     view.status = null;
   }
   if (msg.status === 'streaming' && msg.clarification) {
-    const note = el('div', 'reply-note', '等待你补充信息');
+    const note = el('div', 'reply-note', msg.clarification.models ? '等待你确认生成参数和费用' : '等待你补充信息');
     view.node.append(note);
     view.status = note;
   } else if (msg.status === 'streaming' && msg.pausedAt) {
@@ -880,6 +988,7 @@ async function send(c, prompt, { typed = false, images = [] } = {}) {
       } else if (['tool', 'sources', 'clarified', 'media'].includes(e.type)) {
         msg.blocks.push(e);
         if (view) addBlock(view, e);
+        if (e.type === 'media') library.refresh();
       } else if (e.type === 'done' || e.type === 'error' || e.type === 'stopped') {
         ended = true;
         msg.status = e.type;
@@ -925,6 +1034,8 @@ function leavePage() {
 }
 function closePage(serviceClosed) {
   if (closed) return;
+  voice.cancel();
+  clearTimeout(greetingTimer);
   closed = true;
   if (serviceClosed) watcher?.abort();
   else leavePage();
@@ -1017,6 +1128,7 @@ async function command(question) {
 }
 form.addEventListener('submit', (e) => {
   e.preventDefault();
+  if (voice.active) return;
   completions.close();
   const question = input.value.trim();
   const c = current, reply = c?.clarifyDraft;
@@ -1026,12 +1138,15 @@ form.addEventListener('submit', (e) => {
     if (!answer || reply.sending) return;
     reply.sending = true;
     updateForm();
-    api('control', { chat: c.id, message: streamingReply(c).id, action: 'clarify', id: reply.id, answer })
+    api('control', { chat: c.id, message: streamingReply(c).id, action: 'clarify', id: reply.id,
+      answer, duration: reply.duration, mediaModel: reply.model?.id, ratio: reply.ratio,
+      audio: reply.audio, enhance: reply.enhance })
       .catch((error) => {
         reply.sending = false;
         if (current === c && c.clarifyDraft === reply) {
           updateForm();
-          toast(error.message);
+          if ($('media-dialog').open) $('media-note').textContent = error.message;
+          else toast(error.message);
         }
       });
     return;
@@ -1051,8 +1166,11 @@ form.addEventListener('submit', (e) => {
   })();
 });
 async function start() {
+  updateGreeting();
   const data = config = await api('index');
   if (closed) return;
+  updateGreeting();
+  $('library-open').disabled = false;
   closeStarters = setupStarters(input, updateForm, data);
   mode = data.mode;
   watchShutdown();
@@ -1075,6 +1193,7 @@ async function start() {
   if (active) await openChat(active);
   else activate(null);
   if (data.image_limits) setupImages(data.image_limits, activeDraft, updateForm);
+  $('voice-input').disabled = false;
   for (const c of chats.values()) if (c.busy) poll(c);
 }
 start().catch((e) => {

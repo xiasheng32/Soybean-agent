@@ -99,6 +99,23 @@ class ThinkingTimer:
         self.elapsed = 0.0
         self.calls = calls
         self.session = session
+        self.live = None
+
+    async def choose_media(self, offer):
+        """确认付费规格时暂停计时和键盘监听，不消费提前输入的下一条消息。"""
+        started = monotonic()
+        try:
+            if self.live is None:
+                return choose_scale(self.calls.console, offer)
+            self.live.stop()
+            source = self.session.app.input
+            try:
+                with source.detach(), source.cooked_mode():
+                    return choose_scale(self.calls.console, offer)
+            finally:
+                self.live.start()
+        finally:
+            self.elapsed -= monotonic() - started
 
     @contextmanager
     def running(self):
@@ -118,13 +135,71 @@ class ThinkingTimer:
                 with busy_input(self.session), Live(
                     get_renderable=status, console=self.calls.console, refresh_per_second=2, transient=True
                 ) as live:
+                    self.live = live
                     live.refresh()
                     yield
             else:
                 print(status().plain, flush=True)
                 yield
         finally:
+            self.live = None
             self.elapsed += monotonic() - started
+
+
+def choose_scale(console, offer):
+    def ask(title, labels, default=None):
+        for index, label in enumerate(labels, 1):
+            console.print(Text(f"  {index}. {label}"))
+        hint = "回车取消" if default is None else f"回车沿用 {labels[default]}"
+        while True:
+            value = console.input(f"{title}（{hint}，0 取消）> ").strip()
+            if value == "0":
+                raise EOFError
+            if not value:
+                if default is None:
+                    raise EOFError
+                return default
+            if value in map(str, range(1, len(labels) + 1)):
+                return int(value) - 1
+
+    console.print(Text(offer.question, "bold " + ACCENT))
+    try:
+        option = offer.models[0]
+        if len(offer.models) > 1:
+            labels = [f"{item.label} · {' / '.join(item.tiers)}" for item in offer.models]
+            option = offer.models[ask("模型编号", labels)]
+        ratio = enhance = None
+        if option.ratios:
+            ratio = option.ratios[ask("画幅", option.ratios, option.ratios.index(option.ratio))]
+        if option.sizes:
+            enhance = ask("提示词", ["自动优化", "使用原文"], 0) == 0
+        audio, duration = option.audio, option.duration
+        if duration is not None:
+            if audio is not None:
+                audio = ask("声音", ["有声", "静音"], 0 if audio else 1) == 0
+            else:
+                console.print("固定有声")
+            while True:
+                value = console.input(f"时长（{option.minimum}–45 秒，回车沿用 {duration} 秒，0 取消）> ").strip()
+                if value == "0":
+                    return None
+                if not value:
+                    break
+                if value.isdecimal() and len(value) <= 2 and option.minimum <= int(value) <= 45:
+                    duration = int(value)
+                    break
+        tiers = option.tiers
+        if option.geometry:
+            labels = [f"{label} · ¥{cents/100:.2f}" for label, cents in option.geometry.items()]
+            geometry = list(option.geometry)[ask("几何精度", labels)]
+            tiers = [f"{geometry} · {texture}" for texture in option.textures]
+        choices = [offer.select(name, duration, model=option.model, ratio=ratio, audio=audio, enhance=enhance)
+                   for name in tiers]
+        console.print(Text("预估费用以千问平台账单为准。", MUTED))
+        prompt = "输入贴图编号确认生成" if option.geometry else "输入规格编号确认生成"
+        return choices[ask(prompt, [choice.summary for choice in choices])]
+    except EOFError:
+        return None
 
 
 # 可选模型，以及千问 Chat Completions 按模型 ID 区分的推理档位。
@@ -236,6 +311,7 @@ agent = Agent(
         "若无法获取天气数据，如实说明，不要猜测。"
         "支持当前账号可访问的绝对路径、~ 和相对路径，保留用户指定的路径。"
         "用户要求识别本地图片时，加载文件读取能力并读取原图。"
+        "文生图和文生视频由工具提示用户选择模型、参数和费用，不要提前询问或代为选择。"
         "用户用 @路径 附带的文件、目录或图片已随消息提供，Word、Excel、PowerPoint 和 PDF 会先转成文本，直接使用，无需重复读取。"
         "若消息已附图，直接分析画面和文字。不要猜测未读取的图片内容。"
         "只有用户要求修改或执行时才写文件或运行命令。编辑前先读取原文。"
@@ -453,7 +529,7 @@ async def main() -> None:
                 continue
             hooks.reset()
             timer = ThinkingTimer(hooks.calls, session)
-            assistant = for_question(agent, pool, mode)
+            assistant = for_question(agent, pool, mode, choose_media=timer.choose_media)
             try:
                 with timer.running():
                     result = await Runner.run(
