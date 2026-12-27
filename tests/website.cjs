@@ -7,7 +7,8 @@ const {join} = require('node:path');
 const {chromium} = require('playwright-core');
 
 const local = readFileSync(join(__dirname, '..', 'web.html'), 'utf8');
-const [, version] = local.match(/<title>Soybean agent (v\d+\.\d+\.\d+)<\/title>/);
+assert.ok(local.includes('<title>Soybean agent</title>'));
+const version = 'v' + local.match(/name="application-version" content="(\d+\.\d+\.\d+)"/)[1];
 const readme = readFileSync(join(__dirname, '..', 'README.md'), 'utf8');
 assert.ok(readme.includes('/releases/tag/' + version + '">' + version + '</a>'));
 
@@ -27,8 +28,8 @@ async function check(browser, url, width, height) {
     await page.waitForFunction(expected => navigator.clipboard.readText().then(text => text === expected),
       await source.textContent());
   }
-  assert.equal(await page.title(), 'Soybean agent ' + version);
-  assert.ok((await find('meta[property="og:title"]').getAttribute('content')).includes(version));
+  assert.equal(await page.title(), 'Soybean agent');
+  assert.equal(await find('meta[property="og:title"]').getAttribute('content'), 'Soybean agent');
   assert.equal(await find('.versions summary').textContent(), version);
   assert.equal(await find('.versions [aria-current="page"]').textContent(), version + ' 当前版本');
   const assets = await find('meta[property="og:image"], .shot img, video track, link[rel="stylesheet"], script[src]')
