@@ -44,6 +44,29 @@ async function checkCover(page) {
   }
 }
 
+async function checkPetColors(page, pet, label) {
+  const screenshot = await pet.screenshot();
+  const colors = await page.evaluate(async encoded => {
+    const image = new Image();
+    image.src = 'data:image/png;base64,' + encoded;
+    await image.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(image, 0, 0);
+    const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+    let green = false, yellow = false;
+    for (let i = 0; i < pixels.length; i += 4) {
+      const [r, g, b] = pixels.slice(i, i + 3);
+      green ||= g > r * 1.1 && g > b * 1.3;
+      yellow ||= r > 170 && g > 120 && b < 170;
+    }
+    return {green, yellow};
+  }, screenshot.toString('base64'));
+  assert.ok(colors.green && colors.yellow, label + '应显示小豆芽原有的绿色和黄色');
+}
+
 async function checkPhone(browser, url) {
   // iPhone 17 的竖屏、横屏可视区域，以及浏览器工具栏收起时的完整尺寸。
   const page = await browser.newPage({isMobile:true, hasTouch:true, deviceScaleFactor:3,
@@ -96,6 +119,11 @@ async function check(browser, url, width, height) {
   assert.equal(await find('.versions summary').textContent(), version);
   assert.equal(await find('.versions [aria-current="page"]').textContent(), version + ' 当前版本');
   assert.equal(await find('#head .brand img').evaluate(img => getComputedStyle(img).filter), 'none');
+  await checkPetColors(page, find('#skater canvas'), '滑板动画');
+  if (await find('footer .brand img').isVisible()) {
+    await checkPetColors(page, find('footer .brand img'), '页脚标志');
+  }
+  await page.evaluate(() => window.scrollTo({top: 0, behavior: 'instant'}));
   for (const colorScheme of ['dark', 'light']) {
     await page.emulateMedia({colorScheme});
     const colors = await page.evaluate(() => {
@@ -245,6 +273,7 @@ async function check(browser, url, width, height) {
     assert.equal(await find('a[href^="https://github.com/"]').count(), 1);
     assert.equal(await find('.shot, .viewer, [src*="shots/"], [href*="shots/"]').count(), 0);
     if (pageVersion === 'v0.2.2') {
+      assert.equal(await find('footer .versions a[href="../"]').textContent(), version + ' 返回新版官网');
       const choices = await find('.choice').all();
       assert.equal(choices.length, 5);
       for (const [index, choice] of choices.entries()) {

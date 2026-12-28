@@ -11,7 +11,7 @@
   <a href="https://xiasheng32.github.io/Soybean-agent/#preview">产品演示</a> ·
   <a href="https://xiasheng32.github.io/Soybean-agent/#architecture">运行原理</a> ·
   <a href="#快速开始">快速开始</a> ·
-  <a href="https://github.com/xiasheng32/Soybean-agent/releases/tag/v0.4.0">v0.4.0</a> ·
+  <a href="https://github.com/xiasheng32/Soybean-agent/releases/tag/v0.4.1">v0.4.1</a> ·
   <a href="LICENSE">MIT 许可证</a>
 </p>
 

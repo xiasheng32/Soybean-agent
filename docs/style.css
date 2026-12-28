@@ -57,7 +57,6 @@ a, button, summary { transition: background .18s, color .18s, box-shadow .18s }
 .bar { height: calc(var(--header) - 1px); display: flex; align-items: center; gap: 28px; font-size: 14px; font-weight: 500 }
 .brand { font-size: 21px; font-weight: 650; letter-spacing: -.028em; gap: 8px; line-height: 1.1; white-space: nowrap }
 .brand img { image-rendering: pixelated }
-footer .brand img, #skater canvas { filter: grayscale(1) }
 nav { display: flex; gap: clamp(18px, 2.25vw, 34px); margin-inline: auto; color: var(--secondary) }
 nav a { position: relative; gap: 3px }
 @media (min-width: 861px) {
