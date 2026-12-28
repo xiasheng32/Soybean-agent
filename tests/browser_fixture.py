@@ -137,6 +137,7 @@ if __name__ == "__main__":
                 "exa": "configured", "notion": "unauthorized",
             }.__getitem__), \
             patch.object(web.bot.client, "api_key", "test"), \
+            patch.object(web.skill_catalog, "ROOT", Path(directory) / "shared-skills"), \
             patch.object(web.bot, "SETTINGS_FILE", Path(directory) / "settings.json"), \
             patch.object(web, "DEFAULT_WORKSPACE", Path(directory) / "workspace"):
         root = web.DEFAULT_WORKSPACE
@@ -145,6 +146,10 @@ if __name__ == "__main__":
         (root / "binary_search.py").touch()
         (root / "bubble_sort.go").touch()
         (root / "苗期.png").touch()
+        skill = Path(directory) / "skills" / "notes"
+        skill.mkdir(parents=True)
+        (skill / "SKILL.md").write_text(
+            "---\nname: notes\ntitle: 记录整理\ndescription: 整理会议记录\n---\n按议题提取负责人。", encoding="utf-8")
         app = web.Web(Path(directory))
 
         class Server(uvicorn.Server):

@@ -47,6 +47,7 @@ def iphone_photo(fmt="MPO", *, live=True):
 class WebTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(web.skill_catalog, "ROOT", root / "shared-skills"))
         self.enterContext(patch.object(web.bot, "SETTINGS_FILE", root / "settings.json"))
         self.server = web.Web(root)
         self.local = await self.browser(True)
@@ -226,7 +227,7 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("未知工具分类", str(self.calls[1]["input"][-1]["output"]))
         for call in self.calls[2:]:
             self.assertEqual({t["name"] for t in call["tools"]},
-                             {"load_tools", "load_skill", "ask_clarification", "notion-search", "notion-fetch"})
+                             {"load_tools", "ask_clarification", "notion-search", "notion-fetch"})
         self.assertEqual(server.call_tool.await_count, 2)
 
     async def test_homepage_greeting_is_fixed(self):
@@ -597,20 +598,30 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(connect.await_count, 2)
         server.list_tools.assert_awaited_once()
 
+    async def test_empty_skill_catalog(self):
+        for client in (self.local, self.lan):
+            data = (await client.post("/api/index", json={})).json()
+            self.assertEqual(data["skills"], [])
+            chat = await self.new(client)
+            self.answers = ["收到"]
+            await self.chat(client, chat, "你好")
+            self.assertNotIn("load_skill", {tool["name"] for tool in self.calls[-1]["tools"]})
+
     async def test_skills_are_lazy_and_can_be_applied_explicitly(self):
+        skill = web.skill_catalog.Skill("notes", "记录整理", "整理会议记录", "按议题提取负责人。")
+        self.server.skills[True][skill.name] = skill
         chat = await self.new(self.local)
-        skill = self.server.skills[True]["visual-brief"]
         data = (await self.local.post("/api/index", json={})).json()
         self.assertIn(skill.metadata(), data["skills"])
         self.assertNotIn(skill.body, str(data))
         self.assertEqual((await self.local.post("/api/skill", json={"name": skill.name})).json()["body"], skill.body)
         self.assertEqual((await self.local.post("/api/skill", json={"name": "../.env"})).status_code, 404)
-        self.answers = [("load_skill", {"name": skill.name}), "设计说明", "第二份说明"]
-        events = await self.chat(self.local, chat, "写一份插图方案")
+        self.answers = [("load_skill", {"name": skill.name}), "会议记录", "第二份记录"]
+        events = await self.chat(self.local, chat, "整理今天的会议")
         self.assertEqual(events[-1]["type"], "done")
         self.assertNotIn(skill.body, self.calls[0]["instructions"])
         self.assertIn(skill.body, self.calls[1]["input"][-1]["output"])
-        events = await self.chat(self.local, chat, "$visual-brief 整理成绘图要求")
+        events = await self.chat(self.local, chat, f"${skill.name} 整理会议记录")
         self.assertIn(skill.body, self.calls[-1]["instructions"])
         self.assertEqual([e["subject"] for e in events if e.get("name") == "load_skill"], [skill.title])
 

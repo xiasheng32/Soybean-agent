@@ -124,7 +124,9 @@ python bot02-web.py
 
 ### 添加技能
 
-内置技能位于 `skills/`，本机专用技能放在 `~/.local/share/soyagent02/skills/<name>/SKILL.md`，重启后生效。目录名使用小写英文字母、数字和连字符，必须与文件头的 `name` 一致。每份技能说明不超过 32 KiB，文件和目录不允许使用符号链接。只安装可信内容。
+默认不附带技能。将本机专用技能放在 `~/.local/share/soyagent02/skills/<name>/SKILL.md`，重启后生效。需要向局域网用户开放的技能可放在项目的 `skills/<name>/SKILL.md`，同名时优先使用项目中的技能。
+
+目录名使用小写英文字母、数字和连字符，必须与文件头的 `name` 一致。每份技能说明不超过 32 KiB，文件和目录不允许使用符号链接。只安装可信内容。
 
 ```markdown
 ---

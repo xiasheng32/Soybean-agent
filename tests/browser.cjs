@@ -465,10 +465,10 @@ async function run() {
     assert.match(await detail.locator('.tool-hint').innerText(), /完全控制/);
     assert.deepEqual(await detail.locator('.restricted code').allTextContents(), ['write', 'edit', 'bash']);
     await tab('skills');
-    await toolbox.getByText('科学插图设计', {exact: true}).first().click();
-    await detail.getByText(/比例尺/).waitFor();
+    await toolbox.locator('#tools-skills').getByText('记录整理', {exact: true}).click();
+    await detail.getByText('按议题提取负责人。').waitFor();
     await detail.getByText('使用此技能').click();
-    assert.equal(await page.inputValue('#prompt'), '$visual-brief ');
+    assert.equal(await page.inputValue('#prompt'), '$notes ');
     await page.fill('#prompt','');
     await page.locator('#tools-toggle[aria-expanded="false"]').waitFor();
     await toggleSidebar(false);
@@ -684,6 +684,9 @@ async function run() {
     await checkFonts(lan);
     await lan.getByRole('button', {name: '打开侧栏'}).click();
     await lan.locator('#tools-toggle').click();
+    await lan.click('[data-tab=skills]');
+    assert.equal(await lan.locator('#tools-skills').innerText(), '暂无已安装的技能。');
+    assert.ok(await lan.locator('#tools-detail').isHidden());
     await lan.click('[data-tab=local]');
     assert.equal(await lan.locator('#tools-local .tool-group').count(), 1);
     await lan.locator('#tools-local .tool-group').click();
