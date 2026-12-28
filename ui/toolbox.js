@@ -86,14 +86,14 @@ export function setupToolbox(config, getMode, api, prepareDialog, applySkill) {
     skills,
     local: groups.filter(item => !(item.key in config.mcp)),
   };
-  const tabs = [...panel.querySelectorAll('[data-tab]')];
+  panel.querySelector('[data-tab="skills"]').hidden = !skills.length;
+  const tabs = [...panel.querySelectorAll('[data-tab]:not([hidden])')];
   for (const tab of tabs) {
     const key = tab.dataset.tab;
     const count = key === 'local' ? custom.length + operations.length : categories[key].length;
     tab.append(el('span', '', String(count)));
     tab.onclick = () => selectTab(key);
   }
-  if (!skills.length) document.getElementById('tools-skills').append(el('p', 'tool-hint', '暂无已安装的技能。'));
 
   const online = el('div', 'tool-hint');
   if (config.local) document.getElementById('tools-mcp').append(online);

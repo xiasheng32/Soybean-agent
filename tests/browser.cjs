@@ -99,19 +99,56 @@ async function checkEditDialog(page) {
     await page.locator('#menu').getByRole('button', {name: action}).click();
     await dialog.waitFor();
   }
+  async function appearance() {
+    const samples = [];
+    for (const width of [1360, 390, 320]) {
+      await page.setViewportSize({width, height: 900});
+      await page.mouse.move(0, 0);
+      samples.push(await dialog.evaluate(node => {
+        const props = ['width', 'padding', 'borderRadius', 'borderColor', 'backgroundColor', 'color', 'fontFamily', 'fontSize', 'fontWeight'];
+        const style = element => {
+          const computed = getComputedStyle(element);
+          return Object.fromEntries(props.map(prop => [prop, computed[prop]]));
+        };
+        const box = node.getBoundingClientRect();
+        return {fits: box.left >= 0 && box.right <= innerWidth,
+          dialog: style(node), heading: style(node.querySelector('h2')),
+          cancel: style(node.querySelector('[value=cancel]')), confirm: style(node.querySelector('#confirm'))};
+      }));
+    }
+    await page.setViewportSize({width: 1360, height: 900});
+    return samples;
+  }
   await open('删除');
   assert.equal(await dialog.locator('h2').innerText(), '删除对话？');
   assert.equal(await dialog.locator('p').innerText(), '您确定要删除此对话吗？');
   assert.ok(await dialog.locator('input').isHidden());
+  assert.ok(await dialog.locator('[value=cancel]').evaluate(el => document.activeElement === el));
+  const deletion = await appearance();
+  assert.ok(deletion.every(sample => sample.fits));
   await dialog.getByRole('button', {name: '取消'}).click();
   await open('重命名');
   assert.ok(await dialog.locator('input').isVisible());
+  assert.ok(await dialog.locator('input').evaluate(el => document.activeElement === el));
   assert.equal(await dialog.locator('#confirm').innerText(), '保存');
+  assert.deepEqual(await appearance(), deletion, '删除与重命名弹窗应使用相同的布局和配色');
   await page.keyboard.press('Escape');
   await open('删除');
   const count = await page.locator('.thread').count();
-  await dialog.getByRole('button', {name: '删除'}).click();
+  await dialog.getByRole('button', {name: '删除'}).focus();
+  await page.keyboard.press('Enter');
   await page.waitForFunction(n => document.querySelectorAll('.thread').length === n - 1, count);
+}
+
+async function checkPluginTabs(page, skillCount) {
+  const visible = page.locator('#toolbox [data-tab]:visible');
+  assert.deepEqual(await visible.evaluateAll(tabs => tabs.map(tab => tab.dataset.tab)),
+    skillCount ? ['mcp', 'skills', 'local'] : ['mcp', 'local']);
+  if (skillCount) {
+    assert.equal(await page.locator('[data-tab=skills] span').innerText(), String(skillCount));
+  } else {
+    assert.ok(await page.locator('#tools-skills').isHidden());
+  }
 }
 
 async function checkExit(browser, host, lanUrl, errors) {
@@ -141,6 +178,7 @@ async function checkExit(browser, host, lanUrl, errors) {
   assert.equal(await guest.locator('#completions').getByText('/help').count(), 0);
   await guest.keyboard.press('Escape');
   await guest.locator('#tools-toggle').click();
+  await checkPluginTabs(guest, 0);
   const mode = await guest.locator('#tools-mode').innerText();
   assert.ok(mode.includes(first.user_no) && !mode.includes(third.user_no));
   await guest.keyboard.press('Escape');
@@ -236,6 +274,13 @@ async function checkLibrary(page) {
   await page.setViewportSize({width: 320, height: 640});
   await checkAspect(preview.locator('video'), videoRatio);
   await page.locator('#library-remove').click();
+  const confirmationColors = await page.locator('#library-confirm').evaluate(node => {
+    const root = getComputedStyle(document.documentElement);
+    const confirm = getComputedStyle(node.querySelector('#library-delete'));
+    return {confirmBackground: confirm.backgroundColor, ink: root.color};
+  });
+  assert.equal(confirmationColors.confirmBackground, confirmationColors.ink);
+  assert.equal(await page.locator('#library-cancel').evaluate(el => getComputedStyle(el).borderTopWidth), '1px');
   await page.locator('#library-cancel').click();
   await page.locator('#library-remove').click();
   await page.locator('#library-delete').click();
@@ -435,7 +480,7 @@ async function run() {
     await checkToolboxLayout();
     assert.equal(await tools.getAttribute('aria-expanded'), 'true');
     assert.equal(await page.locator('#tools-mode').innerText(), '问答模式');
-    assert.deepEqual(await toolbox.locator('[data-tab]').evaluateAll(nodes => nodes.map(n => n.firstChild.data)), ['MCP','Skills','Tools']);
+    await checkPluginTabs(page, 1);
     assert.deepEqual(await mcp.locator('.tool-name').allTextContents(), ['Exa', 'Notion']);
     assert.deepEqual(await mcp.locator('.tool-count').allTextContents(), ['2', '4']);
     await mcp.getByText('Notion', {exact: true}).click();
@@ -523,6 +568,7 @@ async function run() {
     await toggleSidebar(true);
     await tools.click();
     assert.ok(await sidebar.isHidden());
+    await checkPluginTabs(page, 1);
     await tab('local');
     await operations.click();
     await checkToolboxLayout();
@@ -684,8 +730,7 @@ async function run() {
     await checkFonts(lan);
     await lan.getByRole('button', {name: '打开侧栏'}).click();
     await lan.locator('#tools-toggle').click();
-    await lan.click('[data-tab=skills]');
-    assert.equal(await lan.locator('#tools-skills').innerText(), '暂无已安装的技能。');
+    await checkPluginTabs(lan, 0);
     assert.ok(await lan.locator('#tools-detail').isHidden());
     await lan.click('[data-tab=local]');
     assert.equal(await lan.locator('#tools-local .tool-group').count(), 1);

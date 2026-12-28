@@ -381,7 +381,6 @@ function editChat(c, remove) {
     ? '将删除“' + c.title + '”中的消息和上传的图片。资料空间中的生成文件会保留。此操作无法撤销。'
     : '';
   $('confirm').textContent = remove ? '删除' : '保存';
-  dialog.classList.toggle('delete', remove);
   name.hidden = remove;
   name.disabled = remove;
   name.required = !remove;

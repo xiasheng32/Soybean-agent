@@ -9,9 +9,8 @@
 <p align="center">
   <strong><a href="https://xiasheng32.github.io/Soybean-agent/">访问中文官网 ↗</a></strong> ·
   <a href="https://xiasheng32.github.io/Soybean-agent/#preview">产品演示</a> ·
-  <a href="https://xiasheng32.github.io/Soybean-agent/#architecture">运行原理</a> ·
   <a href="#快速开始">快速开始</a> ·
-  <a href="https://github.com/xiasheng32/Soybean-agent/releases/tag/v0.4.1">v0.4.1</a> ·
+  <a href="https://github.com/xiasheng32/Soybean-agent/releases/tag/v0.4.2">v0.4.2</a> ·
   <a href="LICENSE">MIT 许可证</a>
 </p>
 
@@ -33,8 +32,6 @@
 - **文生视频**　输入「生成一段大豆幼苗随风摇曳的微距视频」。[Kling 4.5 Preview](https://platform.qianwenai.com/docs/models/kling-v4-5-preview-video-generation) 固定有声，可选 3 至 45 整秒。480P 样片每秒 0.40 元，1080P 正片每秒 1.50 元。默认直接生成 5 秒样片，原价 2 元，不自动转正片。
 
 [官网产品演示](https://xiasheng32.github.io/Soybean-agent/#preview)展示了 AI 生成的[水彩病虫害图谱](docs/media/field-guide.png)和[出苗视频](docs/media/emergence.mp4)。在[高油大豆测算](https://xiasheng32.github.io/Soybean-agent/#trial)中切换年份、调整含油率，比较三组大豆的亩含油量。[品种试验表](docs/media/品种试验.xlsx)中的亩产为模拟数据，含油率为演示假设。[研究热点](https://xiasheng32.github.io/Soybean-agent/#research)提供可查阅原文的大豆研究问答示例。
-
-[运行原理](https://xiasheng32.github.io/Soybean-agent/#architecture)结合源码讲解 OpenAI Agents SDK 的运行流程、工具按需加载、MCP 连接复用、批量读取和流式输出。
 
 ### 图片和视频提示词增强
 
@@ -90,7 +87,7 @@ python bot02-web.py
 - **查看处理过程**　处理时用一行显示当前操作和本轮用时。页面直接使用模型和工具的状态更新进度，无需模型单独调用工具汇报。点击箭头可查看工具调用和追问记录，点击具体工具可查看结果摘要、工具耗时和相关来源。准备回复时，明细自动收起。再次展开后，后续输出不会打断阅读。页面不展示分段思考秒数或原始推理。
 - **恢复回答**　收到本轮消息后，刷新页面或遇到短暂断线时，页面会同步服务端正在生成的回答，不会重新提交问题或重复执行工具。服务关闭后无法继续尚未完成的任务。
 - **调整侧栏宽度**　左右拖动侧栏右边缘。双击分隔线恢复默认宽度，也可以用 Tab 选中分隔线，再按左右方向键微调。浏览器会记住选择的宽度。
-- **插件**　点击侧栏「资料空间」下方的「插件」。MCP 显示服务、授权和连接状态，刷新状态不会主动连接服务。Skills 可以预览技能说明，点击「使用此技能」把 `$技能名` 加到草稿开头。Tools 显示生成预设和工具权限。手机上点左箭头返回，按 Esc 逐级退出。
+- **插件**　点击侧栏「资料空间」下方的「插件」。MCP 显示服务、授权和连接状态，刷新状态不会主动连接服务。Tools 显示生成预设和工具权限。当前设备有可用技能时才显示 Skills。可在其中预览技能说明，点击「使用此技能」把 `$技能名` 加到草稿开头。手机上点左箭头返回，按 Esc 逐级退出。
 - **输入框**　「＋」中可以添加图片、引用本地文件，回答过程中可以暂停、继续或插队。右侧模型名称和推理强度共用一个入口。主按钮根据当前状态显示发送、停止或排队。
 - **选择生成参数**　在「插件 → Tools → 自定义工具」或输入框「＋ → 图片与视频预设」修改默认值。浏览器保存设置，排队问题使用提交时的预设。提示词中明确写出的参数优先。
 - **生成与下载**　本机和局域网网页均可生成图片和视频，使用服务端账号额度。提交后自动查询进度，停止回答会停止等待，云端任务仍可能继续并计费。
@@ -157,7 +154,7 @@ python -m http.server 8000 --bind 127.0.0.1 --directory docs
 
 第一条命令运行离线测试。第二条命令在 [本机 8000 端口](http://127.0.0.1:8000/) 预览官网。官网使用原生 HTML、CSS 和 JavaScript，由 GitHub Pages 从 `main` 分支的 `docs/` 发布。在线页面展示产品案例、交互测算和研究资料。实际对话服务在本机运行。
 
-可选的浏览器回归测试使用本机 Chrome，无需模型密钥。在能加载 `playwright-core` 的 Node.js 环境中运行 `node tests/browser.cjs` 测试网页对话，运行 `node tests/website.cjs` 测试官网产品演示、源码导览与版本切换。可通过 `CHROME_PATH` 和 `PYTHON` 指定可执行文件。
+可选的浏览器回归测试使用本机 Chrome，无需模型密钥。在能加载 `playwright-core` 的 Node.js 环境中运行 `node tests/browser.cjs` 测试网页对话，运行 `node tests/website.cjs` 测试官网产品演示与版本切换。可通过 `CHROME_PATH` 和 `PYTHON` 指定可执行文件。
 
 - `bot02-web.py` 是唯一启动入口。
 - 成功生成媒体后，工具记录的 `timingsMs` 按毫秒记录提示词准备（含等待补充或恢复）、提交到收到结果、下载保存（`prepare`、`request`、`save`）。如果平台提供完整的[任务时间](https://platform.qianwenai.com/docs/api-reference/image-generation/kling-image-generation/query-result)，还会记录排队和生成（`queue`、`render`）。这两段已包含在 `request` 中。

@@ -1897,53 +1897,13 @@ dialog input {
   justify-content: end;
   margin-top: 20px;
 }
-.dialog-actions button {
+.dialog-actions button, #library-confirm button {
   border: 1px solid var(--line);
   padding: 7px 16px;
 }
-#confirm {
+#confirm, #library-delete {
   background: var(--ink);
   color: white;
-}
-#edit.delete {
-  width: min(400px, 100% - 32px);
-  border: 0;
-  border-radius: 16px;
-  box-shadow: 0 0 0 1px #28272014, 0 6px 22px #16141226;
-  font: 14px/18px var(--reading);
-}
-#edit.delete h2 {
-  font-size: 15px;
-  font-weight: 600;
-  margin-bottom: 6px;
-}
-#edit.delete p {
-  font-size: inherit;
-  color: var(--muted);
-}
-#edit.delete .dialog-actions {
-  gap: 8px;
-  margin-top: 24px;
-}
-#edit.delete button {
-  padding: 4px 8px;
-  font-weight: 550;
-  background: var(--bubble);
-  border-color: transparent;
-}
-#edit.delete button:hover {
-  background: var(--highlight);
-}
-#edit.delete #confirm {
-  background: var(--paper);
-  border-color: var(--rust);
-  color: var(--rust-deep);
-}
-#edit.delete #confirm:hover {
-  background: var(--rust-tint);
-}
-@media (pointer: coarse) {
-  #edit.delete button { min-height: 44px; padding-inline: 14px }
 }
 html:has(:is(#library, #toolbox)[open]) { overflow: hidden }
 #library {
@@ -2100,11 +2060,11 @@ html:has(:is(#library, #toolbox)[open]) { overflow: hidden }
 #library-preview :is(video, .image-thumb img) { max-height: var(--preview-height) }
 .library-info { padding-top: 13px; border-top: 1px solid var(--line); justify-content: space-between }
 #library-name { margin: 0 0 3px; font-size: 16px; overflow-wrap: anywhere }
-#library-remove, #library-confirm button { flex: none; padding: 8px 12px }
+#library-remove { flex: none; padding: 8px 12px }
+#library-confirm button { flex: none }
 #library-remove, #library-error { color: var(--rust-deep) }
 #library-confirm { justify-content: end; flex-wrap: wrap; margin-top: 10px; gap: 6px }
 #library-confirm p { margin-right: auto; color: var(--muted) }
-#library-delete { color: white; background: var(--rust-deep) }
 @media (max-width: 660px) {
   #library, #toolbox {
     width: 100%;

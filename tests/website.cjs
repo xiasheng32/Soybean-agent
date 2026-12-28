@@ -129,7 +129,7 @@ async function check(browser, url, width, height) {
     const colors = await page.evaluate(() => {
       const root = getComputedStyle(document.documentElement);
       const samples = [{color: root.color}, {color: root.accentColor}, {color: root.backgroundColor, background: true}];
-      for (const el of document.querySelectorAll('#head, .tagline, .examples, .kicker, .actions, .device-switch label, .leading, #research, .topics button, .answers p, .source-panels figure, .pathway, footer')) {
+      for (const el of document.querySelectorAll('#head, .tagline, .examples, .kicker, .actions, .device-switch label, .leading, #research, .topics button, .answers p, footer')) {
         const style = getComputedStyle(el);
         samples.push({color: style.color}, {color: style.backgroundColor, background: true});
       }
@@ -239,22 +239,7 @@ async function check(browser, url, width, height) {
     assert.match(await answer.locator('a').getAttribute('href'), /^https:\/\//);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
   }
-  await find('#architecture summary').click();
-  assert.ok(await find('#architecture').evaluate(el => el.open));
-  assert.match(await find('#architecture').textContent(), /OpenAI Agents SDK/);
-  const buttons = find('.chapters button');
-  assert.equal(await buttons.count(), 5);
-  for (let i = 0; i < 5; i++) {
-    await buttons.nth(i).click();
-    await page.waitForFunction(i => document.querySelectorAll('.chapters button')[i].getAttribute('aria-pressed') === 'true', i);
-    assert.equal(await find('.source-panels figure:visible').count(), 1);
-    const panel = find('.source-panels figure').nth(i);
-    const label = await panel.locator('figcaption').textContent();
-    const [, file, start, end] = label.match(/^(.+) · L(\d+)–(\d+)$/);
-    const lines = readFileSync(join(__dirname, '..', file), 'utf8').split('\n').slice(start-1, Number(end));
-    const indent = Math.min(...lines.filter(line => line.trim()).map(line => line.search(/\S/)));
-    assert.equal(await panel.locator('code').textContent(), lines.map(line => line.slice(indent)).join('\n'));
-  }
+  assert.equal(await find('#architecture, .chapters, .source-panels').count(), 0);
   for (const item of await find('.details details').all()) {
     const open = await item.evaluate(node => node.open);
     await item.locator('summary').click();

@@ -1,4 +1,4 @@
-import { setupFooterSkater } from './assets/pet.js?v=0.4.1';
+import { setupFooterSkater } from './assets/pet.js?v=0.4.2';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const all = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -144,24 +144,19 @@ enableCopy($('#copy-table'), () => [
   ...Array.from(body.rows, row => Array.from(row.cells, cell => cell.textContent).join('\t')),
 ].join('\n'), '复制表格');
 
-function switchExamples(selector, figures = []) {
+function switchExamples(selector) {
   const buttons = all(selector);
   function select(current) {
-    buttons.forEach((button, index) => {
+    buttons.forEach(button => {
       const selected = button === current;
       button.setAttribute('aria-pressed', String(selected));
       document.getElementById(button.getAttribute('aria-controls')).hidden = !selected;
-      if (figures[index]) {
-        figures[index].hidden = !selected;
-        figures[index].inert = !selected;
-      }
     });
   }
   for (const button of buttons) button.onclick = () => select(button);
   select(buttons[0]);
 }
 switchExamples('.topics button');
-switchExamples('.chapters button', all('.source-panels figure'));
 
 // 首屏保留两端主界面，案例随页面滚动进入视口。
 const preview = $('#preview');

@@ -90,7 +90,6 @@ h2 { font-size: clamp(34px, 3.2vw, 48px); letter-spacing: -.02em; line-height: 1
 .details summary::after { content: '+'; font: 24px/1.2 Mono; color: var(--muted) }
 .details details[open] summary::after { content: '−' }
 .details p { font-size: 15px; margin-top: 10px; overflow-wrap: anywhere }
-.resources { margin-top: 48px }
 code { font: 13px/1.8 Mono, monospace; display: block }
 .skate-rail {
   position: absolute; left: calc((100% - var(--width)) / 2); bottom: 0;
@@ -265,28 +264,7 @@ td:last-child { font-weight: 600 }
 .answers a { margin-top: 22px; color: var(--ink); font-size: 14px; font-weight: 550 }
 .answers a::after { content: '↗' }
 .answers a:hover { text-decoration: underline; text-underline-offset: .22em }
-.explanations p { font-size: 16px; color: var(--secondary); line-height: 1.85; margin-top: 10px }
-#architecture { scroll-margin-top: 20px; border-top: 1px solid var(--line) }
-#architecture summary { display: flex; align-items: center; padding: 21px 0; gap: 12px; color: var(--ink); font-weight: 600 }
-#architecture summary span { color: var(--muted); font-size: 14px; font-weight: 450 }
-#architecture summary svg { margin-left: auto; transform: rotate(-90deg) }
-#architecture[open] summary svg { transform: rotate(90deg) }
-.walkthrough { display: grid; grid-template-columns: minmax(0, 1.38fr) minmax(0, 1fr); gap: 5%; margin: 12px 0 }
-.chapters { display: flex; gap: 4px; flex-wrap: wrap; margin-bottom: 18px }
-.chapters button { padding: 6px 10px; font-size: 14px; font-weight: 550; border-radius: 7px; color: var(--secondary) }
-.chapters button[aria-pressed=true] { background: var(--highlight); color: var(--ink) }
-.chapters button:hover:not([aria-pressed=true]) { background: var(--highlight) }
-.source-panels figure { overflow: hidden; color: var(--ink); background: var(--rail); border-radius: 14px }
-.pathway { display: flex; gap: 8px; flex-wrap: wrap; padding: 18px 22px; background: var(--highlight); font-size: 14px }
-.pathway span+span::before { content: '→'; color: var(--muted); margin-right: 8px }
-.source-panels figcaption { font: 13px Mono; padding: 20px 22px 0; color: var(--muted) }
-.source-panels pre { background: transparent; margin: 0; padding: 18px 22px 24px }
-.source-panels pre code { white-space: pre; overflow: auto }
-.explanations article { overflow-wrap: anywhere }
-.explanations span { color: var(--ink); font: 13px Mono }
-.explanations h3 { font-size: 23px; margin: 12px 0 }
-.explanations p { font-size: 15px }
-.answers article:not([hidden]), .explanations article:not([hidden]), .source-panels figure:not([hidden]) { animation: appear .24s ease-out }
+.answers article:not([hidden]) { animation: appear .24s ease-out }
 @keyframes appear { from { opacity: .45; transform: translateY(5px) } }
 @media (max-width: 900px) {
   .spread, .reverse { width: var(--width); grid-template-columns: 1fr; gap: 34px }
@@ -304,7 +282,6 @@ td:last-child { font-weight: 600 }
   .topics button { justify-content: center; padding: 10px 0; font-size: clamp(13px, 3.5vw, 16px) }
   .topics button::after { display: none }
   .answers { border: 0; padding: 0 }
-  .walkthrough { grid-template-columns: minmax(0,1fr); gap: 24px }
 }
 @media (max-width: 680px) {
   .cover .wrap { padding-block: clamp(16px, 3svh, 32px) }
@@ -349,8 +326,6 @@ td:last-child { font-weight: 600 }
   th button { font-size: 12px; gap: 1px }
   .answers p { margin-top: 12px; font-size: 15px }
   .answers a { font-size: 13px }
-  .chapters { gap: 4px }
-  .chapters button { font-size: 13px; padding: 5px 6px }
 }
 @media (min-width: 560px) and (max-width: 900px) and (max-height: 500px) {
   :root { --header: 52px; --width: calc(100vw - 48px) }
