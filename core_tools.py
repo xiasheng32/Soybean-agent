@@ -101,7 +101,7 @@ def _clip(text: str) -> str:
 
 def document_page(file: Path, offset: int = 1, limit: int | None = None) -> str:
     """附件和 read 使用同一套文本行号。为续读提示预留空间，超长单行也能分段读完。"""
-    text = _redact(extract_text(file))
+    text = _redact(extract_text(file) if is_document(file) else _text(file))
     width = MAX_OUTPUT - 80
     lines = (line[i:i + width] for line in text.splitlines()
              for i in range(0, max(1, len(line)), width))
@@ -146,13 +146,7 @@ def read(ctx: RunContextWrapper[Path], path: str, offset: int = 1, limit: int = 
         return ToolOutputImage(image_url=image_url(file), detail="auto")
     if offset < 1 or limit < 1:
         return "offset 和 limit 必须为正整数。"
-    if is_document(file):
-        return document_page(file, offset, limit)
-    lines = _text(file).splitlines()
-    selected = lines[offset - 1:offset - 1 + limit]
-    if selected and offset - 1 + limit < len(lines):
-        selected.append(f"[下一行从 offset={offset + limit} 继续]")
-    return _clip("\n".join(selected)) if selected else "文件为空或已读到末尾。"
+    return document_page(file, offset, limit)
 
 
 @function_tool(needs_approval=True, failure_error_function=_tool_error)
@@ -171,7 +165,7 @@ def edit(ctx: RunContextWrapper[Path], path: str, old_text: str, new_text: str) 
     return _save(file, text.replace(old_text, new_text, 1))
 
 
-async def _run(root: Path, argv: list[str], timeout: int) -> tuple[int, str]:
+async def _run(root: Path, argv: list[str], timeout: int, *, tail=False) -> tuple[int, str]:
     # 使用账号的主目录与工具搜索路径，不将 MCP 认证环境变量传入子进程。
     env = {
         "HOME": str(Path.home()),
@@ -184,10 +178,18 @@ async def _run(root: Path, argv: list[str], timeout: int) -> tuple[int, str]:
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
     )
     output = bytearray()
+    capacity = MAX_OUTPUT * 4 + 1
+    truncated = False
     try:
         async with asyncio.timeout(timeout):
             while chunk := await proc.stdout.read(8192):
-                output.extend(chunk[:max(0, MAX_OUTPUT * 4 + 1 - len(output))])
+                if tail:
+                    output.extend(chunk)
+                    if len(output) > capacity:
+                        del output[:-capacity]
+                        truncated = True
+                elif len(output) < capacity:
+                    output.extend(chunk[:capacity - len(output)])
             code = await proc.wait()
     except TimeoutError:
         return 124, f"命令执行超时（{timeout} 秒），已终止。"
@@ -195,7 +197,13 @@ async def _run(root: Path, argv: list[str], timeout: int) -> tuple[int, str]:
         with suppress(ProcessLookupError):
             os.killpg(proc.pid, signal.SIGKILL)
         await proc.wait()
-    return code, _clip(output.decode("utf-8", errors="replace"))
+    text = output.decode("utf-8", errors="replace")
+    if tail and (truncated or len(text) > MAX_OUTPUT):
+        # 构建和测试通常在末尾给出错误摘要。丢弃缓冲区起始的不完整行。
+        if truncated and "\n" in text[:-1]:
+            text = text.partition("\n")[2]
+        return code, "[较早输出已截断]\n" + _redact(text)[-MAX_OUTPUT:]
+    return code, _clip(text)
 
 
 @function_tool(failure_error_function=_tool_error)
@@ -220,7 +228,7 @@ async def bash(ctx: RunContextWrapper[Path], command: str, timeout: int = 30) ->
     if not 1 <= timeout <= 60:
         return "超时必须在 1 到 60 秒之间。"
     argv = ["/bin/bash", "--noprofile", "--norc", "-c", command]
-    code, output = await _run(ctx.context, argv, timeout)
+    code, output = await _run(ctx.context, argv, timeout, tail=True)
     return f"退出码 {code}\n{output}"
 
 

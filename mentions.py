@@ -4,11 +4,11 @@ import re
 from pathlib import Path
 
 if __package__:
-    from .core_tools import _clip, _text, document_page
+    from .core_tools import document_page
     from .documents import SUPPORTED
     from .vision import IMAGE_TYPES, image_url, local_path, user_message
 else:
-    from core_tools import _clip, _text, document_page
+    from core_tools import document_page
     from documents import SUPPORTED
     from vision import IMAGE_TYPES, image_url, local_path, user_message
 
@@ -36,9 +36,7 @@ def _looks_like_path(name: str) -> bool:
 
 
 def build_message(question: str, root: Path) -> tuple[dict, list[str], list[str]]:
-    """返回（用户消息，已附文件说明，警告）。没有 @引用 时沿用原有图片输入逻辑。"""
-    if question == "/image" or question.startswith("/image "):
-        return user_message(question, root), [], []
+    """返回用户消息、已附文件说明和警告。没有 @引用 时仍支持直接粘贴图片路径。"""
     names = find_mentions(question)
     if not names:
         return user_message(question, root), [], []
@@ -91,7 +89,7 @@ def build_message(question: str, root: Path) -> tuple[dict, list[str], list[str]
         # Word、Excel、PowerPoint 和 PDF 先转成文本，其余按 UTF-8 文本读取。
         kind = SUPPORTED.get(suffix)
         try:
-            content = document_page(target) if kind else _clip(_text(target))
+            content = document_page(target)
         except ValueError as error:
             warnings.append(f"{name}：{error}")
             continue

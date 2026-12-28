@@ -18,11 +18,12 @@ FILES = {
     "/assets/JetBrainsMono.woff2": ("../docs/assets/JetBrainsMono.woff2", "font/woff2"),
     "/assets/NotoSansSC.woff2": ("vendor/NotoSansSC.woff2", "font/woff2"),
     "/assets/NotoSansSC-Latin.woff2": ("vendor/NotoSansSC-Latin.woff2", "font/woff2"),
+    "/assets/palette.css": ("../docs/assets/palette.css", "text/css"),
     "/chat.css": ("chat.css", "text/css"),
     "/pet.js": ("../docs/assets/pet.js", "text/javascript"),
     "/attachments.js": ("attachments.js", "text/javascript"),
     "/library.js": ("library.js", "text/javascript"),
-    "/model-viewer.min.js": ("../docs/assets/model-viewer.min.js", "text/javascript"),
+    "/data-table.js": ("data-table.js", "text/javascript"),
     "/code.js": ("code.js", "text/javascript"),
     "/completions.js": ("completions.js", "text/javascript"),
     "/activity.js": ("activity.js", "text/javascript"),
@@ -30,8 +31,6 @@ FILES = {
     "/clarification.js": ("clarification.js", "text/javascript"),
     "/citations.js": ("citations.js", "text/javascript"),
     "/ui.js": ("ui.js", "text/javascript"),
-    "/starters.js": ("starters.js", "text/javascript"),
-    "/dictation.js": ("dictation.js", "text/javascript"),
     "/markdown-it.js": ("vendor/markdown-it.min.js", "text/javascript"),
     "/highlight.js": ("vendor/highlight.min.js", "text/javascript"),
     "/katex.js": ("vendor/katex.min.js", "text/javascript"),
@@ -40,8 +39,7 @@ FILES = {
 PAGE_CSP = (
     "default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; "
     "frame-ancestors 'none'; frame-src 'none'; img-src 'self' data: blob:; "
-    # 查看器从本地 Blob 读取内嵌贴图，内置的网格解码器使用 WebAssembly。
-    "connect-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'wasm-unsafe-eval'"
+    "connect-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'"
 )
 
 

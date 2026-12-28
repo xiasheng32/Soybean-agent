@@ -1,12 +1,11 @@
 import { el, icon, tool, toast, setupPicker } from './ui.js';
-import { setupStarters } from './starters.js';
-import { setupDictation } from './dictation.js';
 import { generatedMedia, imagePayload, messageImages, setupImages, showDraftImages } from './attachments.js';
 import { answerText, saveDraft, syncClarification } from './clarification.js';
 import { linkCitations, rememberSources, showSourceFallback } from './citations.js';
 import { activityFor } from './activity.js';
 import { setupCodeBlocks, highlightCode } from './code.js';
-import { commands, setupCompletions } from './completions.js';
+import { setupCompletions } from './completions.js';
+import { dataTable, tableView } from './data-table.js';
 import { setupLibrary } from './library.js';
 
 // 链接中的凭据只在当前标签页使用，不进入请求地址或来源头。
@@ -15,7 +14,7 @@ if (location.hash) {
   window.history.replaceState(null, '', location.pathname);
   sessionStorage.setItem('soyagent02.access', access);
 }
-let config, mode, toolbox;
+let config, mode, plugins;
 const $ = (id) => document.getElementById(id);
 const form = $('form'),
   input = $('prompt'),
@@ -48,16 +47,19 @@ md.renderer.rules.text = (tokens, i) => {
 };
 for (const b of document.querySelectorAll('[data-icon]')) b.prepend(icon(b.dataset.icon));
 
-let selectedModel, selectedEffort, chooseModel, chooseEffort;
-function setupEffort(defaultModel) {
+let selectedModel, selectedEffort, chooseEffort;
+function setupModel(model) {
+  selectedModel = model.id;
+  $('model').textContent = model.label;
+  $('model').title = model.label;
   const slider = $('effort'),
     picker = $('effort-picker'),
     toggle = $('effort-toggle'),
     panel = $('effort-panel'),
     stops = $('effort-stops'),
-    names = { off: 'Off', low: 'Low', high: 'High', xhigh: 'XHigh', max: 'Max' };
-  const preferences = new Map();
-  let pointer = null, levels = [], dots = [], modelId;
+    names = { off: 'Off', low: 'Low', high: 'High', max: 'Max' };
+  const levels = model.efforts, dots = levels.map(() => el('i'));
+  let pointer = null;
   function showSelection() {
     slider.step = '1';
     slider.value = levels.indexOf(selectedEffort);
@@ -84,10 +86,9 @@ function setupEffort(defaultModel) {
   );
   function commit(restoreFocus = true) {
     selectedEffort = levels[Math.round(slider.valueAsNumber)];
-    preferences.set(modelId, selectedEffort);
     closePicker(restoreFocus);
     try {
-      localStorage.setItem('soyagent02.effort.' + modelId, selectedEffort);
+      localStorage.setItem('soyagent02.effort.' + selectedModel, selectedEffort);
     } catch {
       // Keep the selection for this page even if storage is unavailable.
     }
@@ -135,74 +136,22 @@ function setupEffort(defaultModel) {
       commit();
     }
   };
-  return (model) => {
-    closePicker();
-    modelId = model.id;
-    levels = model.efforts;
-    let saved = preferences.get(modelId);
-    try {
-      saved ||= localStorage.getItem('soyagent02.effort.' + modelId);
-      if (!saved && modelId === defaultModel) {
-        saved = localStorage.getItem('soyagent02.effort');
-        if (saved === 'max' && levels.includes('xhigh')) saved = 'xhigh';
-      }
-    } catch {
-      // Keep separate preferences in memory when localStorage is unavailable.
-    }
-    // Both models previously used High for the old platform-default setting.
-    if (saved === 'default') saved = 'high';
-    selectedEffort = levels.includes(saved) ? saved : model.effort;
-    preferences.set(modelId, selectedEffort);
-    slider.max = levels.length - 1;
-    dots = levels.map(() => el('i'));
-    stops.replaceChildren(...dots);
-    showSelection();
-  };
-}
-
-function setupModels(data) {
-  const models = data.models;
-  const panel = $('model-panel'), toggle = $('model-toggle');
-  const configureEffort = setupEffort(data.model);
-  const buttons = new Map();
-  const { close: closePicker } = setupPicker('model', () => {
-    buttons.get(selectedModel)?.focus({ preventScroll: true });
-  });
-  function selectModel(model, persist = false) {
-    selectedModel = model.id;
-    $('model').textContent = model.label;
-    toggle.title = '选择下条消息使用的模型 · ' + model.label;
-    toggle.setAttribute('aria-label', '切换模型，当前 ' + model.label);
-    for (const [id, button] of buttons) button.setAttribute('aria-pressed', String(id === model.id));
-    configureEffort(model);
-    if (persist) {
-      try {
-        localStorage.setItem('soyagent02.model', model.id);
-      } catch {
-        // Keep the selection for this page even if storage is unavailable.
-      }
-    }
-  }
-  chooseModel = (model) => selectModel(model, true);
-  for (const model of models) {
-    const button = el('button', '', model.label);
-    button.type = 'button';
-    button.title = model.label;
-    button.onclick = () => {
-      selectModel(model, true);
-      closePicker(true);
-    };
-    buttons.set(model.id, button);
-    panel.append(button);
-  }
   let saved;
   try {
-    saved = localStorage.getItem('soyagent02.model');
+    // 移除旧版的模型选择，保留当前模型的推理强度。
+    localStorage.removeItem('soyagent02.model');
+    saved = localStorage.getItem('soyagent02.effort.' + selectedModel);
+    if (!saved) {
+      saved = localStorage.getItem('soyagent02.effort');
+    }
   } catch {
     // Use the server preference when browser storage is unavailable.
   }
-  const preferred = models.find((model) => model.id === saved);
-  selectModel(preferred || models.find((model) => model.id === data.model), !!saved && !preferred);
+  if (saved === 'default') saved = 'high';
+  selectedEffort = levels.includes(saved) ? saved : model.effort;
+  slider.max = levels.length - 1;
+  stops.replaceChildren(...dots);
+  showSelection();
 }
 
 async function request(path, data = {}, stream = false, options = {}) {
@@ -224,10 +173,11 @@ async function request(path, data = {}, stream = false, options = {}) {
   return stream ? response : response.json();
 }
 const api = (name, data, options) => request('/api/' + name, data, false, options);
-const library = setupLibrary(api, () => {
+function prepareDialog() {
   if (narrow.matches) drawer(false);
   for (const player of conversation.querySelectorAll('video')) player.pause();
-});
+}
+const library = setupLibrary(api, prepareDialog);
 async function previewPhoto(file) {
   const response = await request('/api/image-preview', { images: [await imagePayload(file)] }, true);
   return { blob: await response.blob(), photo: response.headers.get('X-Photo-Kind') };
@@ -242,6 +192,7 @@ function chatData(info) {
   const c = {
     ...info,
     messages: null,
+    waiting: [],
     busy: !!info.busy,
     draft: '',
     images: [],
@@ -264,7 +215,7 @@ new ResizeObserver(scrollDown).observe($('clarify'));
 // Keep the control under the pointer when new UI or prose arrives underneath it.
 for (const type of ['pointerdown', 'keydown', 'input']) {
   conversation.addEventListener(type, (e) => {
-    if (e.target.closest('.activity')) autoscroll = false;
+    if (e.target.closest('.activity, .data-table')) autoscroll = false;
   });
 }
 window.addEventListener(
@@ -286,7 +237,6 @@ function setSidebarOpen(open) {
 }
 function drawer(open) {
   if (closed) return;
-  if (narrow.matches && open) voice.cancel();
   setSidebarOpen(open);
   closeMenu();
 }
@@ -296,7 +246,7 @@ $('shade').onclick = () => drawer(false);
 function setupSidebarResize() {
   const grip = $('sidebar-resize');
   const key = 'soyagent02.sidebarWidth';
-  const defaultWidth = 272;
+  const defaultWidth = narrow.matches ? 272 : 232;
   let preferred = defaultWidth, width, min, max, drag;
   try {
     const saved = Number(localStorage.getItem(key));
@@ -363,7 +313,7 @@ function setupSidebarResize() {
 setupSidebarResize();
 narrow.addEventListener('change', () => {
   if (closed) return;
-  setSidebarOpen(!narrow.matches || !$('toolbox').inert);
+  setSidebarOpen(!narrow.matches);
 });
 function closeMenu() {
   menu?.remove();
@@ -466,42 +416,27 @@ function streamingReply(c) {
   return last?.status === 'streaming' ? last : null;
 }
 
-let greetingTimer;
-function updateGreeting() {
-  clearTimeout(greetingTimer);
-  if (document.hidden || closed) return;
-  const now = new Date(), hour = now.getHours();
-  const salutation = hour < 5 ? '凌晨好' : hour < 9 ? '早上好' : hour < 11 ? '上午好'
-    : hour < 13 ? '中午好' : hour < 18 ? '下午好' : '晚上好';
-  const name = config?.greeting_name;
-  $('greeting').textContent = name ? salutation + '，' + name : salutation;
-  const nextHour = new Date(now);
-  nextHour.setMinutes(60, 0, 0);
-  greetingTimer = setTimeout(updateGreeting, nextHour - now);
-}
-document.addEventListener('visibilitychange', updateGreeting);
-
-// Move one companion between the greeting, current reply and composer.
+// Keep the companion beside the composer so live status fits on one line.
 // Historical messages and background conversations never get their own timers.
 const pet = $('chat-pet'), greeting = pet.parentElement;
 let companion;
 function updatePet() {
   const msg = streamingReply(current);
   const last = current?.messages?.at(-1);
-  const home = (msg && views.get(msg.id)?.status) ||
-    (current?.messages?.length ? $('pet-dock') : greeting);
+  const home = current?.messages?.length ? $('pet-dock') : greeting;
   if (pet.parentElement !== home) home.prepend(pet);
   let pose = 'idle';
   if (msg?.pausedAt) pose = 'sleep';
   else if (msg?.clarification) pose = 'listen';
   else if (msg?.web?.phase === 'web_search' || msg?.web?.phase === 'web_fetch') pose = 'browse';
   else if (msg?.web?.phase === 'reading') pose = 'inspect';
+  else if (msg?.phase === 'thinking') pose = 'think';
   else if (msg?.blocks.length) pose = 'write';
   else if (msg) pose = msg.effort === 'off' ? 'wait' : 'computer';
   else if (current?.busy) pose = 'wait';
   else if (last?.role === 'assistant' && last.status === 'done') pose = 'skate';
   else if (activeDraft().images.length) pose = 'photo';
-  else if (voice.active || input.value) pose = 'listen';
+  else if (input.value) pose = 'listen';
   else if (home === greeting) pose = 'wave';
   companion?.set(pose);
 }
@@ -517,14 +452,21 @@ function updateControls() {
     pause = $('pause'),
     paused = !!msg?.pausedAt;
   const active = !!current?.busy && !!selectedEffort && !isQuit();
-  $('send').hidden = active && !msg?.clarification;
-  $('generation-actions').hidden = !active;
+  const appending = !!(active && msg && !msg.clarification && (input.value.trim() || current.images.length));
+  $('send').hidden = active && !msg?.clarification && !appending;
+  $('interrupt').hidden = $('queue-label').hidden = !appending;
+  $('interrupt').disabled = !!current?.enqueuing || !!msg?.pendingAction;
+  form.classList.toggle('appending', appending);
+  $('generation-actions').hidden = !$('send').hidden;
+  $('stop-extra').hidden = !active || $('send').hidden;
+  $('stop-extra').disabled = !msg || !!msg.pendingAction;
+  $('mention').hidden = !config?.local || !!msg?.clarification;
   $('send').parentElement.classList.toggle('busy', active);
   pause.disabled = $('stop').disabled = !msg || !!msg.pendingAction;
-  pause.hidden = !!msg?.clarification;
+  pause.hidden = !active || !!msg?.clarification;
   if (pause.classList.contains('resume') !== paused) {
     pause.classList.toggle('resume', paused);
-    pause.replaceChildren(icon(paused ? 'resume' : 'pause'));
+    pause.replaceChildren(icon(paused ? 'resume' : 'pause'), paused ? '继续输出' : '暂停输出');
     pause.title = paused ? '继续输出' : '暂停输出';
     pause.setAttribute('aria-label', pause.title);
   }
@@ -551,46 +493,106 @@ async function controlReply(action) {
   }
 }
 $('pause').onclick = () => controlReply(streamingReply(current)?.pausedAt ? 'resume' : 'pause');
-$('stop').onclick = () => controlReply('stop');
-$('media-cancel').onclick = () => controlReply('stop');
+$('stop').onclick = $('stop-extra').onclick = () => controlReply('stop');
+$('interrupt').onclick = () => {
+  if (streamingReply(current) && !$('interrupt').disabled)
+    run(() => enqueue(current, input.value.trim(), current.images.slice(), true))();
+};
+const more = setupPicker('more', () => {
+  $('more-panel').querySelector('button:not([hidden]):enabled')?.focus({preventScroll: true});
+});
+$('more-panel').addEventListener('click', event => {
+  if (event.target.closest('button')) more.close(true);
+});
+$('mention').onclick = () => {
+  more.close();
+  input.focus();
+  const space = /\S$/.test(input.value.slice(0, input.selectionStart));
+  input.setRangeText(space ? ' @' : '@', input.selectionStart, input.selectionEnd, 'end');
+  input.dispatchEvent(new Event('input', {bubbles: true}));
+};
 
-const voice = setupDictation(input, updateForm);
+let renderedQueue;
+function renderQueue() {
+  const waiting = current?.waiting;
+  if (renderedQueue === waiting) return;
+  renderedQueue = waiting;
+  const box = $('question-queue');
+  box.hidden = !waiting?.length;
+  box.replaceChildren();
+  const c = current;
+  for (const [i, item] of (waiting || []).entries()) {
+    const row = el('div', 'queued-question');
+    row.setAttribute('role', 'listitem');
+    const text = [item.text, item.images ? item.images + ' 张图片' : ''].filter(Boolean).join(' · ');
+    const title = el('span', 'queued-text', text);
+    title.title = text;
+    row.append(el('span', 'queued-number', String(i + 1)), title);
+    for (const [action, label] of [['promote', '插队'], ['dequeue', '移除']]) {
+      const button = el('button', 'queue-' + action);
+      button.type = 'button';
+      button.title = action === 'promote' ? '打断当前回答，优先回答这条问题' : '从队列中移除';
+      button.setAttribute('aria-label', label + '第 ' + (i + 1) + ' 条排队问题');
+      button.append(action === 'promote' ? label : icon('close'));
+      button.onclick = run(async () => {
+        button.disabled = true;
+        try {
+          const result = await api(action, {chat: c.id, item: item.id});
+          if (!c.stream && c.busy) c.waiting = result.waiting;
+          if (current === c) renderQueue();
+        } finally {
+          button.disabled = false;
+        }
+      });
+      row.append(button);
+    }
+    box.append(row);
+  }
+}
+
+function fitPrompt() {
+  input.style.height = 'auto';
+  if (input.value) input.style.height = Math.min(192, input.scrollHeight) + 'px';
+}
+let promptWidth;
+new ResizeObserver(([entry]) => {
+  if (entry.contentRect.width === promptWidth) return;
+  promptWidth = entry.contentRect.width;
+  fitPrompt();
+}).observe(input);
+
 function updateForm() {
   const pending = streamingReply(current)?.clarification;
-  // Cancel against the old draft before syncClarification swaps in a different one.
-  if (voice.active && pending?.id !== current?.clarifyDraft?.id) return voice.cancel();
   if (pending) completions.close();
   syncClarification(current, pending, updateForm);
   updateControls();
+  renderQueue();
   updatePet();
   const draft = activeDraft();
   const reply = draft.clarifyDraft;
   showDraftImages(draft, updateForm, previewPhoto);
-  if (config?.image_limits) $('add-image').disabled = !!reply || voice.active;
-  $('voice-input').hidden = !!(current?.busy && !reply) || !!reply?.paid || !!reply?.sending;
+  if (config?.image_limits) $('add-image').disabled = !!reply;
   $('attachments').hidden = !draft.images.length || !!reply;
-  input.readOnly = !!reply?.sending || voice.active;
-  input.maxLength = reply ? 3600 : 20000;
+  input.readOnly = !!reply?.sending;
+  if (reply) input.maxLength = 3600;
+  else input.removeAttribute('maxlength');
   input.setAttribute('aria-label', reply ? '补充回答' : '输入问题');
-  $('send').title = reply ? '提交补充，继续回答' : '发送';
+  $('send').title = reply ? '提交补充，继续回答' : form.classList.contains('appending') ? '排队发送' : '发送';
   $('send').setAttribute('aria-label', $('send').title);
-  input.style.height = 'auto';
-  input.style.height = Math.min(192, input.scrollHeight) + 'px';
-  $('send').disabled = voice.active || (reply ? reply.sending || !answerText(reply)
-    : ((current?.busy || current?.clearing) && !isQuit()) || (!input.value.trim() && !draft.images.length));
-  if (voice.active) input.placeholder = '请说话…';
-  else if (reply?.paid) input.placeholder = '请在生成面板中确认参数和费用…';
-  else if (reply?.choice) input.placeholder = '可补充细节，或直接发送所选答案…';
+  fitPrompt();
+  $('send').disabled = reply ? reply.sending || !answerText(reply)
+    : ((current?.enqueuing || current?.clearing || (current?.busy && !streamingReply(current))) && !isQuit())
+      || (!input.value.trim() && !draft.images.length);
+  if (reply?.choice) input.placeholder = '可补充细节，或直接发送所选答案…';
   else if (reply) input.placeholder = pending.options.length && !reply.collapsed
     ? '选择上方选项，或直接输入回答…' : '请输入你的回答…';
   else if (draft.images.length) input.placeholder = '你想了解图片中的什么？';
-  else input.placeholder = current?.messages?.length ? '继续提问…' : welcomePlaceholder;
+  else if (current?.busy) input.placeholder = '继续提问，默认排队发送…';
+  else input.placeholder = current?.messages?.length ? '输入消息…' : welcomePlaceholder;
 }
 function activate(c) {
-  voice.cancel();
   if (current !== c) companion?.reset();
   if (current) saveDraft(current);
-  closeStarters();
   completions.close();
   closeMenu();
   if (narrow.matches) drawer(false);
@@ -612,10 +614,9 @@ async function openChat(c) {
     if (narrow.matches) drawer(false);
     return;
   }
-  voice.cancel();
   const response = await api('open', { chat: c.id });
   if (id !== navigation || c.deleted) return;
-  if (!c.messages || (!c.stream && c.busy)) {
+  if (!c.stream) {
     Object.assign(c, response.chat);
     c.messages = response.messages;
     c.busy = c.messages.at(-1)?.status === 'streaming';
@@ -651,13 +652,35 @@ function applyCheckpoint(c, next) {
 async function poll(c) {
   if (c.polling) return;
   c.polling = true;
+  let delay = 1200;
   try {
     while (!closed && c.busy && !c.deleted && !c.stream) {
-      await new Promise((resolve) => setTimeout(resolve, 1200));
+      await new Promise((resolve) => setTimeout(resolve, delay));
       if (closed || c.deleted || c.stream) break;
-      const response = await api('open', { chat: c.id, select: false });
-      if (closed || c.deleted || c.stream) break;
+      let response;
+      try {
+        response = await api('open', { chat: c.id, select: false, message: streamingReply(c)?.id });
+        delay = 1200;
+      } catch (e) {
+        if (e.status && e.status < 500) throw e;
+        delay = Math.min(10000, delay * 2);
+        continue;
+      }
+      if (closed || c.deleted || c.stream || !c.busy) break;
+      if (response.message) {
+        const prev = streamingReply(c), next = response.message;
+        if (prev?.id !== next.id) continue;
+        const changed = prev.pausedAt !== next.pausedAt || prev.clarification?.id !== next.clarification?.id;
+        c.waiting = response.waiting;
+        if (current !== c || !applyCheckpoint(c, next)) {
+          c.messages[c.messages.length - 1] = next;
+          if (current === c) activate(c);
+        }
+        if (changed) history();
+        continue;
+      }
       c.updated = response.chat.updated;
+      c.waiting = response.chat.waiting;
       const last = response.messages.at(-1);
       c.busy = last?.status === 'streaming';
       if (current !== c || !applyCheckpoint(c, last)) {
@@ -691,7 +714,6 @@ async function clearChat(c) {
   }
 }
 async function newChat() {
-  voice.cancel();
   if (creating) return creating;
   const id = ++navigation;
   if (current?.messages?.length === 0 && !current.busy && !current.manual && current.title === '新对话') {
@@ -721,8 +743,8 @@ async function newChat() {
 $('new').onclick = $('new-mobile').onclick = run(newChat);
 input.addEventListener('input', updateForm);
 const completions = setupCompletions(input, () => ({
-  config, disabled: !!current?.clarifyDraft || voice.active,
-}), (prefix, images) => api('files', { prefix, images }));
+  config, disabled: !!current?.clarifyDraft,
+}), prefix => api('files', { prefix }));
 input.addEventListener('keydown', (e) => {
   if (completions.handleKey(e)) return;
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
@@ -730,30 +752,21 @@ input.addEventListener('keydown', (e) => {
     if (!$('send').disabled) form.requestSubmit();
   }
 });
-let closeStarters;
 
-// Keep old Markdown data readable as plain lists, including inline links and code.
 function renderMarkdown(text) {
   const template = document.createElement('template');
   template.innerHTML = md.render(text);
-  for (const table of template.content.querySelectorAll('table')) {
-    const heading = el('strong'), list = el('ul');
-    for (const row of table.rows) {
-      const line = row.rowIndex === 0 ? heading : el('li');
-      for (const cell of row.cells) {
-        if (cell.cellIndex) line.append(' · ');
-        if (cell.hasChildNodes()) line.append(...cell.childNodes);
-        else line.append('—');
-      }
-      if (line !== heading) list.append(line);
-    }
-    table.replaceWith(heading, list);
-  }
+  for (const table of template.content.querySelectorAll('table')) tableView(table);
   return template.content;
 }
 function drawText(div, text, sources) {
   // Raw HTML stays escaped in Markdown. Math is local, untrusted and rendered as MathML.
+  // A newly streamed paragraph must not reset the reader's position in a wide table.
+  const positions = Array.from(div.querySelectorAll('.table-scroll'), e => [e.scrollLeft, e.scrollTop]);
   div.replaceChildren(renderMarkdown(text));
+  if (positions.length) div.querySelectorAll('.table-scroll').forEach((e, i) => {
+    if (positions[i]?.some(Boolean)) e.scrollTo(...positions[i]);
+  });
   if (text.includes('$') && window.renderMathInElement) {
     renderMathInElement(div, {
       delimiters: [
@@ -762,6 +775,7 @@ function drawText(div, text, sources) {
       ],
       output: 'mathml',
       throwOnError: false,
+      errorColor: 'var(--rust-deep)',
       trust: false,
       maxExpand: 500,
       maxSize: 8,
@@ -771,8 +785,9 @@ function drawText(div, text, sources) {
   highlightCode(div);
 }
 function addBlock(view, b) {
-  if (['text', 'archive', 'media'].includes(b.type)) view.activity?.finish();
-  if (b.type === 'tool' || b.type === 'clarified') {
+  if (['text', 'archive', 'media', 'table'].includes(b.type)) view.activity?.finish();
+  if (b.type === 'tool' && b.name === 'show_table' && !b.failed) return;
+  if (['tool', 'clarified', 'progress'].includes(b.type)) {
     activityFor(view).add(b);
   } else if (b.type === 'sources') {
     rememberSources(view, b.items);
@@ -781,6 +796,10 @@ function addBlock(view, b) {
     drawText(text, b.text, view.sources);
     view.text = text;
     view.node.append(text);
+  } else if (b.type === 'table') {
+    const figure = dataTable(b);
+    linkCitations(figure, view.sources);
+    view.node.append(figure);
   } else if (b.type === 'media') {
     view.node.append(generatedMedia(view.chat, b, scrollDown));
   } else if (b.type === 'archive') {
@@ -820,14 +839,18 @@ function webStatus(c, view, msg) {
   return wait;
 }
 function status(c, msg, view) {
-  if (msg.status !== 'streaming') view.activity?.finish();
   if (view.status) {
     clearTimeout(view.thinkingTimer);
     view.status.remove();
     view.status = null;
   }
+  if (msg.status !== 'streaming' || msg.phase === 'writing') view.activity?.finish();
+  else if (view.activity?.working && (msg.clarification || msg.pausedAt)) {
+    if (view.activity.latest) view.activity.summarize();
+    else view.activity.finish();
+  }
   if (msg.status === 'streaming' && msg.clarification) {
-    const note = el('div', 'reply-note', msg.clarification.models ? '等待你确认生成参数和费用' : '等待你补充信息');
+    const note = el('div', 'reply-note', '等待你补充信息');
     view.node.append(note);
     view.status = note;
   } else if (msg.status === 'streaming' && msg.pausedAt) {
@@ -835,21 +858,24 @@ function status(c, msg, view) {
     if (!view.text || msg.web) note.append(thinkingTime(c, view, msg));
     view.node.append(note);
     view.status = note;
-  } else if (msg.status === 'streaming' && (msg.web?.name || view.activity?.working)) {
-    const activity = activityFor(view);
-    activity.refresh(msg.web);
-    const live = el('div', 'activity-live');
-    live.append(thinkingTime(c, view, msg));
-    activity.head.prepend(live);
-    view.status = live;
+  } else if (msg.status === 'streaming' && msg.web?.name) {
+    view.status = activityFor(view).live(msg.web, thinkingTime(c, view, msg));
   } else if (msg.status === 'streaming' && msg.web) {
     view.status = webStatus(c, view, msg);
     view.node.append(view.status);
-  } else if (msg.status === 'streaming' && !msg.blocks.some(b => b.type === 'text' || b.type === 'media')) {
-    const wait = el('div', 'wait', msg.effort === 'off' ? '等待回答…' : '思考中...');
-    wait.append(thinkingTime(c, view, msg));
-    view.node.append(wait);
-    view.status = wait;
+  } else if (msg.status === 'streaming' && msg.phase !== 'writing') {
+    const phase = msg.phase === 'thinking' && msg.effort !== 'off' ? '思考中'
+      : msg.phase === 'preparing' ? '准备调用工具' : msg.blocks.length ? '继续处理' : '等待响应';
+    if (view.activity?.working) {
+      view.status = view.activity.live({phaseLabel: phase, phase: msg.phase}, thinkingTime(c, view, msg));
+    } else {
+      const wait = el('div', 'wait phase-status');
+      const label = el('span', '', phase);
+      label.setAttribute('role', 'status');
+      wait.append(label, thinkingTime(c, view, msg));
+      view.node.append(wait);
+      view.status = wait;
+    }
   } else if (msg.status === 'done' && view.sources.size) {
     // Allow the final scheduled text update to finish before deciding whether a list is needed.
     if (view.scheduled) requestAnimationFrame(() => showSourceFallback(view, scrollDown));
@@ -857,7 +883,7 @@ function status(c, msg, view) {
   } else if (msg.status === 'error' || msg.status === 'stopped') {
     const stopped = msg.status === 'stopped';
     const warning = stopped
-      ? el('div', 'reply-note', '已打断')
+      ? el('div', 'reply-note', msg.error || '已打断')
       : el('div', 'problem-box', msg.error || '回答中断。');
     const retry = el('button', '', stopped ? '重新生成' : '重试');
     retry.onclick = run(async () => {
@@ -910,27 +936,67 @@ async function* events(response) {
       if (done) break;
     }
     if (buffer.trim()) yield JSON.parse(buffer);
+  } catch (e) {
+    // A broken connection can end partway through a JSON line. Once the turn
+    // has started, send() will follow that same turn through snapshots.
+    if (!(e instanceof TypeError || e instanceof SyntaxError || e.name === 'AbortError')) throw e;
   } finally {
     reader.releaseLock();
   }
 }
-async function send(c, prompt, { typed = false, images = [] } = {}) {
+async function questionPayload(c, prompt, images) {
+  const payload = {chat: c.id, prompt, model: selectedModel, effort: selectedEffort, mode};
+  if (plugins?.preset) payload.preset = { ...plugins.preset };
+  if (images.length) {
+    // Keep only one full-size photo conversion in memory on mobile.
+    payload.images = [];
+    for (const image of images) payload.images.push(await imagePayload(image, config.image_limits.edge));
+  }
+  return payload;
+}
+function clearSubmitted(c, prompt, images) {
+  if (c === current && !c.clarifyDraft && input.value.trim() === prompt) input.value = '';
+  if (c.draft.trim() === prompt) c.draft = '';
+  if (images.length) c.images = c.images.filter(file => !images.includes(file));
+}
+async function enqueue(c, prompt, images, interrupt) {
+  if (c.enqueuing || c.deleted) return;
+  c.enqueuing = true;
+  updateForm();
+  try {
+    const payload = await questionPayload(c, prompt, images);
+    if (closed || c.deleted) return;
+    const result = await api('enqueue', {...payload, interrupt});
+    if (result.idle) {
+      // 上一轮在上传附件期间已经结束。等它落屏后直接发送，避免丢失这次输入。
+      if (c.stream) await c.finished;
+      if (c.busy && !c.stream) {
+        const snapshot = await api('open', {chat: c.id, select: false});
+        Object.assign(c, snapshot.chat, { messages: snapshot.messages });
+        c.busy = !!streamingReply(c);
+        if (current === c) activate(c);
+      }
+      if (c.busy) return toast('已有新的回答开始，请再次发送。');
+      if (!closed && !c.deleted) void send(c, prompt, {typed: true, images, payload});
+      return;
+    }
+    clearSubmitted(c, prompt, images);
+    if (!c.stream && c.busy) c.waiting = result.waiting;
+  } finally {
+    c.enqueuing = false;
+    if (current === c) updateForm();
+  }
+}
+async function send(c, prompt, { typed = false, images = [], payload } = {}) {
   if (c.busy || c.clearing || c.deleted) return;
   c.stream = c.busy = true;
+  let finish;
+  c.finished = new Promise(resolve => { finish = resolve; });
   history();
   updateForm();
-  let msg,
-    ended = false;
+  let msg, ended = false, reconnect = false;
   try {
-    const payload = {
-      chat: c.id, prompt,
-      model: selectedModel, effort: selectedEffort, mode,
-    };
-    if (images.length) {
-      // Keep only one full-size photo conversion in memory on mobile.
-      payload.images = [];
-      for (const image of images) payload.images.push(await imagePayload(image, config.image_limits.edge));
-    }
+    payload ??= await questionPayload(c, prompt, images);
     if (closed || c.deleted) return;
     const response = await request('/chat', payload, true);
     delete payload.images;
@@ -941,9 +1007,8 @@ async function send(c, prompt, { typed = false, images = [] } = {}) {
         Object.assign(c, e.chat);
         c.messages.push(e.user, msg);
         if (typed) {
-          if (c === current && input.value.trim() === prompt) input.value = '';
-          if (c.draft.trim() === prompt) c.draft = '';
-          if (images.length) c.images = c.images.filter((file) => !images.includes(file));
+          clearSubmitted(c, prompt, images);
+          typed = false;
         }
         if (current === c) {
           document.body.classList.add('talking');
@@ -957,15 +1022,39 @@ async function send(c, prompt, { typed = false, images = [] } = {}) {
         continue;
       }
       if (!msg) throw Error('未收到消息编号。');
+      if (e.type === 'queue') {
+        c.waiting = e.waiting;
+        if (c === current) {
+          renderQueue();
+          scrollDown();
+        }
+        continue;
+      }
+      if (e.type === 'context') continue;
+      if (e.type === 'thinking_time') {
+        // Older servers count these blocks in their recovery snapshots.
+        msg.blocks.push(e);
+        continue;
+      }
       const view = views.get(msg.id);
-      if (e.type === 'text') msg.web = null;
+      if (e.type === 'text') {
+        msg.web = null;
+        msg.phase = 'writing';
+      }
+      if (['progress', 'tool', 'clarified'].includes(e.type)) msg.phase = 'waiting';
       if (e.type === 'control') {
+        const controlsChanged = msg.pausedAt !== e.pausedAt || msg.clarification?.id !== e.clarification?.id;
         msg.pausedAt = e.pausedAt;
         msg.pausedMs = e.pausedMs;
         msg.clarification = e.clarification;
         msg.web = e.web;
-        if (current === c) updateForm();
-        history();
+        msg.phase = e.phase;
+        if (controlsChanged) {
+          if (current === c) updateForm();
+          history();
+        }
+      } else if (e.type === 'phase') {
+        msg.phase = e.phase;
       } else if (e.type === 'web') {
         msg.web = e.web;
       } else if (e.type === 'text') {
@@ -985,12 +1074,12 @@ async function send(c, prompt, { typed = false, images = [] } = {}) {
           msg.blocks.push(e);
           if (view) addBlock(view, e);
         }
-      } else if (['tool', 'sources', 'clarified', 'media'].includes(e.type)) {
+      } else if (['tool', 'sources', 'clarified', 'media', 'table', 'progress'].includes(e.type)) {
         msg.blocks.push(e);
         if (view) addBlock(view, e);
         if (e.type === 'media') library.refresh();
       } else if (e.type === 'done' || e.type === 'error' || e.type === 'stopped') {
-        ended = true;
+        ended = !e.more;
         msg.status = e.type;
         msg.clarification = null;
         msg.error = e.error;
@@ -1002,7 +1091,8 @@ async function send(c, prompt, { typed = false, images = [] } = {}) {
       }
       if (ended) break;
     }
-    if (!ended) throw Error('连接已中断，请重试。');
+    if (!ended && !msg) throw Error('连接已中断，请重试。');
+    reconnect = !ended;
   } catch (e) {
     if (closed || c.deleted) return;
     if (msg) {
@@ -1012,8 +1102,11 @@ async function send(c, prompt, { typed = false, images = [] } = {}) {
       if (view) status(c, msg, view);
     } else toast(e.message);
   } finally {
-    c.busy = c.stream = false;
+    c.stream = false;
+    c.busy = reconnect;
+    finish();
     if (!c.deleted && !closed) {
+      if (reconnect) poll(c);
       history();
       if (current === c) {
         updateForm();
@@ -1034,8 +1127,6 @@ function leavePage() {
 }
 function closePage(serviceClosed) {
   if (closed) return;
-  voice.cancel();
-  clearTimeout(greetingTimer);
   closed = true;
   if (serviceClosed) watcher?.abort();
   else leavePage();
@@ -1046,12 +1137,12 @@ function closePage(serviceClosed) {
   $('edit').onclose = null;
   window.close();
   // 有些浏览器只允许脚本关闭由脚本打开的窗口。
-  const note = el('div', '', serviceClosed ? 'Soybean agent 服务已关闭，可以关闭此标签页。' : '已退出当前页面，可以关闭此标签页。');
+  const note = el('div', '', serviceClosed ? 'SoyBuddy 服务已关闭，可以关闭此标签页。' : '已退出当前页面，可以关闭此标签页。');
   note.id = 'closed';
   for (const view of views.values()) clearTimeout(view.thinkingTimer);
   document.body.hidden = false;
   document.body.replaceChildren(note);
-  document.title = serviceClosed ? 'Soybean agent · 已关闭' : 'Soybean agent · 已退出';
+  document.title = serviceClosed ? 'SoyBuddy · 已关闭' : 'SoyBuddy · 已退出';
 }
 async function watchShutdown() {
   if (closed || watcher || !config) return;
@@ -1084,10 +1175,10 @@ async function command(question) {
     return;
   }
   if (name === '/clear') return clearChat(current);
-  if (name === '/tools' && toolbox) return toolbox.open();
   if (name === '/mode') {
-    if (value && (!Object.hasOwn(config.modes, value) || extra.length)) throw Error('此设备不支持该权限模式。');
-    mode = value || mode;
+    const selected = Object.keys(config.modes).find(id => id === value || config.modes[id] === value);
+    if (value && (!selected || extra.length)) throw Error('此设备不支持该权限模式。');
+    mode = selected || mode;
     toast('当前权限模式 ' + config.modes[mode]);
     return;
   }
@@ -1099,36 +1190,13 @@ async function command(question) {
       ? config.models.find(m => m.id === value || m.label.toLowerCase() === value)
       : model.efforts.find(level => level === value);
     if (extra.length || !selection) throw Error('可选值为 ' + choices.join(' | '));
-    if (name === '/model') chooseModel(selection);
-    else chooseEffort(selection);
+    if (name === '/effort') chooseEffort(selection);
     toast($('model').textContent + ' · ' + $('effort-value').textContent);
     return;
   }
-  const lines = name === '/tools'
-    ? Object.entries(config.tools[mode]).map(([k,v]) => k + ' · ' + v.join(', '))
-    : commands(config).map(([key, label]) => key + '   ' + label + (key === '/mode' ? '（当前 ' + config.modes[mode] + '）' : ''));
-  if (name !== '/tools' && config.local) lines.push('@文件   引用工作目录中的文件或目录');
-  if (name !== '/tools' && config.user_no) lines.push('\n我的用户号 ' + config.user_no);
-  const dialog = $('edit');
-  dialog.onclose = null;
-  $('edit-heading').textContent = name === '/tools' ? '可用工具' : '命令';
-  $('edit-text').style.whiteSpace = 'pre-line';
-  $('edit-text').textContent = lines.join('\n');
-  $('edit-name').hidden = $('edit-name').disabled = true;
-  $('confirm').hidden = true;
-  const back = dialog.querySelector('[value="cancel"]');
-  back.textContent = '关闭';
-  dialog.onclose = () => {
-    back.textContent = '取消';
-    $('confirm').hidden = false;
-    $('edit-text').style.whiteSpace = '';
-    input.focus();
-  };
-  dialog.showModal();
 }
 form.addEventListener('submit', (e) => {
   e.preventDefault();
-  if (voice.active) return;
   completions.close();
   const question = input.value.trim();
   const c = current, reply = c?.clarifyDraft;
@@ -1139,26 +1207,32 @@ form.addEventListener('submit', (e) => {
     reply.sending = true;
     updateForm();
     api('control', { chat: c.id, message: streamingReply(c).id, action: 'clarify', id: reply.id,
-      answer, duration: reply.duration, mediaModel: reply.model?.id, ratio: reply.ratio,
-      audio: reply.audio, enhance: reply.enhance })
+      answer })
       .catch((error) => {
         reply.sending = false;
         if (current === c && c.clarifyDraft === reply) {
           updateForm();
-          if ($('media-dialog').open) $('media-note').textContent = error.message;
-          else toast(error.message);
+          toast(error.message);
         }
       });
     return;
   }
-  if (isQuit() || (config && /^(?:\/|\/help|\/tools|\/clear|\/(?:mode|model|effort)(?:\s+.*)?)$/i.test(question))) {
+  if (question === '/') return;
+  if (isQuit() || (config && /^(?:\/clear|\/(?:mode|model|effort)(?:\s+.*)?)$/i.test(question))) {
     input.value = '';
     updateForm();
     run(() => command(question))();
     return;
   }
+  if (/^\/[a-z]+(?:\s|$)/i.test(question)) {
+    return toast('未知命令，输入 / 可补全命令。');
+  }
   const images = activeDraft().images.slice();
-  if ((!question && !images.length) || current?.busy) return;
+  if (!question && !images.length) return;
+  if (c?.busy) {
+    if (streamingReply(c)) run(() => enqueue(c, question, images, false))();
+    return;
+  }
   run(async () => {
     const c = current || (await newChat());
     if (!current || current !== c) return;
@@ -1166,34 +1240,37 @@ form.addEventListener('submit', (e) => {
   })();
 });
 async function start() {
-  updateGreeting();
   const data = config = await api('index');
   if (closed) return;
-  updateGreeting();
   $('library-open').disabled = false;
-  closeStarters = setupStarters(input, updateForm, data);
   mode = data.mode;
   watchShutdown();
   if (data.mcp) {
     try {
       const { setupToolbox } = await import('./toolbox.js');
-      toolbox = setupToolbox(data, () => mode, () => api('mcp'));
+      plugins = setupToolbox(data, () => mode, api, prepareDialog, name => {
+        if (current?.clarifyDraft) return toast('请先回答当前追问。');
+        const head = input.value.match(/^\$([a-z0-9-]+)(?:\s|$)/);
+        const old = head && data.skills.some(s => s.name === head[1]) ? head[0].length : 0;
+        input.value = '$' + name + ' ' + input.value.slice(old);
+        input.focus();
+        input.dispatchEvent(new Event('input', {bubbles: true}));
+      });
     } catch {
       $('tools-toggle').disabled = false;
-      $('tools-toggle').onclick = () => command('/tools');
+      $('tools-toggle').onclick = () => toast('插件未能加载，请刷新页面重试。');
     }
   } else {
     $('tools-toggle').disabled = false;
-    $('tools-toggle').onclick = () => toast('请重启网页服务以查看工具与 MCP 状态。');
+    $('tools-toggle').onclick = () => toast('请重启网页服务以查看插件。');
   }
-  if (data.models) setupModels(data);
+  if (data.models) setupModel(data.models.find(model => model.id === data.model));
   else toast('请重启聊天服务以启用推理滑条和生成控制。');
   for (const info of data.chats) chatData(info);
   const active = chats.get(data.selected);
   if (active) await openChat(active);
   else activate(null);
   if (data.image_limits) setupImages(data.image_limits, activeDraft, updateForm);
-  $('voice-input').disabled = false;
   for (const c of chats.values()) if (c.busy) poll(c);
 }
 start().catch((e) => {

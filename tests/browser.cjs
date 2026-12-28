@@ -9,10 +9,10 @@ const { chromium } = require('playwright-core');
 async function checkFonts(page) {
   await page.evaluate(() => document.fonts.ready);
   for (const [selector, sample, family] of [
-    ['#starter-topics button:first-child', '遗传育种', 'Noto Sans SC'],
-    ['#model', 'Qwen4', 'JetBrains Mono'],
-    ['#prompt', 'AI', 'JetBrains Mono'],
-    ['#tools-toggle', 'MCP', 'Noto Sans SC'],
+    ['#prompt', '输入问题', 'Noto Sans SC'],
+    ['#model', 'DeepSeek', 'JetBrains Mono'],
+    ['#prompt', 'AI', 'Noto Sans SC'],
+    ['#tools-toggle', '插件', 'Noto Sans SC'],
   ]) {
     const loaded = await page.locator(selector).evaluate(async (el, sample) => {
       const style = getComputedStyle(el);
@@ -23,103 +23,26 @@ async function checkFonts(page) {
   }
 }
 
-async function checkWelcomeAndVoice(browser, url) {
+async function checkWelcome(browser, url) {
   const page = await browser.newPage({viewport: {width: 375, height: 812}, locale: 'zh-CN',
     timezoneId: 'Asia/Shanghai', reducedMotion: 'reduce'});
   page.setDefaultTimeout(7000);
   const errors = [];
-  page.on('pageerror', error => errors.push(error.message));
-  page.on('request', request => {
-    if (request.url().endsWith('/chat')) errors.push('听写不应发送消息');
-  });
-  await page.route('**/api/index', async route => {
-    const response = await route.fetch();
-    await route.fulfill({response, json: {...await response.json(), greeting_name: '小林'}});
-  });
-  // No microphone or speech service is used in the regression suite.
-  await page.addInitScript(() => {
-    window.SpeechRecognition = undefined;
-    window.webkitSpeechRecognition = class {
-      start() { window.dictation = this; this.onstart(); }
-      result(...words) { this.onresult({results: words.map(transcript => [{transcript}])}); }
-      stop() { this.stopped = true; }
-      abort() { this.aborted = true; this.onend(); }
-    };
-  });
-  await page.clock.install({time: new Date('2026-01-01T04:00:00+08:00')});
+  page.on('pageerror', error => errors.push(error.stack || error.message));
   await page.goto(url);
-  const voice = page.locator('#voice-input');
-  await page.locator('#voice-input:enabled').waitFor();
+  await page.locator('#effort-toggle:enabled').waitFor();
   const greeting = page.locator('#greeting');
-  for (const [hours, phrase] of [[0,'凌晨好'], [1,'早上好'], [4,'上午好'], [2,'中午好'],
-    [2,'下午好'], [5,'晚上好'], [6,'凌晨好']]) {
-    if (hours) await page.clock.fastForward(hours * 3600000);
-    assert.equal(await greeting.innerText(), phrase + '，小林');
-  }
-  const input = page.locator('#prompt');
+  assert.equal(await greeting.innerText(), '今天想聊点什么？');
+  // 语音输入功能已移除，输入框不再提供麦克风按钮。
+  assert.equal(await page.locator('#voice-input').count(), 0);
+  assert.equal(await page.locator('#voice-bar').count(), 0);
   const send = page.locator('#send');
   for (const width of [320, 375, 760, 1024]) {
     await page.setViewportSize({width, height: 700});
     const effort = await page.locator('#effort-toggle').boundingBox();
-    const mic = await voice.boundingBox();
     const arrow = await send.boundingBox();
-    assert.ok(effort.x + effort.width <= mic.x && mic.x + mic.width <= arrow.x && arrow.x + arrow.width <= width);
+    assert.ok(effort.x + effort.width <= arrow.x && arrow.x + arrow.width <= width);
   }
-  await input.fill('请问玉米怎么种？');
-  await input.evaluate(el => el.setSelectionRange(2, 4));
-  await voice.click();
-  assert.ok(await page.locator('#voice-bar').isVisible());
-  assert.equal(await page.evaluate(() => window.dictation.lang), 'zh-CN');
-  assert.equal(await voice.getAttribute('aria-pressed'), 'true');
-  assert.ok(await send.isDisabled());
-  assert.ok(await input.evaluate(el => el.readOnly));
-  await page.evaluate(() => window.dictation.result('夏天'));
-  await page.evaluate(() => window.dictation.result('夏季', '大豆'));
-  assert.equal(await input.inputValue(), '请问夏季大豆怎么种？');
-  await voice.click();
-  assert.ok(await page.evaluate(() => window.dictation.stopped));
-  await page.evaluate(() => {
-    window.dictation.result('夏季', '黄豆');
-    window.dictation.onend();
-  });
-  const draft = '请问夏季黄豆怎么种？';
-  assert.equal(await input.inputValue(), draft);
-  assert.ok(await send.isEnabled());
-  assert.ok(await input.isEditable());
-  assert.ok(await page.locator('#voice-bar').isHidden());
-  for (const method of ['escape', 'cancel', 'new', 'library']) {
-    await voice.click();
-    await page.evaluate(() => window.dictation.result('待取消'));
-    if (method === 'escape') await page.keyboard.press('Escape');
-    if (method === 'cancel') await page.locator('#voice-cancel').click();
-    if (method === 'library') {
-      await page.locator('#library-open').click();
-      await page.locator('#library-close').click();
-    }
-    if (method === 'new') {
-      await page.locator('#new').click();
-      await page.locator('#history .thread').first().waitFor();
-    }
-    assert.ok(await page.evaluate(() => window.dictation.aborted));
-    await page.evaluate(() => window.dictation.result('迟到的识别结果'));
-    assert.equal(await input.inputValue(), draft);
-  }
-  for (const [error, message] of [['not-allowed', /麦克风权限/], ['network', /网络/], ['no-speech', /没有听清/]]) {
-    await voice.click();
-    await page.evaluate(error => window.dictation.onerror({error}), error);
-    assert.match(await page.locator('#toast').innerText(), message);
-    assert.equal(await input.inputValue(), draft);
-    assert.ok(await input.isEditable());
-  }
-  await voice.click();
-  await voice.click();
-  await page.clock.fastForward(5100);
-  assert.ok(await input.isEditable());
-  assert.equal(await input.inputValue(), draft);
-  await page.evaluate(() => { window.webkitSpeechRecognition = undefined; });
-  await voice.click();
-  assert.match(await page.locator('#toast').innerText(), /不支持语音识别/);
-  assert.equal(await input.inputValue(), draft);
   assert.deepEqual(errors, []);
   await page.close();
 }
@@ -127,7 +50,7 @@ async function checkWelcomeAndVoice(browser, url) {
 async function checkCodeBlocks(page, fallback) {
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.locator('#new:visible, #new-mobile:visible').first().click();
-  await page.locator('#starter-topics button').first().waitFor();
+  await page.locator('#greeting').waitFor();
   const samples = [
     ['golang', 'Go', 'package main\nimport "fmt"\n// 输出结果\nfunc main() {\n    nums := []int{5, 3, 1}\n    fmt.Println(nums, false)\n}'],
     ['py', 'Python', 'print("中文 <tag> & English", 42)'],
@@ -175,12 +98,12 @@ async function checkExit(browser, host, lanUrl, errors) {
   const other = await browser.newPage();
   async function connect(page) {
     page.setDefaultTimeout(7000);
-    page.on('pageerror', error => errors.push(error.message));
+    page.on('pageerror', error => errors.push(error.stack || error.message));
     // Exercise browsers that do not allow a script to close a user-opened tab.
     await page.addInitScript(() => { window.close = () => {}; });
     const index = page.waitForResponse(r => r.url().endsWith('/api/index'));
     await page.goto(lanUrl);
-    await page.locator('#model-toggle:enabled').waitFor();
+    await page.locator('#effort-toggle:enabled').waitFor();
     return (await index).json();
   }
   const first = await connect(guest);
@@ -190,10 +113,13 @@ async function checkExit(browser, host, lanUrl, errors) {
   assert.notEqual(first.page, second.page);
   assert.notEqual(first.user_no, third.user_no);
   const prompt = guest.locator('#prompt');
-  await prompt.fill('/help');
-  await prompt.press('Enter');
-  const help = await guest.locator('#edit[open] #edit-text').innerText();
-  assert.ok(help.includes('仅退出当前标签页') && help.includes(first.user_no) && !help.includes(third.user_no));
+  await prompt.fill('/');
+  await guest.getByText('仅退出当前标签页').waitFor();
+  assert.equal(await guest.locator('#completions').getByText('/help').count(), 0);
+  await guest.keyboard.press('Escape');
+  await guest.locator('#tools-toggle').click();
+  const mode = await guest.locator('#tools-mode').innerText();
+  assert.ok(mode.includes(first.user_no) && !mode.includes(third.user_no));
   await guest.keyboard.press('Escape');
   const leaving = guest.waitForRequest(r => r.url().endsWith('/api/leave'));
   guest.on('request', r => { if (r.url().endsWith('/api/quit')) errors.push('局域网页面请求关服'); });
@@ -201,6 +127,7 @@ async function checkExit(browser, host, lanUrl, errors) {
   await prompt.press('Enter');
   assert.equal((await leaving).postDataJSON().page, first.page);
   assert.match(await guest.locator('#closed').innerText(), /已退出当前页面/);
+  assert.equal(await guest.title(), 'SoyBuddy · 已退出');
   assert.equal(await guest.evaluate(() => sessionStorage.getItem('soyagent02.access')), null);
   await guest.setViewportSize({width: 375, height: 812});
   await guest.keyboard.press('Escape');
@@ -214,72 +141,77 @@ async function checkExit(browser, host, lanUrl, errors) {
   await host.locator('#send').click();
   for (const page of [host, sibling, other]) {
     assert.match(await page.locator('#closed').innerText(), /服务已关闭/);
+    assert.equal(await page.title(), 'SoyBuddy · 已关闭');
   }
   assert.match(await guest.locator('#closed').innerText(), /已退出当前页面/);
-}
-
-async function checkModelViewer(page) {
-  const model = page.locator('.generated-model model-viewer');
-  await model.scrollIntoViewIfNeeded();
-  await page.locator('.model-controls').waitFor();
-  assert.ok(await model.evaluate(m => m.loaded && m.getDimensions().y > 0));
-  const orbit = await model.evaluate(m => ({theta: m.getCameraOrbit().theta, radius: m.getCameraOrbit().radius}));
-  const box = await model.boundingBox();
-  const x = box.x + box.width / 2, y = box.y + box.height / 2;
-  await page.mouse.move(x, y);
-  await page.mouse.down();
-  await page.mouse.move(x + 60, y + 25, {steps: 6});
-  await page.mouse.up();
-  await page.waitForFunction(({theta}) =>
-    Math.abs(document.querySelector('model-viewer').getCameraOrbit().theta - theta) > 0.1, orbit);
-  await page.getByLabel('放大模型').click();
-  await page.waitForFunction(({radius}) =>
-    document.querySelector('model-viewer').getCameraOrbit().radius < radius - 0.01, orbit);
-  await page.getByLabel('重置视角').click();
-  await page.waitForFunction(({theta, radius}) => {
-    const camera = document.querySelector('model-viewer').getCameraOrbit();
-    return Math.abs(camera.theta - theta) < 0.01 && Math.abs(camera.radius - radius) < 0.01;
-  }, orbit);
-  if (await page.evaluate(() => document.fullscreenEnabled)) {
-    await page.getByLabel('全屏查看模型').click();
-    await page.locator('.model-stage:fullscreen').waitFor();
-    await page.getByLabel('退出全屏').click();
-    await page.waitForFunction(() => !document.fullscreenElement);
-  }
 }
 
 async function checkLibrary(page) {
   const library = page.locator('#library');
   const cards = library.locator('.library-card');
   const preview = library.locator('#library-preview');
+  async function checkAspect(locator, ratio) {
+    const box = await locator.boundingBox();
+    assert.ok(Math.abs(box.width - box.height * ratio) < 1, JSON.stringify({box, ratio}));
+  }
+  async function coverAspect(card) {
+    const cover = card.locator('.library-cover');
+    const ratio = await cover.locator('img, video').evaluate(async media => {
+      if (media.tagName === 'IMG') {
+        await media.decode();
+        return media.naturalWidth / media.naturalHeight;
+      }
+      if (!media.videoWidth) await new Promise(resolve => media.addEventListener('loadedmetadata', resolve, {once: true}));
+      return media.videoWidth / media.videoHeight;
+    });
+    await checkAspect(cover, ratio);
+    return ratio;
+  }
   await page.getByRole('button', {name: '打开侧栏'}).click();
   await page.locator('#library-open').click();
   await cards.nth(2).waitFor();
   assert.deepEqual(await cards.evaluateAll(nodes => nodes.map(node => node.dataset.kind)),
-    ['model', 'video', 'image']);
+    ['image', 'video', 'image']);
+  assert.equal(await library.locator('[data-kind=model]').count(), 0);
   assert.ok(await library.evaluate(el => el.scrollWidth <= el.clientWidth && el.clientWidth <= innerWidth));
+  const accentText = await page.locator('#effort-value').evaluate(el => getComputedStyle(el).color);
+  const activeFilter = library.locator('#library-filters [aria-pressed="true"]');
+  assert.equal(await library.locator('#library-count').evaluate(el => getComputedStyle(el).color), accentText);
+  assert.equal(await activeFilter.evaluate(el => getComputedStyle(el).color), accentText);
   const search = library.getByLabel('搜索资料');
+  await coverAspect(cards.first());
+  await coverAspect(cards.nth(1));
+  await coverAspect(cards.nth(2));
+  // 两列高度不同时，第三张应紧跟较短的列。
+  await page.waitForFunction(() => {
+    const [a, b, c] = [...document.querySelectorAll('.library-card')].map(card => card.getBoundingClientRect());
+    const gap = c.top - Math.min(a.bottom, b.bottom);
+    return a.top === b.top && a.left !== b.left && gap >= 12 && gap < 16;
+  });
+  await page.setViewportSize({width: 1360, height: 720});
   await search.fill('水彩');
+  assert.ok(await library.locator('.library-search').evaluate(el =>
+    getComputedStyle(el).borderTopColor === getComputedStyle(document.documentElement).accentColor));
   assert.equal(await cards.count(), 1);
+  const imageRatio = await coverAspect(cards.first());
   await cards.first().click();
+  await preview.locator('img').evaluate(img => img.decode());
+  await checkAspect(preview.locator('img'), imageRatio);
   await preview.locator('img').click();
   await page.locator('#image-viewer[open] img').evaluate(img => img.decode());
   await page.keyboard.press('Escape');
   await page.locator('#library-back').click();
-  await search.fill('tripo');
-  await cards.first().click();
-  await preview.locator('.model-controls').waitFor();
-  assert.ok(await preview.locator('model-viewer').evaluate(m => m.loaded && m.getDimensions().y > 0));
-  const [download] = await Promise.all([page.waitForEvent('download'), preview.locator('a[download]').click()]);
-  assert.equal(await download.failure(), null);
-  assert.ok(download.suggestedFilename().endsWith('.glb'));
-  await page.keyboard.press('Escape');
   await search.fill('');
   await library.locator('#library-filters [data-kind="video"]').click();
+  assert.equal(await activeFilter.evaluate(el => getComputedStyle(el).color), accentText);
   assert.equal(await cards.count(), 1);
+  const videoRatio = await coverAspect(cards.first());
   await cards.first().click();
   await preview.locator('video').evaluate(v => v.play());
   await page.waitForFunction(() => document.querySelector('#library-preview video').currentTime > 0);
+  await checkAspect(preview.locator('video'), videoRatio);
+  await page.setViewportSize({width: 320, height: 640});
+  await checkAspect(preview.locator('video'), videoRatio);
   await page.locator('#library-remove').click();
   await page.locator('#library-cancel').click();
   await page.locator('#library-remove').click();
@@ -289,79 +221,93 @@ async function checkLibrary(page) {
   await page.locator('#sidebar-toggle:focus').waitFor();
   await page.setViewportSize({width: 1360, height: 920});
   await page.locator('#library-open').click();
-  await cards.nth(1).waitFor();
+  await cards.nth(0).waitFor();
   assert.equal(await cards.count(), 2);
   await page.locator('#library-close').click();
   await page.setViewportSize({width: 320, height: 640});
 }
 
-async function choose3D(page) {
-  const dialog = page.locator('#media-dialog[open]');
-  const confirm = dialog.locator('#media-confirm');
-  const choose = (group, name) => dialog.locator('#media-' + group + ' label').filter({hasText: name}).click();
-  await dialog.locator('#media-3d').waitFor();
-  assert.ok(await dialog.locator('#media-back').isHidden());
-  assert.ok(await confirm.isDisabled());
-  await choose('texture', '4K');
-  assert.ok(await confirm.isDisabled());
-  for (const [geometry, base] of [['标准', 70], ['Ultra', 210]]) {
-    await choose('geometry', geometry);
-    for (const [texture, extra] of [['无贴图', 0], ['2K', 70], ['4K', 140], ['8K', 210]]) {
-      await choose('texture', texture);
-      const total = '¥' + ((base + extra) / 100).toFixed(2);
-      assert.equal(await dialog.locator('#media-total').innerText(), total);
-      assert.equal(await confirm.innerText(), '确认生成 · ' + total);
-    }
-  }
-  await page.keyboard.press('Escape');
-  await page.locator('#media-resume').click();
-  assert.equal(await confirm.innerText(), '确认生成 · ¥4.20');
-  assert.ok(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth));
-  const submitted = page.waitForRequest(r => r.url().endsWith('/api/control'));
-  await confirm.click();
-  assert.equal((await submitted).postDataJSON().answer, 'Ultra · 8K 贴图');
-}
+async function checkQuestionQueue(browser, url) {
+  const page = await browser.newPage({viewport: {width: 1150, height: 860}, locale: 'zh-CN', reducedMotion: 'reduce'});
+  page.setDefaultTimeout(7000);
+  const input = page.locator('#prompt'), rows = page.locator('.queued-question');
+  const send = async text => { await input.fill(text); await input.press('Enter'); };
+  try {
+    await page.goto(url);
+    await page.locator('#effort-toggle:enabled').waitFor();
+    await send('请整理试验进展');
+    await page.locator('#stop:enabled').waitFor();
+    assert.equal((await page.locator('#form').boundingBox()).height, 46);
+    await input.fill('第一行\n第二行\n第三行');
+    assert.ok((await page.locator('#form').boundingBox()).height > 80);
+    await input.fill('');
+    assert.equal((await page.locator('#form').boundingBox()).height, 46);
+    await page.locator('#more-toggle').click();
+    await page.getByRole('button', {name:'暂停输出'}).click();
+    await page.locator('#pause.resume').waitFor({state:'attached'});
+    await page.locator('#more-toggle').click();
+    await page.getByRole('button', {name:'继续输出'}).click();
+    await page.locator('#pause:not(.resume)').waitFor({state:'attached'});
+    await input.fill('追加问题甲');
+    assert.equal(await page.locator('#send').getAttribute('aria-label'), '排队发送');
+    await input.press('Enter');
+    await rows.first().waitFor();
+    await page.waitForFunction(() => !document.querySelector('#prompt').value);
+    await input.fill('追加问题乙');
+    await page.locator('#send').click();
+    await rows.nth(1).waitFor();
+    assert.deepEqual(await rows.locator('.queued-text').allTextContents(), ['追加问题甲', '追加问题乙']);
+    await rows.last().locator('.queue-dequeue').click();
+    await rows.nth(1).waitFor({state:'detached'});
+    await page.setViewportSize({width: 320, height: 680});
+    await input.fill('追加问题丙');
+    assert.ok(await page.locator('#form').evaluate(n => n.scrollWidth <= n.clientWidth + 1));
+    await page.locator('#more-toggle').click();
+    await page.locator('#interrupt').click();
+    await page.getByText('已回答甲', {exact:true}).waitFor();
+    assert.deepEqual(await page.locator('.assistant .markdown').allTextContents().then(xs => xs.slice(-2).map(x => x.trim())),
+      ['已回答丙', '已回答甲']);
+    assert.equal(await rows.count(), 0);
+    await send('请整理试验进展');
+    await page.locator('#stop:enabled').waitFor();
+    await send('追加问题丁');
+    await rows.first().waitFor();
+    await page.reload();
+    await rows.first().locator('.queue-promote').click();
+    await page.getByText('已回答丁', {exact:true}).waitFor();
+    assert.equal(await rows.count(), 0);
 
-async function chooseScale(page, label, price, seconds, model) {
-  const panel = page.locator('#clarify.paid');
-  await panel.waitFor();
-  if (model) {
-    const models = page.locator('#media-dialog[open] #media-models');
-    await models.waitFor();
-    assert.equal(await models.locator('button').count(), 2);
-    assert.ok(await panel.locator('#media-confirm').isHidden());
-    await models.locator('button').filter({hasText: model}).click();
-    if (model === 'qwen-image-3.0-pro') {
-      await panel.locator('#media-ratio').selectOption('9:16');
-      await panel.locator('#media-enhance').selectOption('off');
-      assert.match(await panel.locator('.clarify-list').innerText(), /1440 × 2560/);
-    } else if (model === 'HappyWan') {
-      await panel.locator('#media-audio').selectOption('off');
-      await panel.locator('#media-ratio').selectOption('adaptive');
-    } else if (seconds) {
-      assert.ok(await panel.locator('#media-fixed').isVisible());
-      assert.equal(await panel.locator('#media-seconds').getAttribute('min'), '3');
-    }
+    // Lose the stream after the start event and fail one snapshot. Recovery
+    // must continue the same question, including its pending clarification.
+    let submissions = 0, polls = 0;
+    page.on('request', req => { if (req.url().endsWith('/chat')) submissions++; });
+    await page.route('**/api/open', route => {
+      if (route.request().postDataJSON().message && ++polls === 1) return route.abort();
+      return route.continue();
+    });
+    await page.evaluate(() => {
+      const original = window.fetch;
+      window.fetch = async (...args) => {
+        const response = await original(...args);
+        if (args[0] !== '/chat') return response;
+        window.fetch = original;
+        const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+        let first = '';
+        while (!first.includes('\n')) first += (await reader.read()).value;
+        await reader.cancel();
+        return new Response(first.split('\n')[0] + '\n{"typ');
+      };
+    });
+    await send('只追问');
+    await page.locator('#clarify:not([inert])').waitFor();
+    await send('成本');
+    await page.getByText('收到，我会先比较成本。', {exact:true}).waitFor();
+    assert.equal(submissions, 1);
+    assert.ok(polls >= 2);
+    assert.equal(await page.locator('.assistant').last().locator('.problem-box').count(), 0);
+  } finally {
+    await page.close();
   }
-  const button = panel.locator('#media-confirm');
-  assert.ok(await button.isDisabled());
-  await panel.locator('.clarify-list button').filter({hasText: label}).click();
-  if (seconds) {
-    const time = panel.locator('#media-seconds');
-    assert.equal(await time.inputValue(), '5');
-    await time.fill('46');
-    assert.ok(await button.isDisabled());
-    await time.fill(seconds);
-  }
-  assert.equal(await button.innerText(), '确认生成 · ¥' + price);
-  if (model === 'HappyWan') {
-    await page.keyboard.press('Escape');
-    await page.locator('#media-resume').click();
-    assert.equal(await panel.locator('#media-audio').inputValue(), 'off');
-    assert.equal(await button.innerText(), '确认生成 · ¥' + price);
-  }
-  assert.ok(await panel.evaluate(node => node.scrollWidth <= node.clientWidth));
-  await button.click();
 }
 
 async function run() {
@@ -378,11 +324,12 @@ async function run() {
     assert.ok(lanUrl?.startsWith('http://127.0.0.1:') && url !== lanUrl);
     browser = await chromium.launch(process.env.CHROME_PATH ?
       { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' });
-    await checkWelcomeAndVoice(browser, lanUrl);
+    await checkWelcome(browser, lanUrl);
+    await checkQuestionQueue(browser, lanUrl);
     const page = await browser.newPage({ viewport: { width: 1360, height: 920 }, locale: 'zh-CN', reducedMotion: 'reduce' });
     const errors = [];
     page.setDefaultTimeout(7000);
-    page.on('pageerror', error => errors.push(error.message));
+    page.on('pageerror', error => errors.push(error.stack || error.message));
     await page.route(/^https:|\/api\/openui-|\/openui[.-]/, route => {
       errors.push(route.request().url());
       return route.abort();
@@ -390,7 +337,7 @@ async function run() {
     // A preference saved by the removed composer switch must not silently disable Exa.
     await page.addInitScript(() => localStorage.setItem('soyagent02.web', 'off'));
     await page.goto(url);
-    await page.locator('#model-toggle:enabled').waitFor();
+    await page.locator('#effort-toggle:enabled').waitFor();
     await checkFonts(page);
     const tools = page.locator('#tools-toggle');
     const toolbox = page.locator('#toolbox');
@@ -402,7 +349,8 @@ async function run() {
     const grip = page.getByRole('separator', { name: '调整侧栏宽度' });
     assert.equal(await sidebar.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(244, 243, 238)');
     assert.equal(await sidebar.locator('.brand img, .brand canvas').count(), 0);
-    assert.equal(await sidebar.locator('.brand .home-link').innerText(), 'Soybean agent');
+    assert.equal(await sidebar.locator('.brand .home-link').innerText(), 'SoyBuddy');
+    assert.equal(await page.title(), 'SoyBuddy');
     assert.ok(await sidebar.locator('#library-open [data-icon="library"] svg').isVisible());
     assert.ok(await sidebar.locator('#new, #library-open').evaluateAll(buttons =>
       buttons.every(button => getComputedStyle(button.querySelector('svg')).stroke === getComputedStyle(button).color)));
@@ -428,112 +376,78 @@ async function run() {
       assert.equal((await sidebar.boundingBox()).width, expected);
       assert.equal(await grip.getAttribute('aria-valuenow'), String(expected));
       assert.equal((await page.locator('main').boundingBox()).x, page.viewportSize().width > 760 ? expected : 0);
-      assert.ok(await toolbox.isVisible());
-      const toggle = await tools.boundingBox(), panel = await toolbox.boundingBox();
-      assert.equal(panel.x, toggle.x);
-      assert.ok(panel.x + panel.width <= page.viewportSize().width);
-      assert.ok(await toolbox.locator('.tools-head, .tools-scroll, li, code').evaluateAll(
-        nodes => nodes.every(el => el.scrollWidth <= el.clientWidth + 1)));
       await page.mouse.up();
       assert.equal(await page.locator('.resizing-sidebar').count(), 0);
     }
     async function checkToolboxLayout() {
       const panel = await toolbox.boundingBox();
-      const toggle = await tools.boundingBox();
-      const { width, height } = page.viewportSize();
-      assert.ok(panel.x >= 0 && panel.x + panel.width <= width && panel.y >= 0 && panel.y + panel.height < height);
-      assert.ok(Math.abs(panel.x - toggle.x) < 1, '工具面板应与侧栏底部按钮左对齐');
-      assert.ok(panel.y + panel.height <= toggle.y);
-      assert.ok(await toolbox.locator('.tools-head, .tools-scroll').evaluateAll(
-        nodes => nodes.every(el => el.scrollWidth <= el.clientWidth)),
-        '工具面板内容不应横向溢出');
-      const flyout = await detail.boundingBox();
-      if (!flyout) return;
-      assert.ok(flyout.x >= 0 && flyout.y >= 0 && flyout.x + flyout.width <= width);
-      assert.ok(Math.abs(panel.y + panel.height - flyout.y - flyout.height) < 1);
-      if (width > 630) {
-        assert.ok(Math.abs(flyout.x - panel.x - panel.width) < 1, '详情紧邻一级菜单右侧');
-        assert.ok(await toolbox.locator('.tools-menu').isVisible());
-      } else {
-        assert.ok(await toolbox.locator('.tools-menu').isHidden());
-        assert.equal(flyout.x, panel.x);
-        assert.ok(await page.locator('#tools-back').isVisible());
-      }
-      const wrapped = await detail.locator('li').evaluateAll(rows =>
-        rows.filter(row => {
-          const [label, code] = row.children;
-          const left = label.getBoundingClientRect(), right = code.getBoundingClientRect();
-          return left.right > right.left || left.bottom <= right.top ||
-            [label, code].some(el => el.clientHeight > Math.ceil(parseFloat(getComputedStyle(el).lineHeight)) ||
-              el.scrollWidth > el.clientWidth);
-        }).map(row => row.textContent));
-      assert.deepEqual(wrapped, [], '工具名称和英文标识应在同一行完整显示');
+      const {width, height} = page.viewportSize();
+      assert.ok(Math.abs(panel.x * 2 + panel.width - width) < 2);
+      assert.ok(Math.abs(panel.y * 2 + panel.height - height) < 2);
+      assert.ok(await toolbox.locator('.tools-head, .tools-scroll, li, select, code').evaluateAll(
+        nodes => nodes.every(el => el.scrollWidth <= el.clientWidth + 1)));
+      assert.equal(await toolbox.evaluate(el => el.matches(':modal')), true);
+      assert.equal(await toolbox.locator('.tools-menu').isVisible(), width > 630);
+      assert.equal(await page.locator('#tools-back').isVisible(), width <= 630);
     }
-    assert.equal(await page.locator('#tools-count').textContent(), '5 个工具 · 3 个 MCP');
-    assert.equal(await tools.getAttribute('aria-label'), '工具与 MCP，5 个自定义工具，3 个 MCP 服务');
-    assert.equal(await page.getByText('保存在服务端').count(), 0);
-    assert.ok(await tools.evaluate(el => el.scrollWidth <= el.clientWidth));
-    await page.emulateMedia({ reducedMotion: 'no-preference' });
-    await tools.click();
-    await mcp.getByText('待授权', {exact: true}).waitFor();
-    for (const node of [tools, toolbox]) {
-      assert.ok(await node.evaluate(el => {
-        const style = getComputedStyle(el);
-        return style.animationName === 'none' && style.transform === 'none' && !style.transitionProperty.includes('transform');
-      }));
-    }
-    await page.emulateMedia({ reducedMotion: 'reduce' });
-    assert.equal(await tools.getAttribute('aria-expanded'), 'true');
-    assert.deepEqual(await mcp.locator('.tool-name').allTextContents(), ['Exa', '高德地图', 'Notion']);
-    assert.deepEqual(await mcp.locator('.tool-count').allTextContents(), ['2', '5', '4']);
-    assert.equal(await custom.locator('.tool-count').innerText(), '5');
-    assert.equal(await custom.locator('.tool-status').innerText(), '可用');
-    assert.equal(await operations.locator('.tool-count').count(), 0);
-    assert.equal(await operations.locator('.tool-status').innerText(), '只读');
-    await custom.click();
-    assert.deepEqual(await detail.locator('li:visible code').allTextContents(),
-      ['get_current_time', 'generate_image', 'generate_video', 'generate_3d', 'convert_live_photo']);
-    assert.deepEqual(await detail.locator('li:visible span').allTextContents(),
-      ['查询时间', '文生图', '文生视频', '文生3D', '实况照片转换']);
-    await operations.click();
-    assert.deepEqual(await detail.locator('li:visible code').allTextContents(),
-      ['ls', 'read', 'find', 'grep', 'write', 'edit', 'bash']);
-    assert.equal(await detail.getByText(/查询天气|计算/).count(), 0);
-    assert.equal(await custom.getAttribute('aria-expanded'), 'false');
-    assert.equal(await operations.getAttribute('aria-expanded'), 'true');
-    assert.match(await detail.locator('.tool-hint').innerText(), /Full Access/);
-    assert.deepEqual(await detail.locator('.restricted code').allTextContents(), ['write', 'edit', 'bash']);
-    await mcp.getByText('高德地图').hover();
-    await detail.getByText('maps_geo', {exact:true}).waitFor();
-    await detail.hover();
-    assert.equal(await detail.locator('#tools-title').innerText(), '高德地图');
-    assert.equal(await detail.locator('li:visible').count(), 5);
-    assert.ok(await detail.getByText('maps_weather', {exact: true}).isVisible());
-    assert.equal(await detail.getByText('maps_geo', {exact:true}).count(), 1);
-    await checkToolboxLayout();
-    await mcp.getByText('Exa', {exact: true}).click();
-    assert.equal(await detail.locator('li').count(), 2);
-    await mcp.getByText('Notion', {exact: true}).click();
-    assert.equal(await toolbox.locator('.tool-group[aria-expanded="true"]').count(), 1);
-    assert.equal(await detail.locator('li').count(), 4);
-    await checkToolboxLayout();
-    assert.equal((await sidebar.boundingBox()).width, 272);
+    const tab = name => toolbox.locator('[data-tab=' + name + ']').click();
+    assert.equal(await tools.innerText(), '插件');
+    assert.equal(await tools.evaluate(el => el.previousElementSibling.id), 'library-open');
+    assert.equal(await page.locator('#tools-count, .sidebar-footer').count(), 0);
+    assert.ok(await tools.locator('[data-icon=plug] svg').isVisible());
+    const welcomeBox = await page.locator('.composer').boundingBox();
+    assert.equal(welcomeBox.width, 658);
+    assert.equal(welcomeBox.height, 104);
+    assert.equal((await sidebar.boundingBox()).width, 232);
     await dragSidebar(-120, 224);
     await dragSidebar(280, 420);
-    assert.equal(await detail.locator('li').count(), 4);
-    await checkToolboxLayout();
     await grip.press('ArrowLeft');
     assert.equal((await sidebar.boundingBox()).width, 412);
     await page.setViewportSize({width: 800, height: 800});
     await page.waitForFunction(() => document.querySelector('#sidebar').offsetWidth === 350);
-    await checkToolboxLayout();
     await page.setViewportSize({width: 1360, height: 920});
     await page.waitForFunction(() => document.querySelector('#sidebar').offsetWidth === 412);
+    await tools.click();
+    await mcp.getByText('待授权', {exact: true}).waitFor();
+    await checkToolboxLayout();
+    assert.equal(await tools.getAttribute('aria-expanded'), 'true');
+    assert.equal(await page.locator('#tools-mode').innerText(), '问答模式');
+    assert.deepEqual(await toolbox.locator('[data-tab]').evaluateAll(nodes => nodes.map(n => n.firstChild.data)), ['MCP','Skills','Tools']);
+    assert.deepEqual(await mcp.locator('.tool-name').allTextContents(), ['Exa', 'Notion']);
+    assert.deepEqual(await mcp.locator('.tool-count').allTextContents(), ['2', '4']);
+    await mcp.getByText('Notion', {exact: true}).click();
+    await detail.getByRole('button', {name: '授权 Notion'}).waitFor();
+    assert.equal(await detail.locator('li').count(), 4);
     const refreshed = page.waitForResponse(response => response.url().endsWith('/api/mcp'));
     await page.locator('#tools-refresh').click();
     assert.equal((await refreshed).status(), 200);
-    await page.locator('#tools-close').click();
-    assert.equal(await tools.getAttribute('aria-expanded'), 'false');
+    await tab('local');
+    assert.equal(await custom.locator('.tool-count').innerText(), '4');
+    assert.equal(await custom.locator('.tool-status').innerText(), '可用');
+    assert.equal(await operations.locator('.tool-status').innerText(), '只读');
+    assert.deepEqual(await detail.locator('li:visible code').allTextContents(),
+      ['generate_image', 'generate_video', 'show_table', 'convert_live_photo']);
+    assert.equal(await page.inputValue('#preset-image'), '4K');
+    assert.equal(await page.inputValue('#preset-video'), '480P');
+    assert.equal(await page.inputValue('#preset-duration'), '5');
+    assert.match(await detail.locator('output').innerText(), /¥2[.]00/);
+    await page.selectOption('#preset-duration','10');
+    await page.selectOption('#preset-video','1080P');
+    assert.match(await detail.locator('output').innerText(), /¥15[.]00/);
+    await operations.click();
+    assert.deepEqual(await detail.locator('li:visible code').allTextContents(),
+      ['ls', 'read', 'find', 'grep', 'write', 'edit', 'bash', 'codemode']);
+    assert.equal(await detail.getByText(/查询天气|计算/).count(), 0);
+    assert.equal(await custom.getAttribute('aria-expanded'), 'false');
+    assert.match(await detail.locator('.tool-hint').innerText(), /完全控制/);
+    assert.deepEqual(await detail.locator('.restricted code').allTextContents(), ['write', 'edit', 'bash']);
+    await tab('skills');
+    await toolbox.getByText('科学插图设计', {exact: true}).first().click();
+    await detail.getByText(/比例尺/).waitFor();
+    await detail.getByText('使用此技能').click();
+    assert.equal(await page.inputValue('#prompt'), '$visual-brief ');
+    await page.fill('#prompt','');
+    await page.locator('#tools-toggle[aria-expanded="false"]').waitFor();
     await toggleSidebar(false);
     assert.ok(await grip.isHidden());
     await toggleSidebar(true);
@@ -542,7 +456,14 @@ async function run() {
     await page.locator('#tools-toggle:enabled').waitFor();
     assert.equal((await sidebar.boundingBox()).width, 412);
     await grip.dblclick();
-    assert.equal((await sidebar.boundingBox()).width, 272);
+    assert.equal((await sidebar.boundingBox()).width, 232);
+    await page.click('#more-toggle');
+    await page.click('#media-settings');
+    assert.equal(await page.inputValue('#preset-duration'), '10');
+    assert.equal(await page.inputValue('#preset-video'), '1080P');
+    await page.selectOption('#preset-duration','5');
+    await page.selectOption('#preset-video','480P');
+    await page.click('#tools-close');
     assert.equal(await page.locator('#web-toggle, #form [data-icon="globe"]').count(), 0);
     await tools.click();
     const exa = mcp.locator('.tool-group').filter({hasText: 'Exa'});
@@ -550,12 +471,7 @@ async function run() {
     await exa.press('ArrowRight');
     assert.deepEqual(await detail.locator('li:visible code').allTextContents(), ['web_search_exa', 'web_fetch_exa']);
     await page.keyboard.press('ArrowLeft');
-    assert.ok(await detail.isHidden());
     assert.ok(await exa.evaluate(el => document.activeElement === el));
-    await exa.press('Enter');
-    await page.keyboard.press('Escape');
-    assert.ok(await detail.isHidden());
-    assert.ok(await toolbox.isVisible());
     await page.keyboard.press('Escape');
     assert.equal(await toolbox.isVisible(), false);
     async function runCommand(value) {
@@ -564,14 +480,18 @@ async function run() {
     }
     await runCommand('/mode full');
     await runCommand('/tools');
+    assert.match(await page.locator('#toast').innerText(), /未知命令/);
+    assert.equal(await toolbox.isVisible(), false);
+    await page.locator('#prompt').fill('');
+    await tools.click();
     await toolbox.waitFor();
-    assert.equal(await page.locator('#tools-mode').innerText(), 'Full Access');
-    assert.equal(await page.locator('#tools-count').textContent(), '5 个工具 · 3 个 MCP');
-    assert.equal(await operations.locator('.tool-status').innerText(), '完全访问');
+    assert.equal(await page.locator('#tools-mode').innerText(), '完全控制');
+    await tab('local');
+    assert.equal(await operations.locator('.tool-status').innerText(), '完全控制');
     await operations.click();
     await checkToolboxLayout();
     assert.equal(await toolbox.locator('.restricted').count(), 0);
-    await page.locator('#prompt').click();
+    await page.click('#tools-close');
     assert.equal(await toolbox.isVisible(), false);
     await runCommand('/mode qa');
     await page.setViewportSize({ width: 320, height: 568 });
@@ -579,12 +499,15 @@ async function run() {
     await toggleSidebar(false);
     await toggleSidebar(true);
     await tools.click();
+    assert.ok(await sidebar.isHidden());
+    await tab('local');
     await operations.click();
     await checkToolboxLayout();
     await page.locator('#tools-back').click();
     await custom.click();
     await page.keyboard.press('Escape');
-    await mcp.getByText('高德地图').click();
+    await tab('mcp');
+    await mcp.getByText('Exa').click();
     await checkToolboxLayout();
     await page.setViewportSize({ width: 660, height: 350 });
     await page.locator('#tools-back').waitFor({state: 'hidden'});
@@ -592,23 +515,22 @@ async function run() {
     await page.setViewportSize({ width: 320, height: 568 });
     await page.locator('#tools-back').waitFor();
     await checkToolboxLayout();
-    await dragSidebar(-40, 232);
-    await dragSidebar(80, 288);
-    await grip.press('Enter');
-    assert.equal((await sidebar.boundingBox()).width, 272);
     await page.keyboard.press('Escape');
     assert.ok(await detail.isHidden());
     assert.ok(await toolbox.isVisible());
     await page.keyboard.press('Escape');
-    assert.ok(await tools.isVisible());
+    assert.equal(await tools.isVisible(), false);
+    await toggleSidebar(true);
+    await dragSidebar(-40, 224);
+    await dragSidebar(80, 288);
+    await grip.press('Enter');
+    assert.equal((await sidebar.boundingBox()).width, 232);
     await page.keyboard.press('Escape');
     assert.equal(await tools.isVisible(), false);
     await page.setViewportSize({ width: 1360, height: 920 });
     const model = page.locator('#model'), effort = page.locator('#effort');
-    const modelToggle = page.locator('#model-toggle'), menu = page.locator('#model-panel button');
-    const names = ['Qwen4-35B-A3B', 'DeepSeek-V4.1-Flash'];
-    assert.deepEqual(await menu.allTextContents(), names);
-    assert.equal(await model.textContent(), names[0]);
+    assert.equal(await page.locator('#model-toggle, #model-panel').count(), 0);
+    assert.equal(await model.textContent(), 'DeepSeek-V4.1-Flash');
     assert.equal(await page.locator('#effort-value').textContent(), 'High');
     async function checkEfforts(levels) {
       await page.locator('#effort-toggle').click();
@@ -621,27 +543,23 @@ async function run() {
       await effort.press('Enter');
       assert.equal(await page.locator('#effort-value').textContent(), levels.at(-1));
     }
-    await checkEfforts(['Off', 'Low', 'High', 'XHigh']);
-    await modelToggle.click();
-    await menu.nth(1).click();
-    assert.equal(await page.locator('#effort-value').textContent(), 'High');
-    await checkEfforts(['Low', 'High', 'Max']);
+    await checkEfforts(['Off', 'Low', 'High', 'Max']);
+    await page.evaluate(() => {
+      localStorage.setItem('soyagent02.model', 'qwen4-35b-a3b');
+      localStorage.setItem('soyagent02.effort.deepseek-v4.1-flash-1214', 'max');
+    });
     await page.reload();
-    await page.locator('#model-toggle:enabled').waitFor();
-    assert.equal(await model.textContent(), names[1]);
+    await page.locator('#effort-toggle:enabled').waitFor();
+    assert.equal(await model.textContent(), 'DeepSeek-V4.1-Flash');
+    assert.equal(await page.evaluate(() => localStorage.getItem('soyagent02.model')), null);
     assert.equal(await page.locator('#effort-value').textContent(), 'Max');
     await page.setViewportSize({ width: 375, height: 800 });
-    await modelToggle.click();
-    const box = await page.locator('#model-panel').boundingBox();
-    assert.ok(box.x >= 0 && box.x + box.width <= 375);
     assert.ok(await model.evaluate(n => n.scrollWidth <= n.clientWidth + 1));
-    await menu.first().click();
-    assert.equal(await page.locator('#effort-value').textContent(), 'XHigh');
     await page.setViewportSize({ width: 1140, height: 920 });
-    await page.locator('#prompt').fill('/model DeepSeek-V4.1-Flash');
+    await page.locator('#prompt').fill('/model Qwen4-35B-A3B');
     await page.locator('#prompt').press('Enter');
-    assert.equal(await model.textContent(), names[1]);
-    assert.equal(await modelToggle.getAttribute('title'), '选择下条消息使用的模型 · ' + names[1]);
+    assert.equal(await model.textContent(), 'DeepSeek-V4.1-Flash');
+    assert.equal(await page.locator('#toast').innerText(), '可选值为 DeepSeek-V4.1-Flash');
 
     const input = page.locator('#prompt');
     const completions = page.locator('#completions');
@@ -649,28 +567,31 @@ async function run() {
     await input.fill('/');
     await completions.waitFor();
     assert.deepEqual(await options.locator('.completion-name').allTextContents(),
-      ['/help', '/tools', '/mode', '/image', '/clear', '/quit']);
-    assert.ok(await options.first().getByText('查看命令帮助').isVisible());
+      ['/mode', '/clear', '/quit']);
+    assert.equal(await page.locator('#commands').count(), 0);
     assert.ok(await options.getByText('清空当前对话记录').isVisible());
     assert.ok(await options.getByText('关闭服务并退出所有页面').isVisible());
-    await input.press('ArrowDown');
     await input.press('Tab');
-    assert.equal(await input.inputValue(), '/tools');
+    assert.equal(await input.inputValue(), '/mode ');
     assert.equal(await toolbox.isVisible(), false);
-    await input.fill('/he');
+    await input.fill('/help');
     await input.press('Enter');
-    assert.equal(await input.inputValue(), '/help');
-    await input.press('Enter');
-    await page.locator('#edit[open]').waitFor();
-    assert.ok((await page.locator('#edit-text').innerText()).includes('@文件'));
-    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('#edit[open]').count(), 0);
+    assert.match(await page.locator('#toast').innerText(), /未知命令/);
     await input.fill('/m');
     await options.first().click();
     assert.equal(await input.inputValue(), '/mode ');
-    assert.deepEqual(await options.locator('.completion-name').allTextContents(), ['qa', 'full']);
+    assert.deepEqual(await options.locator('.completion-name').allTextContents(), ['问答模式', '完全控制']);
     await input.press('ArrowUp');
     await input.press('Enter');
-    assert.equal(await input.inputValue(), '/mode full');
+    assert.equal(await input.inputValue(), '/mode 完全控制');
+    await input.press('Enter');
+    assert.equal(await page.locator('#toast').innerText(), '当前权限模式 完全控制');
+    await input.fill('/mode 问');
+    await input.press('Tab');
+    assert.equal(await input.inputValue(), '/mode 问答模式');
+    await input.press('Enter');
+    assert.equal(await page.locator('#toast').innerText(), '当前权限模式 问答模式');
     await input.fill('/q');
     await input.press('Tab');
     assert.equal(await input.inputValue(), '/quit');
@@ -679,7 +600,7 @@ async function run() {
     await input.fill('/model');
     assert.equal(await completions.isVisible(), false);
     await input.fill('/工具');
-    assert.deepEqual(await options.locator('.completion-name').allTextContents(), ['/tools']);
+    assert.ok(await completions.isHidden());
     await input.fill('联系 foo@example.com');
     assert.equal(await completions.isVisible(), false);
     await input.fill('@');
@@ -709,171 +630,62 @@ async function run() {
     await options.filter({hasText: 'binary_search.py'}).click();
     assert.equal(await input.inputValue(), '对比 @binary_search.py 和 @bubble_sort.go');
     await input.fill('/im');
-    await input.press('Tab');
-    await options.filter({hasText: '苗期.png'}).waitFor();
-    assert.equal(await options.count(), 2);
+    assert.ok(await completions.isHidden());
+    for (const value of ['/image', '/image 苗期.png 识别']) {
+      await input.fill(value);
+      assert.ok(await completions.isHidden());
+      await input.press('Enter');
+      assert.match(await page.locator('#toast').innerText(), /未知命令/);
+      assert.equal(await input.inputValue(), value);
+    }
+    await input.fill('识别 @苗');
     await options.filter({hasText: '苗期.png'}).click();
-    assert.equal(await input.inputValue(), '/image 苗期.png ');
-    await input.fill('/image @苗期.png');
-    await options.first().waitFor();
-    await input.press('Enter');
-    assert.equal(await input.inputValue(), '/image 苗期.png ');
+    assert.equal(await input.inputValue(), '识别 @苗期.png ');
     await input.fill('@');
     await input.press('Escape');
     assert.equal(await completions.isVisible(), false);
     await input.fill('');
-    const topics = page.locator('#starter-topics button');
-    const panel = page.locator('#starter-panel');
-    const questions = panel.locator('#starter-questions button');
     const welcomePrompt = '今天有什么可以帮您？';
     assert.equal(await input.getAttribute('placeholder'), welcomePrompt);
-    const categories = ['遗传育种', '耕作栽培', '植物保护', '食品加工', '智慧农业'];
-    const examples = [/亲本/, /播种|播大豆/, /蚜虫/, /豆腐/, /墒情传感器/];
-    const breeding = topics.filter({hasText: '遗传育种'});
-    assert.equal(await panel.locator('#starter-next, #starter-progress').count(), 0);
-    async function checkTopics(buttons, narrow = false) {
-      assert.deepEqual(await buttons.allTextContents(), categories);
-      const layout = await buttons.evaluateAll(items => items.map(item => {
-        const art = item.querySelector('svg');
-        const box = item.getBoundingClientRect();
-        return {
-          row: item.offsetTop, color: getComputedStyle(item).color,
-          fits: box.left >= 0 && box.right <= innerWidth && item.scrollWidth <= item.clientWidth &&
-            box.height <= 44 && art.getBBox().width > 0 && art.clientWidth <= 24 &&
-            getComputedStyle(item).flexDirection === 'row',
-        };
-      }));
-      assert.ok(layout.every(item => item.fits), '每个入口应显示小图标和完整名称');
-      assert.equal(new Set(layout.map(item => item.color)).size, 1);
-      const rows = [...new Set(layout.map(item => item.row))];
-      assert.deepEqual(rows.map(row => layout.filter(item => item.row === row).length), narrow ? [3, 2] : [5]);
-    }
-    async function checkSuggestions(list, expectedMedia) {
-      const items = await list.locator('.starter-prompt').allTextContents();
-      assert.equal(items.length, 5);
-      assert.ok(items.every(Boolean));
-      assert.ok(items.slice(0, 4).every(text => !/^(画一张|生成)/.test(text)));
-      assert.deepEqual(await list.locator('.starter-media').allTextContents(), expectedMedia ? [expectedMedia] : []);
-      if (expectedMedia) {
-        assert.equal(await list.last().locator('.starter-media svg').count(), 1);
-        assert.match(items[4], {'绘图': /^画一张/, '视频': /^生成一段.*视频/, '3D': /^生成.*3D/}[expectedMedia]);
-      } else {
-        assert.doesNotMatch(items[4], /^(画一张|生成)/);
-      }
-      return items;
-    }
-    const firstMedia = ['绘图', '视频', '绘图', '视频', '3D'];
-    await checkTopics(topics);
-    const composer = await page.locator('#form').boundingBox();
-    const suggestions = new Set();
-    for (const [i, label] of categories.entries()) {
-      await topics.nth(i).click();
-      assert.equal(await topics.nth(i).getAttribute('aria-expanded'), 'true');
-      assert.equal(await panel.locator('#starter-title').innerText(), label);
-      assert.deepEqual(await page.locator('#form').boundingBox(), composer);
-      const items = await checkSuggestions(questions, firstMedia[i]);
-      assert.match(items.join(' '), examples[i]);
-      for (const item of items) suggestions.add(item);
-      await panel.getByRole('button', {name: '关闭建议'}).click();
-      assert.equal(await panel.isVisible(), false);
-      assert.equal(await topics.nth(i).getAttribute('aria-expanded'), 'false');
-    }
-    assert.equal(suggestions.size, categories.length * 5);
-    for (const [i, pattern] of examples.entries()) {
-      for (const item of [questions.filter({hasText: pattern}).first(), questions.last()]) {
-        await topics.nth(i).click();
-        const text = await item.locator('.starter-prompt').innerText();
-        await item.click();
-        assert.equal(await input.inputValue(), text);
-        assert.equal(await page.locator('#conversation .message').count(), 0);
-      }
-    }
-    await breeding.click();
-    await questions.filter({hasText: '近三年'}).click();
-    const researchLookup = await input.inputValue();
-    await page.context().setOffline(true);
-    await page.waitForFunction(() => !navigator.onLine);
-    assert.equal(await input.inputValue(), researchLookup);
-    const offline = new Set();
-    for (const [i, topic] of (await topics.all()).entries()) {
-      await topic.click();
-      const items = await checkSuggestions(questions, firstMedia[i]);
-      for (const question of items) {
-        assert.doesNotMatch(question, /看看天气|查查|我们县/);
-        offline.add(question);
-      }
-      await page.keyboard.press('Escape');
-    }
-    assert.equal(offline.size, categories.length * 5);
-    await breeding.click();
-    const saltScreening = questions.filter({hasText: '苗期和成株期'});
-    const offlinePrompt = await saltScreening.innerText();
-    await saltScreening.click();
-    assert.equal(await input.inputValue(), offlinePrompt);
-    await page.context().setOffline(false);
-    await page.waitForFunction(() => navigator.onLine);
-    await breeding.click();
-    await questions.filter({hasText: '近三年'}).click();
-    assert.equal(await input.inputValue(), researchLookup);
-    // With partial or no media tools every category still offers five usable prompts.
-    for (const [tools, media] of [[[], null], [['generate_image'], '绘图']]) {
-      const limited = await browser.newPage({locale: 'zh-CN', reducedMotion: 'reduce'});
-      limited.setDefaultTimeout(7000);
-      await limited.route('**/api/index', async route => {
-        const response = await route.fetch();
-        await route.fulfill({response, json: {...await response.json(), custom_tools: tools}});
-      }, {times: 1});
-      await limited.goto(url);
-      await limited.locator('#model-toggle:enabled').waitFor();
-      const samples = new Set();
-      for (const i of categories.keys()) {
-        await limited.locator('#starter-topics button').nth(i).click();
-        const items = await checkSuggestions(limited.locator('#starter-questions button'), media);
-        for (const item of items) samples.add(item);
-        await limited.keyboard.press('Escape');
-      }
-      assert.equal(samples.size, categories.length * 5);
-      await limited.close();
-    }
+    assert.equal(await page.locator('#starters, #media-dialog, #media-resume').count(), 0);
+    assert.equal(await page.locator('#context-toggle, #context-picker, #compact').count(), 0);
+    await input.fill('豆'.repeat(37000));
+    assert.equal((await input.inputValue()).length, 37000);
+    await input.fill('');
     // Use the server's LAN credential and a fresh browser session, without overriding the catalog.
     const lan = await browser.newPage({viewport: {width: 375, height: 812}, locale: 'zh-CN', reducedMotion: 'reduce'});
     lan.setDefaultTimeout(7000);
-    lan.on('pageerror', error => errors.push(error.message));
+    lan.on('pageerror', error => errors.push(error.stack || error.message));
     await lan.goto(lanUrl);
-    await lan.locator('#model-toggle:enabled').waitFor();
+    await lan.locator('#effort-toggle:enabled').waitFor();
     await checkFonts(lan);
     await lan.getByRole('button', {name: '打开侧栏'}).click();
     await lan.locator('#tools-toggle').click();
+    await lan.click('[data-tab=local]');
     assert.equal(await lan.locator('#tools-local .tool-group').count(), 1);
     await lan.locator('#tools-local .tool-group').click();
     assert.deepEqual(await lan.locator('#tools-detail code').allTextContents(),
-      ['get_current_time', 'generate_image', 'generate_video', 'generate_3d', 'convert_live_photo']);
+      ['generate_image', 'generate_video', 'show_table', 'convert_live_photo']);
     await lan.locator('#tools-back').click();
+    await lan.click('[data-tab=mcp]');
     await lan.locator('#tools-mcp .tool-group').filter({hasText: 'Notion'}).click();
+    assert.equal(await lan.locator('.notion-login').count(), 0);
     assert.deepEqual(await lan.locator('#tools-detail code').allTextContents(), ['notion-search', 'notion-fetch']);
     await lan.keyboard.press('Escape');
     await lan.keyboard.press('Escape');
     await lan.keyboard.press('Escape');
-    const lanTopics = lan.locator('#starter-topics button');
-    const lanQuestions = lan.locator('#starter-questions button');
-    await checkTopics(lanTopics, true);
-    for (const i of categories.keys()) {
-      await lanTopics.nth(i).click();
-      await checkSuggestions(lanQuestions, firstMedia[i]);
-      await lan.keyboard.press('Escape');
-    }
-    for (const [pattern, tag, label] of [[/^画一张/, 'img', '下载图片'], [/^生成一段/, 'video', '下载视频']]) {
-      if (tag === 'video') await lan.locator('#new-mobile').click();
-      await lanTopics.filter({hasText: tag === 'img' ? '植物保护' : '食品加工'}).click();
-      await lanQuestions.last().click();
-      assert.match(await lan.locator('#prompt').inputValue(), pattern);
+    assert.equal(await lan.locator('#starters, #media-dialog').count(), 0);
+    for (const [prompt, tag, label] of [['画一张豆荚', 'img', '下载图片'], ['生成一段视频', 'video', '下载视频']]) {
+      if (tag === 'video') {
+        await lan.locator('#new-mobile').click();
+        await lan.locator('#greeting').waitFor();
+      }
+      await lan.locator('#prompt').fill(prompt);
       await lan.locator('#send').click();
-      if (tag === 'img') await chooseScale(lan, '2K', '0.50', null, 'qwen-image-3.0-pro');
-      else await chooseScale(lan, '720P', '1.20', '2', 'HappyWan');
       const output = lan.locator('.generated-media ' + tag);
       await output.waitFor();
       assert.equal(await lan.locator('.generated-media figcaption span').innerText(),
-        tag === 'img' ? 'qwen-image-3.0-pro' : 'HappyWan');
+        tag === 'img' ? 'Kling Image 4' : 'Kling 4.5 Preview');
       if (tag === 'img') await output.evaluate(img => img.decode());
       else {
         await output.evaluate(video => video.play());
@@ -885,7 +697,7 @@ async function run() {
       await output.waitFor();
     }
     await lan.locator('#new-mobile').click();
-    await lanTopics.first().waitFor();
+    await lan.locator('#greeting').waitFor();
     const photo = readFileSync(join(__dirname, 'fixtures/photo.heic'));
     const picker = lan.locator('#image-files');
     assert.match(await picker.getAttribute('accept'), /image\/heic,image\/heif/);
@@ -958,42 +770,12 @@ async function run() {
     await checkCodeBlocks(lan, true);
     await lan.close();
     await input.fill('');
-    await topics.first().press('Enter');
-    await page.keyboard.press('Escape');
-    assert.ok(await topics.first().evaluate(button => button === document.activeElement));
-    await topics.first().click();
-    await input.click();
-    assert.equal(await panel.isVisible(), false);
-    assert.equal(await input.inputValue(), '');
-    await page.setViewportSize({ width: 525, height: 760 });
-    await checkTopics(topics, true);
     await page.setViewportSize({ width: 320, height: 568 });
     await input.fill('/');
+    assert.ok(await model.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
     const popup = await completions.boundingBox();
     assert.ok(popup.x >= 0 && popup.y >= 0 && popup.x + popup.width <= 320 && popup.y + popup.height <= 568);
     await input.press('Escape');
-    await input.fill('');
-    await checkTopics(topics, true);
-    for (const topic of await topics.all()) {
-      await topic.click();
-      const card = await panel.locator('.starter-card').boundingBox();
-      assert.ok(card.x >= 0 && card.x + card.width <= 320 && card.y >= 0 && card.y + card.height <= 568);
-      assert.ok(await questions.evaluateAll(items => items.every(item => item.scrollWidth <= item.clientWidth)));
-      await page.keyboard.press('Escape');
-    }
-    await breeding.click();
-    assert.ok(await questions.filter({hasText: '抗倒'}).isVisible());
-    const suggestion = await questions.last().locator('.starter-prompt').innerText();
-    await questions.last().click();
-    assert.equal(await input.inputValue(), suggestion);
-    assert.ok(await input.evaluate(field => field === document.activeElement));
-    assert.equal(await panel.isVisible(), false);
-    assert.equal(await page.locator('#conversation .message').count(), 0);
-    await input.fill('我在黑龙江。');
-    await topics.first().click();
-    const fieldPrompt = await questions.first().innerText();
-    await questions.first().click();
-    assert.equal(await input.inputValue(), '我在黑龙江。\n' + fieldPrompt);
     await input.fill('');
     assert.equal(await input.getAttribute('placeholder'), welcomePrompt);
     await page.setViewportSize({ width: 1140, height: 920 });
@@ -1022,7 +804,7 @@ async function run() {
     const reply = page.locator('.assistant').last();
     const summary = reply.locator('.activity-toggle');
     const record = reply.locator('.activity-clarification');
-    const body = reply.locator(':scope > .markdown');
+    const body = reply.locator(':scope > .markdown').last();
     async function submit(text) {
       await input.fill(text);
       await input.press('Enter');
@@ -1044,8 +826,15 @@ async function run() {
       });
       const { left, right } = edges[0];
       assert.ok(left >= 0 && right <= page.viewportSize().width);
-      assert.ok(right - left <= 702);
-      if (page.viewportSize().width >= 1024) assert.equal(right - left, 702);
+      const main = await page.locator('main').boundingBox();
+      const inputWidth = Math.min(main.width - 32, 962);
+      const composer = await page.locator('.composer').boundingBox();
+      assert.ok(Math.abs(composer.width - inputWidth) < 1);
+      assert.ok(Math.abs(composer.x - main.x - (main.width - inputWidth) / 2) < 1);
+      const inset = page.viewportSize().width > 760 ? 20 : 0;
+      assert.ok(Math.abs(left - composer.x - inset) < 1 && Math.abs(right - composer.x - composer.width + inset) < 1);
+      assert.equal(await reply.evaluate(el => getComputedStyle(el).fontSize),
+        '15px');
       for (const edge of edges) {
         assert.ok(Math.abs(edge.left - left) < 1 && Math.abs(edge.right - right) < 1, JSON.stringify(edges));
       }
@@ -1063,7 +852,7 @@ async function run() {
       await aligned();
     }
     const chat = page.waitForRequest(r => r.url().endsWith('/chat'));
-    await input.fill('请查询今天的天气，给我一些出行建议。');
+    await input.fill('请整理巡田记录。');
     await input.press('Enter');
     await pending.waitFor();
     await input.fill('@');
@@ -1074,20 +863,21 @@ async function run() {
     assert.equal(Object.hasOwn(payload, 'web'), false);
     assert.equal(payload.model, 'deepseek-v4.1-flash-1214');
     assert.equal(payload.effort, 'max');
-    await submit('小店区');
-    await body.getByText('留意路面。').waitFor();
-    await collapsed('已查询天气 2 次');
-    assert.equal(await input.getAttribute('placeholder'), '继续提问…');
+    await submit('一号田');
+    await body.getByText('叶片正常，暂时不用处理。').waitFor();
+    await collapsed('已读取文件 2 次');
+    await page.locator('#generation-actions').waitFor({state: 'hidden'});
+    assert.equal(await input.getAttribute('placeholder'), '输入消息…');
     await input.fill('/');
     const choicesBox = await completions.boundingBox();
     assert.ok(choicesBox.y >= 0 && choicesBox.y + choicesBox.height <= (await page.locator('#form').boundingBox()).y);
     await input.press('Escape');
     await input.fill('');
     await page.reload();
-    await collapsed('已查询天气 2 次');
+    await collapsed('已读取文件 2 次');
     await summary.click();
     assert.deepEqual(await record.locator('dd').allTextContents(), [
-      '你想查询哪个城市的天气？（告诉我城市名即可，例如“北京”“上海”）', '小店区',
+      '你想整理哪块试验田的记录？', '一号田',
     ]);
     assert.equal(await reply.locator('.activity-step').count(), 2);
     await reply.locator('.activity-step summary').first().click();
@@ -1096,7 +886,7 @@ async function run() {
       await page.setViewportSize({ width, height: 900 });
       await aligned();
       await summary.click();
-      await collapsed('已查询天气 2 次');
+      await collapsed('已读取文件 2 次');
       await summary.click();
       await aligned();
     }
@@ -1127,22 +917,22 @@ async function run() {
     assert.deepEqual(await sampling.evaluate(({ widths, observer }) => {
       observer.disconnect();
       return [...widths];
-    }), [702]);
+    }), [(await reply.boundingBox()).width]);
     await sampling.dispose();
     await page.locator('#send:visible').waitFor();
     await collapsed('已读取文件');
     await summary.click();
     await aligned();
     assert.equal(await record.locator('dd').last().textContent(), 'ABC'.repeat(200));
-    assert.equal(await reply.locator('.activity-note .markdown').innerText(), '我先核对数据。');
-    assert.equal(await body.locator('li').innerText(), '手冲咖啡 · 86 · 120 · 94 · 300');
+    assert.equal(await reply.locator(':scope > .markdown').first().innerText(), '我先核对数据。');
+    assert.deepEqual(await body.locator('tbody td').allTextContents(), ['手冲咖啡','86','120','94','300']);
     assert.equal(await body.locator('a.citation').innerText(), 'example.org');
     assert.ok((await body.locator('pre code').innerText()).includes('|a|b|'));
-    assert.equal(await page.locator('table, .table-wrap, .table-viewer').count(), 0);
+    assert.equal(await page.locator('.data-table table').count(), 1);
     await page.reload();
     await collapsed('已读取文件');
     assert.equal(await page.locator('.assistant').count(), 3);
-    assert.equal(await page.locator('table').count(), 0);
+    assert.equal(await page.locator('table').count(), 1);
     await toggleSidebar(false);
     await aligned();
     await toggleSidebar(true);
@@ -1154,17 +944,16 @@ async function run() {
     await aligned();
 
     await start('多次追问');
-    await submit('太原');
+    await submit('东区');
     await pending.getByText('下午', { exact: true }).click();
     await page.locator('#send').click();
-    await collapsed('已查询地址', 2);
+    await collapsed('已查看目录', 2);
     await summary.click();
     assert.deepEqual(await reply.locator('.activity-list > :not(.activity-pending)').evaluateAll(
       rows => rows.map(n => n.className)), ['activity-clarification', 'activity-step', 'activity-clarification']);
-    assert.deepEqual(await record.locator('dd').allTextContents(), ['出发地点？', '太原', '选择出发时间。', '下午']);
+    assert.deepEqual(await record.locator('dd').allTextContents(), ['选择哪块试验田？', '东区', '选择查看时间。', '下午']);
     await page.locator('#new-mobile').click();
-    await topics.first().waitFor();
-    assert.equal(await panel.isVisible(), false);
+    await page.locator('#greeting').waitFor();
     assert.equal(await input.getAttribute('placeholder'), welcomePrompt);
     await page.locator('#new-mobile').click();
     assert.equal(createRequests, 2);
@@ -1179,7 +968,7 @@ async function run() {
     await body.waitFor();
     assert.equal(await draftImage.count(), 0);
     await newButton.click();
-    await topics.first().waitFor();
+    await page.locator('#greeting').waitFor();
     assert.equal(await threads.count(), 2);
     assert.equal(await input.inputValue(), '大豆品种草稿');
     assert.equal(await draftImage.count(), 1);
@@ -1189,9 +978,13 @@ async function run() {
     await body.waitFor();
     const selectedThread = page.locator('#history .thread.current .select');
     const oldTitle = await selectedThread.innerText();
+    const countBefore = await page.locator('#conversation .message').count();
+    await submit('/compact');
+    await page.locator('#toast').filter({hasText: /未知命令/}).waitFor();
+    assert.equal(await page.locator('#conversation .message').count(), countBefore);
     const clearRequest = page.waitForRequest(r => r.url().endsWith('/api/clear'));
     await submit('/clear');
-    await topics.first().waitFor();
+    await page.locator('#greeting').waitFor();
     assert.equal((await clearRequest).postDataJSON().chat, payload.chat);
     assert.equal(createRequests, 3);
     assert.equal(await threads.count(), 2);
@@ -1204,19 +997,21 @@ async function run() {
     const followUp = page.waitForRequest(r => r.url().endsWith('/chat'));
     await submit('画一张清晨大豆幼苗的水彩插画。');
     assert.equal((await followUp).postDataJSON().chat, payload.chat);
-    const picture = page.locator('.generated-media:not(.generated-model) img');
+    const picture = page.locator('.generated-media img');
     const player = page.locator('.generated-media video');
-    await page.locator('#media-models button').filter({hasText: 'qwen-image-3.0-pro'}).click();
-    await page.locator('.clarify-list button').filter({hasText: '2K'}).click();
-    await page.locator('#media-back').click();
-    await chooseScale(page, '4K', '0.60', null, 'Kling Image 4.0');
     await picture.waitFor();
+    await body.getByText('已生成。').waitFor();
+    await summary.click();
+    assert.equal(await reply.locator('.activity-list > :not(.activity-pending)').count(), 1);
+    assert.doesNotMatch(await reply.textContent(), /已思考|思考不足/);
+    await summary.click();
+    const actualPrompts = page.locator('.activity-step .media-prompt');
+    assert.match(await actualPrompts.textContent(), /水彩插画。\n逆光下的绒毛，保留原文 <豆苗>。/);
     await picture.evaluate(img => img.decode());
     await picture.click();
     await page.locator('#image-viewer[open] img').evaluate(img => img.decode());
     await page.keyboard.press('Escape');
     await submit('生成一段大豆幼苗随风摇曳的 5 秒视频。');
-    await chooseScale(page, '1080P', '7.50', '5', 'Kling 4.5 Preview');
     await player.waitFor();
     await player.evaluate(video => video.play());
     await page.waitForFunction(() => document.querySelector('.generated-media video').currentTime > 0.1);
@@ -1225,49 +1020,94 @@ async function run() {
       const v = document.querySelector('.generated-media video');
       return v.videoWidth > 0 && !v.seeking && v.currentTime >= 1;
     });
-    for (const prompt of ['生成一段视频', '生成 3D 模型']) {
-      await submit(prompt);
-      await page.locator('#media-dialog[open] #media-cancel').click();
-      // The send button can already be visible behind an open confirmation dialog.
-      await page.locator('#media-dialog').waitFor({state: 'hidden'});
-      await page.locator('#generation-actions').waitFor({state: 'hidden'});
-      await page.locator('#send:visible').waitFor();
-    }
     assert.equal(await page.locator('.generated-media').count(), 2);
     await page.setViewportSize({width: 320, height: 640});
-    await submit('生成 3D 豆荚');
-    await page.locator('#clarify.paid').waitFor();
-    await page.reload();
-    await choose3D(page);
-    await checkModelViewer(page);
-    for (const [label, ext] of [['下载图片', '.png'], ['下载视频', '.mp4'], ['下载 3D 模型', '.glb']]) {
+    assert.equal(await actualPrompts.count(), 2);
+    for (const [label, ext] of [['下载图片', '.png'], ['下载视频', '.mp4']]) {
       const [download] = await Promise.all([page.waitForEvent('download'), page.getByText(label).click()]);
       assert.ok(download.suggestedFilename().endsWith(ext));
       assert.equal(await download.failure(), null);
     }
-    await page.setViewportSize({width: 320, height: 640});
+    await submit('画一张黄豆插画');
+    await picture.nth(1).waitFor();
     await page.reload();
-    await picture.evaluate(img => img.decode());
+    await picture.first().evaluate(img => img.decode());
     await player.waitFor();
     await page.waitForFunction(() => document.querySelector('video')?.videoWidth > 0);
     assert.equal(await page.locator('.generated-media').count(), 3);
-    await page.locator('.generated-model model-viewer').scrollIntoViewIfNeeded();
-    await page.locator('.model-controls').waitFor();
+    assert.equal(await page.locator('.assistant > .activity').count(), 3);
+    assert.doesNotMatch(await page.locator('#conversation').textContent(), /已思考|思考不足/);
     assert.ok(await page.locator('.generated-media').evaluateAll(cards =>
       cards.every(card => card.getBoundingClientRect().right <= innerWidth && card.scrollWidth <= card.clientWidth)));
     await checkLibrary(page);
-    await page.route('**/model-viewer.min.js', route => route.abort(), {times: 1});
-    await page.reload();
-    await page.locator('.model-stage.unavailable').waitFor();
-    await page.locator('.model-stage .image-thumb img').evaluate(img => img.decode());
-    const [glb] = await Promise.all([page.waitForEvent('download'), page.getByText('下载 3D 模型').click()]);
-    assert.equal(await glb.failure(), null);
-    assert.ok(glb.suggestedFilename().endsWith('.glb'));
     await page.setViewportSize({width: 1360, height: 920});
+    await page.locator('#new').click();
+    await page.locator('#greeting').waitFor();
+    await submit('对照田间记录和网页资料，说明大豆苗期怎么查苗。');
+    await summary.filter({hasText: '正在读取文件'}).waitFor();
+    assert.equal(await summary.getAttribute('aria-expanded'), 'false');
+    await summary.filter({hasText: '正在搜索网页'}).waitFor();
+    assert.equal(await summary.locator('[role=timer]').count(), 1);
+    await summary.filter({hasText: '已搜索网页，思考中'}).waitFor();
+    await summary.click();
+    await reply.locator('.activity-step summary').last().click();
+    const source = reply.locator('.tool-log a');
+    await source.waitFor();
+    assert.equal(await source.getAttribute('href'), 'https://example.org/field');
+    // Collapse when the message is announced, even before the first text delta.
+    await summary.filter({hasText: '已读取文件，已搜索网页'}).waitFor();
+    assert.equal(await summary.getAttribute('aria-expanded'), 'false');
+    assert.equal(await reply.locator('.markdown').count(), 1);
+    assert.equal(await reply.locator('[role=timer]').count(), 0);
+    assert.ok(await summary.evaluate(el => document.activeElement === el));
+    await summary.press('Enter');
+    await source.waitFor();
+    await body.getByText(/按相同行长数苗/).waitFor();
+    assert.equal(await summary.getAttribute('aria-expanded'), 'true');
+    assert.doesNotMatch(await reply.textContent(), /已思考|思考不足/);
+    assert.equal(await reply.locator('.activity-step').count(), 2);
+    await page.setViewportSize({width: 320, height: 720});
+    await aligned();
+    await page.reload();
+    await collapsed('已读取文件，已搜索网页', 0);
+    await page.setViewportSize({width: 1360, height: 920});
+    await submit('进展与宽表');
+    const progress = reply.locator('.activity').first();
+    await progress.locator('[role=status]').filter({hasText:'已整理 9 个模型'}).waitFor();
+    assert.equal(await progress.locator('.activity-toggle').getAttribute('aria-expanded'), 'false');
+    assert.ok(!await reply.locator('.progress-note').isVisible());
+    await reply.getByText('核对完成。').waitFor();
+    assert.equal(await progress.locator('.activity-toggle').getAttribute('aria-expanded'), 'false');
+    assert.match(await progress.locator('.activity-title').innerText(), /已整理 9 个模型/);
+    assert.ok(await reply.getByText('以下是核对后的数据。').isVisible());
+    const wide = reply.locator('.table-scroll');
+    for (const width of [1360, 390, 320, 1360]) {
+      await page.setViewportSize({width, height:900});
+      await aligned();
+      assert.ok(await wide.evaluate(el => el.querySelector('th').offsetHeight < 66 &&
+        document.documentElement.scrollWidth <= window.innerWidth &&
+        (window.innerWidth < 500 ? el.scrollWidth > el.clientWidth : el.scrollWidth === el.clientWidth)));
+    }
+    await page.reload();
+    await progress.locator('.activity-toggle').click();
+    await reply.locator('.progress-note').waitFor();
+    assert.doesNotMatch(await reply.textContent(), /已思考|思考不足/);
+    await submit('表格示例');
+    const values = reply.locator('tbody td:last-child');
+    await values.first().waitFor();
+    await page.getByRole('button', {name:/按单产/}).click();
+    assert.deepEqual(await values.allTextContents(), ['5.2','9.5','11']);
+    assert.equal(await reply.locator('tbody td').nth(2).innerText(), '<北田>');
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    await reply.getByRole('button', {name:'复制表格'}).click();
+    await page.waitForFunction(() => navigator.clipboard.readText().then(s => s.includes('南田\t5.2\n<北田>\t9.5')));
+    await page.reload();
+    await values.first().waitFor();
+    assert.deepEqual(await values.allTextContents(), ['9.5','5.2','11']);
     await checkCodeBlocks(page, false);
     await checkExit(browser, page, lanUrl, errors);
     assert.deepEqual(errors, []);
-    console.log('Chrome checks passed for greetings, dictation, fonts, completions, starters, the toolbox, chat, code highlighting and copy, iPhone photos, media downloads, playback, 3D interaction and history.');
+    console.log('Chrome checks passed for greetings, fonts, completions, context, the toolbox, chat, code highlighting and copy, iPhone photos, media downloads, playback, library and history.');
   } finally {
     await browser?.close();
     server.kill();

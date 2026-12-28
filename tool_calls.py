@@ -1,23 +1,13 @@
-"""按工具调用 ID 记录开始和结束，支持同名工具并发执行。"""
+"""提取 Web 工具调用的参数和结果摘要。"""
 
 import json
-from time import monotonic
 
 from agents import ToolOutputImage
-from rich.console import Console
-from rich.text import Text
 
-if __package__:
-    from .welcome import MUTED
-else:
-    from welcome import MUTED
-
-OK_COLOR = "#5fb878"
-ERROR_COLOR = "#e06c60"
 # 正文类参数不展示。
-SKIP_KEYS = frozenset({"content", "new_text", "old_text", "body"})
+SKIP_KEYS = frozenset({"content", "new_text", "old_text", "body", "code", "rows", "columns"})
 # 优先展示的主参数，按工具习惯排序。
-PRIMARY_KEYS = ("path", "command", "pattern", "group", "query", "url", "city", "timezone")
+PRIMARY_KEYS = ("path", "command", "pattern", "group", "query", "url", "city")
 MAX_ARGUMENT = 60
 MAX_RESULT = 100
 # 工具返回的失败提示前缀。
@@ -48,11 +38,11 @@ def primary(arguments: str | None) -> str:
     return ""
 
 
-def summarize_result(result: object) -> tuple[str, bool]:
+def summarize_result(result: object, name: str = "") -> tuple[str, bool]:
     """把工具结果压成一行，并判断是否失败。"""
     if isinstance(result, ToolOutputImage):
         return "已读取图片", False
-    # MCP 的结构化内容留给模型，终端只显示简短状态或错误。
+    # MCP 的结构化内容留给模型，网页只显示简短状态或错误。
     if isinstance(result, (dict, list)):
         parts = result if isinstance(result, list) else [result]
         for part in parts:
@@ -67,35 +57,11 @@ def summarize_result(result: object) -> tuple[str, bool]:
         except (ValueError, RecursionError):
             pass
     text = _short(result, MAX_RESULT)
+    # 这些提示只对产生它们的工具有效，文件内容也可能以“退出码”开头。
+    if name == "bash" and text.startswith("退出码 "):
+        return text, text.split()[1] != "0"
+    if ((name == "bash" and text.startswith("超时必须"))
+            or (name == "edit" and text.startswith("未修改。"))
+            or (name == "read" and text.startswith("offset 和 limit 必须为正整数。"))):
+        return text, True
     return text, text.startswith(ERROR_PREFIXES)
-
-
-class ToolCalls:
-    def __init__(self, console: Console | None = None) -> None:
-        self.console = console or Console()
-        self.running: dict[str, tuple[str, float]] = {}
-
-    def reset(self) -> None:
-        self.running.clear()
-
-    def start(self, call_id: str, name: str, arguments: str) -> None:
-        argument = primary(arguments)
-        label = f"{name}({argument})" if argument else name
-        self.running[call_id] = (label, monotonic())
-
-    def end(self, call_id: str, result: object) -> None:
-        entry = self.running.pop(call_id, None)
-        if entry is None:
-            return
-        label, started = entry
-        text, failed = summarize_result(result)
-        color = ERROR_COLOR if failed else OK_COLOR
-        line = Text.assemble(
-            (label, color), (f" · {monotonic() - started:.1f}s  ", MUTED),
-            (text, ERROR_COLOR if failed else MUTED),
-        )
-        self.console.print(line, no_wrap=True, overflow="ellipsis")
-
-    def status(self) -> str:
-        labels = [label for label, _ in self.running.values()]
-        return f"正在调用 {'、'.join(labels)}" if labels else ""

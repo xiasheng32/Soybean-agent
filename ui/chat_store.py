@@ -10,10 +10,12 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
+from context_budget import AUTO_AT, MEMORY_LIMIT, cost, digest, memory, usage
+
 MAX_IMAGES = 8
 MAX_IMAGE_BYTES = 32 * 1024 * 1024
 MAX_IMAGE_EDGE = 8192
-MEDIA_FILE = re.compile(r"[0-9a-f]{32}\.(?:png|jpg|webp|mp4|glb)")
+MEDIA_FILE = re.compile(r"[0-9a-f]{32}\.(?:png|jpg|webp|mp4)")
 
 
 class RequestError(Exception):
@@ -37,17 +39,56 @@ def field(data, key, limit=64):
     return value.strip()
 
 
-def context(messages, load_image=None, *, approved_only=False):
-    """Keep recent turns, budgeting original images separately from the text."""
-    history, remaining = [], 24000
+def _history_block(block):
+    """兼容旧记录，只调整显示和对话上下文，不回写数据库。"""
+    if block["type"] == "visual":
+        return {"type": "archive", "title": block.get("title") or "图表"}
+    # 只移除旧版生成工具追加的金额，普通对话和其他追问保留原文。
+    if block["type"] == "clarified" and block.get("question") in (
+            "选择文生图模型", "选择文生视频模型"):
+        key = "answer"
+    elif block["type"] == "tool" and block.get("name") in ("generate_image", "generate_video"):
+        key = "label"
+    else:
+        return block
+    if isinstance(block.get(key), str):
+        block[key] = re.sub(r" · 约 ¥[0-9]+\.[0-9]{2}$", "", block[key])
+    return block
+
+
+def media_prefix(block):
+    """早期历史把这些行作为正文发给模型，部分回答原样复述了它们。"""
+    marker = "[已生成视频]" if block["file"].endswith(".mp4") else "[已生成图片]"
+    return marker + ("\n" + block["scale"] if block.get("scale") else "")
+
+
+def clean_media_echo(blocks):
+    prefix = None
+    for block in blocks:
+        if block["type"] == "media":
+            prefix = media_prefix(block)
+        elif prefix and block["type"] == "text":
+            text = block["text"]
+            if text.lstrip().startswith(prefix):
+                text = text.lstrip()[len(prefix):].lstrip("\r\n")
+                if not text.strip():
+                    continue
+                block = dict(block, text=text)
+            prefix = None
+        yield block
+
+
+def context(messages, load_image=None, *, approved_only=False, after_compaction=False):
+    """只提取可继续使用的轮次。图片独立限量，文本预算由工作上下文管理。"""
+    history = []
     slots, available = MAX_IMAGES, MAX_IMAGE_BYTES
     skip_prompt = False
     for msg in reversed(messages):
         if skip_prompt and msg["role"] == "user":
             skip_prompt = False
             continue
-        if msg["status"] == "error" or (
-            msg["status"] == "stopped" and all(b["type"] == "sources" for b in msg["blocks"])
+        if msg["status"] in ("error", "streaming") or (
+            msg["status"] == "stopped" and all(b["type"] in ("sources", "thinking_time") for b in msg["blocks"])
         ):
             # A failed or interrupted prompt may be retried with its original images.
             skip_prompt = True
@@ -67,13 +108,13 @@ def context(messages, load_image=None, *, approved_only=False):
                 sources.extend(block["items"])
             elif block["type"] == "clarified":
                 parts.append(f"追问：{block['question']}\n用户补充：{block['answer']}")
+            elif block["type"] == "table":
+                parts.append("[已展示表格]" + encode(block))
             elif block["type"] == "archive":
                 parts.append("[历史图表：" + block["title"] + "]")
             elif block["type"] == "media":
-                if block["file"].endswith(".glb"):
-                    parts.append("[已生成 3D 模型]")
-                else:
-                    parts.append("[已生成视频]" if block["file"].endswith(".mp4") else "[已生成图片]")
+                kind = "视频" if block["file"].endswith(".mp4") else "图片"
+                parts.append(f"历史工具记录（勿复述）：{kind}已交付。{block.get('scale', '')}")
         if sources and parts:
             # Resolve follow-ups such as “read source 2” without replaying the retrieved pages.
             links = []
@@ -85,7 +126,7 @@ def context(messages, load_image=None, *, approved_only=False):
                     budget -= len(link) + 1
             if links:
                 parts.insert(0, "[该条历史回答的来源]\n" + "\n".join(links))
-        if remaining > 0 and len(history) < 30 and (parts or images):
+        if parts or images:
             # Keep each group together so references such as "the second photo" stay accurate.
             size = sum(image["size"] for image in images)
             if len(images) > slots or size > available:
@@ -94,11 +135,10 @@ def context(messages, load_image=None, *, approved_only=False):
             else:
                 slots -= len(images)
                 available -= size
-            body = "\n".join(parts)[-remaining:]
+            body = "\n".join(parts)
             history.append({"role": msg["role"], "content": body, "images": images})
-            remaining -= len(body)
-    # A truncated context can start halfway through a turn. Start Messages at a user prompt.
-    while history and (
+    # 不以缺少提问的回答开头。
+    while not after_compaction and history and (
         history[-1]["role"] != "user"
         or not (history[-1]["images"] or history[-1]["content"].strip())
     ):
@@ -107,7 +147,7 @@ def context(messages, load_image=None, *, approved_only=False):
     for turn in history:
         images = turn.pop("images")
         if images:
-            content = [load_image(image["id"]) for image in images]
+            content = [load_image(image["id"]) if load_image else {"type": "image"} for image in images]
             if turn["content"]:
                 content.append({"type": "text", "text": turn["content"]})
             turn["content"] = content
@@ -142,8 +182,18 @@ class Store:
                 CREATE INDEX IF NOT EXISTS chat_images ON images(chat);
                 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY,value TEXT);
                 CREATE TABLE IF NOT EXISTS library (
-                    file TEXT PRIMARY KEY, preview TEXT, model TEXT NOT NULL,
+                    file TEXT PRIMARY KEY, model TEXT NOT NULL,
                     title TEXT NOT NULL, created INTEGER NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS chat_memory (
+                    chat TEXT PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE,
+                    through TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+                    summary TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS chat_compaction (
+                    chat TEXT PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE,
+                    through TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+                    items TEXT NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS reply_scope (
                     message TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
@@ -248,45 +298,33 @@ class Store:
             return
         self.library_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
 
-        def retain(path):
-            # 同一文件有两个独立目录项。删除对话不会影响资料，也无需再占一份视频空间。
-            saved = self.library_dir / path.name
-            try:
-                saved.hardlink_to(path)
-            except FileExistsError:
-                if saved.is_symlink() or not saved.is_file():
-                    raise
-            except OSError:
-                # 部分外置存储不支持硬链接。
-                shutil.copy2(path, saved)
+        # 硬链接使资料在删除原对话后仍可用。
+        saved = self.library_dir / name
+        try:
+            saved.hardlink_to(source)
+        except FileExistsError:
+            if saved.is_symlink() or not saved.is_file():
+                raise
+        except OSError:
+            shutil.copy2(source, saved)
 
-        retain(source)
-        preview = block.get("preview")
-        if (name.endswith(".glb") and preview and MEDIA_FILE.fullmatch(preview)
-                and preview.endswith((".png", ".webp", ".jpg"))
-                and not (folder / preview).is_symlink() and (folder / preview).is_file()):
-            retain(folder / preview)
-        else:
-            preview = None
         title = previous.get("subject") if previous.get("name") in (
-            "generate_image", "generate_video", "generate_3d") else None
-        db.execute("INSERT OR IGNORE INTO library(file,preview,model,title,created) VALUES(?,?,?,?,?)",
-                   (name, preview, block["model"], (title or block["model"])[:100], source.stat().st_mtime_ns // 1000000))
+            "generate_image", "generate_video") else None
+        title = block.get("subject") or title or block["model"]
+        db.execute("INSERT OR IGNORE INTO library(file,model,title,created) VALUES(?,?,?,?)",
+                   (name, block["model"], title[:100], source.stat().st_mtime_ns // 1000000))
 
     def library(self):
         with self.connection() as db:
-            rows = db.execute("SELECT * FROM library ORDER BY created DESC, rowid DESC")
-            return [dict(row) for row in rows if (self.library_dir / row["file"]).is_file()]
+            rows = db.execute("SELECT file,model,title,created FROM library ORDER BY created DESC, rowid DESC")
+            return [dict(row) for row in rows if MEDIA_FILE.fullmatch(row["file"])
+                    and (self.library_dir / row["file"]).is_file()]
 
     def remove_item(self, name):
         with self.connection(True) as db:
-            row = db.execute("SELECT file,preview FROM library WHERE file=?", (name,)).fetchone()
-            if not row:
+            if not MEDIA_FILE.fullmatch(name) or not db.execute("DELETE FROM library WHERE file=?", (name,)).rowcount:
                 raise RequestError("该资料已移除或不存在。", 404)
-            for file in row:
-                if file:
-                    (self.library_dir / file).unlink(missing_ok=True)
-            db.execute("DELETE FROM library WHERE file=?", (name,))
+            (self.library_dir / name).unlink(missing_ok=True)
 
     def clear(self, chat):
         with self.connection(True) as db:
@@ -302,28 +340,75 @@ class Store:
             shutil.rmtree(self.media_dir(chat), ignore_errors=True)
 
     @staticmethod
-    def _messages(db, chat, tail=False):
+    def _messages(db, chat, after=0):
         sql = """SELECT m.id,m.role,m.blocks,m.status,m.error,s.decision AS scope
                  FROM messages m LEFT JOIN reply_scope s ON s.message=m.id
-                 WHERE m.chat=? ORDER BY m.seq"""
-        rows = db.execute(sql + (" DESC LIMIT 40" if tail else ""), (chat,))
+                 WHERE m.chat=? AND m.seq>? ORDER BY m.seq"""
+        rows = db.execute(sql, (chat, after))
         messages = []
         for row in rows:
             msg = dict(row)
-            # Keep old records intact. Only return the title of retired chart blocks.
-            msg["blocks"] = [
-                {"type": "archive", "title": block.get("title") or "图表"} if block["type"] == "visual" else block
-                for block in json.loads(msg["blocks"])
-            ]
+            msg["blocks"] = [_history_block(block) for block in json.loads(msg["blocks"])
+                             if block["type"] != "media" or MEDIA_FILE.fullmatch(block.get("file", ""))]
+            if msg["role"] == "assistant":
+                msg["blocks"] = list(clean_media_echo(msg["blocks"]))
             messages.append(msg)
-        return messages[::-1] if tail else messages
+        return messages
+
+    def _working(self, db, chat, *, incoming=None, action="inspect", load_image=None, visible=None):
+        """同一事务内选取可见历史，按完整问答压缩。只持久化摘要与边界。"""
+        row = db.execute("""SELECT m.seq,c.through,c.summary FROM chat_memory c
+                            JOIN messages m ON c.through=m.id WHERE c.chat=?""", (chat,)).fetchone()
+        summary = row["summary"] if row else ""
+        native = db.execute("""SELECT m.seq,c.through,c.items FROM chat_compaction c
+                               JOIN messages m ON c.through=m.id WHERE c.chat=?""", (chat,)).fetchone()
+        prefix = json.loads(native["items"]) if native else []
+        boundary = row or native
+        if visible is None:
+            messages = self._messages(db, chat, boundary["seq"] if boundary else 0)
+        elif boundary:
+            messages = visible[next(i for i, msg in enumerate(visible) if msg["id"] == boundary["through"]) + 1:]
+        else:
+            messages = visible
+        if messages and messages[-1]["status"] == "streaming" and action != "inspect":
+            raise RequestError("当前对话仍在生成中。", 409)
+        pending = [incoming] if incoming else []
+        history = prefix + memory(summary) + context(messages + pending, approved_only=True)
+        changed = False
+        if messages and action == "auto" and cost(history) >= AUTO_AT:
+            # 从完整问答的边界开始。尽量保留最近两轮。
+            starts = [i for i, msg in enumerate(messages) if i and msg["role"] == "user"]
+            for split in [*starts[-2:], len(messages)]:
+                tail = context(messages[split:] + pending, approved_only=True)
+                if split < len(messages) and cost(tail) >= AUTO_AT - MEMORY_LIMIT:
+                    continue
+                new_summary = digest(context(messages[:split], approved_only=True), summary)
+                candidate = prefix + memory(new_summary) + tail
+                if not new_summary or cost(candidate) >= cost(history):
+                    continue
+                db.execute("INSERT OR REPLACE INTO chat_memory VALUES(?,?,?)",
+                           (chat, messages[split - 1]["id"], new_summary))
+                summary, messages, history = new_summary, messages[split:], candidate
+                changed = True
+                break
+        if load_image and any(isinstance(item.get("content"), list) for item in history):
+            history = prefix + memory(summary) + context(messages + pending, load_image, approved_only=True)
+        return history, usage(history, compacted=changed)
+
+    def context_usage(self, chat):
+        with self.connection(True) as db:
+            self._chat(db, chat)
+            _, info = self._working(db, chat, action="auto")
+            return info
 
     def open(self, chat, select=True):
         with self.connection(select) as db:
             info = self._chat(db, chat)
             if select:
                 self._select(db, chat)
-            return {"chat": info, "messages": self._messages(db, chat)}
+            messages = self._messages(db, chat)
+            _, info["context"] = self._working(db, chat, visible=messages)
+            return {"chat": info, "messages": messages}
 
     @staticmethod
     def _image(db, chat, image_id):
@@ -369,14 +454,12 @@ class Store:
     def begin(self, chat, prompt, images=()):
         with self.connection(True) as db:
             self._chat(db, chat)
-            messages = self._messages(db, chat, tail=True)
-            if messages and messages[-1]["status"] == "streaming":
-                raise RequestError("当前对话仍在生成中。", 409)
+            has_messages = db.execute("SELECT 1 FROM messages WHERE chat=? LIMIT 1", (chat,)).fetchone()
             blocks = [{"type": "text", "text": prompt}] if prompt else []
             blocks.extend(self._attach_images(db, chat, images))
             if not blocks:
                 raise RequestError("请输入文字或添加图片。")
-            if not messages:
+            if not has_messages:
                 short = " ".join(prompt.split()) or "图片对话"
                 clause = short.replace("。", "，").split("，")[0]
                 if len(clause) >= 5:
@@ -393,12 +476,6 @@ class Store:
                 "blocks": blocks,
             }
             reply = {"role": "assistant", "id": new_id(), "status": "streaming", "blocks": []}
-            for msg in (user, reply):
-                db.execute(
-                    "INSERT INTO messages(id,chat,role,blocks,status) VALUES(?,?,?,?,?)",
-                    (msg["id"], chat, msg["role"], encode(msg["blocks"]), msg["status"]),
-                )
-
             def load_image(image_id):
                 mime, raw = self._image(db, chat, image_id)
                 return {
@@ -410,8 +487,16 @@ class Store:
                     },
                 }
 
-            history = context(messages + [user], load_image, approved_only=True)
-            return self._chat(db, chat), user, reply, history
+            info = self._chat(db, chat)
+            history, info["context"] = self._working(
+                db, chat, incoming=user, action="auto", load_image=load_image)
+            for msg in (user, reply):
+                db.execute(
+                    "INSERT INTO messages(id,chat,role,blocks,status) VALUES(?,?,?,?,?)",
+                    (msg["id"], chat, msg["role"], encode(msg["blocks"]), msg["status"]),
+                )
+
+            return info, user, reply, history
 
     def set_scope(self, chat, reply, decision):
         if decision not in ("allow", "deny", "clarify"):
@@ -425,7 +510,7 @@ class Store:
             )
             return bool(cursor.rowcount)
 
-    def checkpoint(self, chat, reply, blocks, status="streaming", error=""):
+    def checkpoint(self, chat, reply, blocks, status="streaming", error="", *, compaction=None):
         with self.connection(True) as db:
             cursor = db.execute(
                 """UPDATE messages SET blocks=?,status=?,error=?
@@ -434,6 +519,10 @@ class Store:
             )
             if not cursor.rowcount:
                 return False  # deleted or cancelled while a token was in flight
+            if status == "done" and compaction:
+                db.execute("DELETE FROM chat_memory WHERE chat=?", (chat,))
+                db.execute("INSERT OR REPLACE INTO chat_compaction VALUES(?,?,?)",
+                           (chat, reply, encode(compaction)))
             # Reply.emit 在每个生成结果到达时立即保存。后续文本和完成事件不重复收录。
             if status == "streaming" and blocks and blocks[-1]["type"] == "media":
                 self._collect(db, chat, blocks[-1], blocks[-2] if len(blocks) > 1 else {})

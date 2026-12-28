@@ -1,10 +1,9 @@
-import { setupFooterSkater } from './assets/pet.js?v=0.3.0';
+import { setupFooterSkater } from './assets/pet.js?v=0.4.0';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const all = (selector, root = document) => [...root.querySelectorAll(selector)];
-const header = $('#head'), menu = $('.menu'), dialog = $('dialog');
+const header = $('#head'), menu = $('.menu');
 const reduce = matchMedia('(prefers-reduced-motion: reduce)');
-const compact = matchMedia('(max-width: 960px), (max-height: 660px)');
 const popups = all('.downloads, .versions');
 function action(button, label, icon) {
   button.title = label;
@@ -41,265 +40,165 @@ document.addEventListener('keydown', e => {
 });
 matchMedia('(max-width:860px)').addEventListener('change', () => showMenu(false));
 
-function copyButton(source, label) {
-  const button = document.createElement('button');
-  button.className = label ? 'copy-prompt' : 'copy';
-  button.innerHTML = '<svg class="icon"><use href="#copy"/></svg><span role="status"></span>';
-  const status = $('span', button);
-  const title = label || '复制' + $('h3', source.closest('section')).textContent + '的命令';
+function revealDetails(hash) {
+  const section = document.getElementById(hash.slice(1));
+  if (section?.matches('details')) section.open = true;
+}
+for (const link of all('a[href^="#"]')) link.addEventListener('click', () => revealDetails(link.hash));
+revealDetails(location.hash);
+window.addEventListener('hashchange', () => revealDetails(location.hash));
+
+// 复制示例和安装命令。浏览器不允许访问剪贴板时保留手动复制入口。
+function enableCopy(button, getText, label, iconOnly = false) {
   let timer;
+  button.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#copy"/></svg><span role="status"></span>';
+  const status = $('span', button);
   function reset() {
-    status.textContent = label || '';
-    action(button, title, 'copy');
+    action(button, label, 'copy');
+    status.textContent = iconOnly ? '' : label;
   }
   reset();
   button.onclick = async () => {
     clearTimeout(timer);
+    const text = getText();
     try {
-      await navigator.clipboard.writeText(source.textContent);
+      await navigator.clipboard.writeText(text);
       action(button, '已复制', 'tick');
       status.textContent = '已复制';
+      timer = setTimeout(reset, 1800);
     } catch {
-      window.getSelection().selectAllChildren(source);
-      status.textContent = '已选中，请手动复制';
+      window.prompt('请手动复制以下内容', text);
     }
-    timer = setTimeout(reset, 2000);
   };
-  return button;
 }
-for (const el of all('pre code')) el.after(copyButton(el));
-for (const el of all('.story h3')) el.after(copyButton(el, '复制问题'));
-for (const el of all('.gallery-info p')) $('small', el.parentElement).after(copyButton(el, '复制提示词'));
+for (const code of all('.guide pre code')) {
+  const copy = document.createElement('button');
+  copy.className = 'copy';
+  code.after(copy);
+  enableCopy(copy, () => code.textContent, '复制' + $('h3', code.closest('section')).textContent + '的命令', true);
+}
+for (const button of all('[data-prompt]')) enableCopy(button, () => button.dataset.prompt, button.textContent);
 
-// 场景完全在客户端播放。演示不读取麦克风、文件或本机服务。
-const tour = $('.tour'), stage = $('.stage'), screen = $('.screen'), app = $('.app');
-const choices = all('.choice'), stories = all('.story article'), recent = all('.recent span');
-const answers = all('.answer'), clips = all('.app video'), library = $('.collection');
-const specs = $('.specs');
-const prompt = $('.question'), draft = $('.draft'), play = $('.playback');
-const textRows = answers.map(answer => all('small, strong, p', answer).map(node => ({node, text: node.textContent})));
-const duration = 12000;
-let current = 0, time = 0, last = 0, frame = 0, inView = false, chapter = -1;
-let paused = reduce.matches, finished = false;
-function write(el, value) {
-  if (el.textContent !== value) el.textContent = value;
-}
-function render() {
-  const question = $('h3', stories[current])?.textContent || '';
-  const typing = current < 4 && time < 2300;
-  const thinking = current < 4 && time >= 2300 && time < 3100;
-  const partial = question.slice(0, Math.ceil(question.length * Math.min(1, time / 1950)));
-  write(prompt, current === 0 ? partial : question);
-  write(draft, typing && current > 0 ? partial || (current === 1 ? '请说话…' : '输入问题…') : '继续提问…');
-  app.classList.toggle('typing', typing);
-  app.classList.toggle('thinking', thinking);
-  app.classList.toggle('streaming', time >= 3100 && time < 8100);
-  if (current === 1 && typing) app.style.setProperty('--pulse', .7 + .42 * Math.sin(time / 93));
-  specs.hidden = current !== 3 || time < 2450 || time >= 4440;
-  specs.classList.toggle('confirm', time > 4140);
-  if (current < 3) {
-    const rows = textRows[current];
-    const total = rows.reduce((sum, r) => sum + r.text.length, 0);
-    let visible = Math.floor(total * Math.max(0, time - 3100) / 4750);
-    for (const {node, text} of rows) {
-      write(node, text.slice(0, Math.max(0, visible)));
-      node.classList.toggle('cursor', visible >= 0 && visible < text.length);
-      visible -= text.length;
+const table = $('.report table');
+const body = table.tBodies[0];
+const rows = Array.from(body.rows);
+const headers = Array.from(table.tHead.rows[0].cells);
+headers.forEach((header, i) => {
+  const sort = document.createElement('button');
+  const label = header.textContent;
+  sort.setAttribute('aria-label', '按' + label + '排序');
+  sort.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#sort"/></svg>';
+  sort.prepend(label);
+  header.replaceChildren(sort);
+  sort.onclick = () => {
+    const prev = header.getAttribute('aria-sort');
+    const order = !prev ? 'ascending' : prev === 'ascending' ? 'descending' : null;
+    for (const cell of headers) {
+      cell.removeAttribute('aria-sort');
+      $('use', cell).setAttribute('href', '#sort');
     }
-  }
-  if (current === 4) {
-    library.classList.toggle('filtered', time > 2700 && time < 10500);
-    library.classList.toggle('detail', time > 4650 && time < 10500);
-  }
-  $('.progress').style.transform = 'scaleX(' + time / duration + ')';
-  syncVideo();
-}
-function running() {
-  return !paused && !finished && !document.hidden && (inView || dialog.open);
-}
-function syncVideo() {
-  const activeClip = current === 3 && time >= 4440 ? clips[0] :
-    current === 4 && time >= 4650 && time < 10500 ? clips[1] : null;
-  for (const clip of clips) {
-    if (running() && clip === activeClip) {
-      if (clip.paused && !clip.ended && !clip.dataset.failed) {
-        clip.play().catch(e => { if (e.name !== 'AbortError') clip.dataset.failed = 'true'; });
-      }
-    } else if (!clip.paused) clip.pause();
-  }
-}
-function select(index, final = false) {
-  const resume = finished;
-  finished = false;
-  current = (index + choices.length) % choices.length;
-  time = final ? duration : 0;
-  app.dataset.scene = current;
-  choices.forEach((button, i) => {
-    button.setAttribute('aria-pressed', String(i === current));
-    stories[i].classList.toggle('current', i === current);
-    if (answers[i]) answers[i].hidden = i !== current;
-    recent[i]?.classList.toggle('current', i === current);
+    if (!order) return body.replaceChildren(...rows);
+    header.setAttribute('aria-sort', order);
+    $('use', header).setAttribute('href', '#down');
+    const cell = row => row.cells[i].textContent.replace('−','-');
+    const sorted = rows.slice().sort((a, b) => i ? Number(cell(a)) - Number(cell(b)) : cell(a).localeCompare(cell(b), 'zh-CN'));
+    body.replaceChildren(...(order === 'ascending' ? sorted : sorted.reverse()));
+  };
+});
+enableCopy($('#copy-table'), () => Array.from(table.rows, row =>
+  Array.from(row.cells, cell => cell.textContent.replace('−', '-')).join('\t')).join('\n'), '复制表格');
+
+const buttons = all('.chapters button');
+const steps = all('.explanations article');
+const panels = all('.source-panels figure');
+function select(index) {
+  buttons.forEach((button, i) => {
+    button.setAttribute('aria-pressed', String(i === index));
+    panels[i].hidden = steps[i].hidden = i !== index;
   });
-  write($('.chat-title'), recent[current]?.textContent || '资料空间');
-  write($('.caption'), choices[current].textContent);
-  write($('.count'), '0' + (current + 1) + ' / 05');
-  $('.pod').hidden = current !== 0;
-  library.hidden = current !== 4;
-  $('.exchange').hidden = current === 4;
-  for (const clip of clips) {
-    clip.pause();
-    if (clip.readyState) clip.currentTime = 0;
-  }
-  render();
-  if (resume) setPaused(paused);
 }
-function tick(now) {
-  if (!running()) return;
-  if (!last || now - last >= 33) {
-    time += last ? Math.min(100, now - last) : 0;
-    last = now;
-    if (time >= duration) {
-      // 滚动阅读时停在对应章节，不替访客滚动页面。
-      if (chapter >= 0 && !dialog.open) {
-        time = duration;
-        finished = true;
-        render();
-        action(play, '播放演示', 'play');
-        return;
-      }
-      select(current + 1);
-    } else render();
-  }
-  frame = requestAnimationFrame(tick);
-}
-function schedule() {
-  cancelAnimationFrame(frame);
-  last = 0;
-  if (running()) frame = requestAnimationFrame(tick);
-  syncVideo();
-}
-function setPaused(value) {
-  paused = value;
-  action(play, paused ? '播放演示' : '暂停演示', paused ? 'play' : 'pause');
-  schedule();
-}
-function go(index) {
-  const next = (index + choices.length) % choices.length;
-  if (chapter >= 0 && !dialog.open) {
-    chapter = next;
-    stories[next].scrollIntoView({block: 'center', behavior: 'instant'});
-  }
-  select(next, paused);
-}
-play.onclick = () => {
-  const start = paused || finished;
-  if (start && time >= duration) select(current);
-  setPaused(!start);
-};
-$('.replay').onclick = () => { select(current); setPaused(false); };
-choices.forEach((button, i) => button.onclick = () => go(i));
-$('.prev').onclick = () => go(current - 1);
-$('.next').onclick = () => go(current + 1);
-screen.onkeydown = e => {
-  if (!['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
-  e.preventDefault();
-  go(current + (e.key === 'ArrowRight' ? 1 : -1));
-  if (e.target.closest('.choice')) choices[current].focus();
-};
-let touch;
-app.addEventListener('touchstart', e => { touch = e.touches.length === 1 ? e.touches[0] : null; }, {passive: true});
-app.addEventListener('touchend', e => {
-  if (!touch || e.touches.length) return;
-  const dx = e.changedTouches[0].clientX - touch.clientX;
-  const dy = e.changedTouches[0].clientY - touch.clientY;
-  if (Math.abs(dx) > Math.max(50, Math.abs(dy) * 1.5)) go(current - Math.sign(dx));
-}, {passive: true});
+buttons.forEach((button, i) => { button.onclick = () => select(i); });
+select(0);
 
-const expand = $('.expand');
-expand.onclick = () => {
-  if (dialog.open) return dialog.close();
-  stage.style.height = stage.offsetHeight + 'px';
-  dialog.append(screen);
-  action(expand, '退出放大', 'close');
-  dialog.showModal();
-  expand.focus({preventScroll: true});
-  schedule();
-};
-dialog.onclick = e => { if (e.target === dialog) dialog.close(); };
-dialog.onclose = () => {
-  stage.append(screen);
-  stage.style.height = '';
-  action(expand, '放大演示', 'expand');
-  expand.focus({preventScroll: true});
-  if (chapter >= 0 && current !== chapter) go(current);
-  schedule();
-};
-new IntersectionObserver(([entry]) => {
-  inView = entry.isIntersecting;
-  schedule();
-}, {threshold: 0}).observe($('.device'));
-document.addEventListener('visibilitychange', schedule);
-select(0, paused);
-setPaused(paused);
-
-// 原生页面滚动。窄屏直接显示当前场景的说明，避免滚动时强制换页。
+// 预览从首屏移动到图文栏，不接管滚轮或触摸滚动。
+const preview = $('#preview');
+const origin = $('.origin');
+const destination = $('.destination');
+const desktop = $('.desk');
 const nav = all('nav a[href^="#"]');
+const movie = $('#movie');
+const film = $('.film');
+const player = $('video', film);
+const report = $('.report');
+const trial = $('#trial');
+const wide = matchMedia('(min-width:901px) and (min-height:635px) and (prefers-reduced-motion:no-preference)');
+const unit = value => Math.max(0, Math.min(1, value));
+const smooth = t => t * t * (3 - 2 * t);
 let pending = false;
 function align() {
   pending = false;
-  if (dialog.open) return;
-  const top = tour.getBoundingClientRect().top;
-  const position = innerHeight * .53;
-  const active = nav.findLast(link => $(link.hash).getBoundingClientRect().top <= position);
+  const height = innerHeight;
+  const center = (height + header.offsetHeight) / 2;
+  const active = nav.findLast(link => $(link.hash).getBoundingClientRect().top <= center);
+  if (wide.matches) {
+    const a = origin.getBoundingClientRect(), b = destination.getBoundingClientRect();
+    const start = Math.min(height * .24, center - a.height / 2);
+    const end = center - b.height / 2;
+    const distance = b.top - a.top;
+    // 垂直方向跟随滚动，水平方向先让出左侧的文字区。
+    const t = unit((start - a.top) / Math.max(1, distance + start - end));
+    const x = smooth(unit(t * 1.6));
+    const scale = 1 + (b.width / a.width - 1) * x;
+    const transform = 'translate3d(' + (b.left - a.left) * x + 'px,' + distance * t + 'px,0) scale(' + scale + ')';
+    const v = smooth(unit((height - film.getBoundingClientRect().top) / (height * .54)));
+    const r = smooth(unit((height - trial.getBoundingClientRect().top) / (height * .48)));
+    desktop.style.transform = transform;
+    film.style.setProperty('--entry', v.toFixed(3));
+    report.style.setProperty('--entry', r.toFixed(3));
+  }
   for (const link of nav) {
     if (link === active) link.setAttribute('aria-current', 'location');
     else link.removeAttribute('aria-current');
   }
-  const progress = compact.matches ? 0 : Math.max(0, Math.min(1, (220 - top) / 480));
-  const t = reduce.matches ? +(progress > .5) : progress * progress * (3 - 2 * progress);
-  tour.style.setProperty('--t', t.toFixed(4));
-  const index = compact.matches ? -1 : stories.findLastIndex(el => el.getBoundingClientRect().top <= position);
-  if (index === chapter) return;
-  chapter = index;
-  if (index >= 0) select(index, paused);
-  else if (finished) select(current);
 }
 function update() {
   if (!pending) requestAnimationFrame(align);
   pending = true;
 }
+function layout() {
+  preview.classList.toggle('moving', wide.matches);
+  if (!wide.matches) {
+    desktop.style.transform = '';
+    film.style.removeProperty('--entry');
+    report.style.removeProperty('--entry');
+  }
+  align();
+}
+wide.addEventListener('change', layout);
 window.addEventListener('scroll', update, {passive: true});
 window.addEventListener('resize', update);
-align();
+window.addEventListener('pageshow', update);
+const geometry = new ResizeObserver(update);
+for (const node of [origin, destination, preview, header]) geometry.observe(node);
+layout();
 
-const model = $('model-viewer');
-const formats = all('.formats button'), works = all('.work'), descriptions = all('.gallery-info article');
-function chooseWork(i) {
-  formats.forEach((button, j) => {
-    button.setAttribute('aria-pressed', String(i === j));
-    works[j].hidden = descriptions[j].hidden = i !== j;
-  });
-  if (i !== 2) $('.work video').pause();
-}
-formats.forEach((button, i) => button.onclick = () => chooseWork(i));
-$('.story a[href="#media"]').onclick = () => chooseWork(0);
-function modelFallback() {
-  $('#model-hint').textContent = '此浏览器无法显示交互模型。可下载 GLB 或切换到视频查看。';
-  model.replaceWith($('img', model));
-  $('.reset').hidden = true;
-}
-model.addEventListener('error', modelFallback, {once: true});
+// 靠近视频再加载。只在首次进入视口时静音播放一次，离开即暂停。
 new IntersectionObserver(([entry], observer) => {
   if (!entry.isIntersecting) return;
+  player.preload = 'auto';
   observer.disconnect();
-  import('./assets/model-viewer.min.js').catch(modelFallback);
-}, {rootMargin: '500px'}).observe($('.exhibit'));
-$('.reset').onclick = () => {
-  model.cameraOrbit = '-26deg 72deg auto';
-  model.cameraTarget = 'auto auto auto';
-  model.fieldOfView = 'auto';
-  model.jumpCameraToGoal?.();
-};
+}, {rootMargin: '320px'}).observe(movie);
+let played = false;
+player.addEventListener('play', () => { played = true; });
+new IntersectionObserver(([entry]) => {
+  if (!entry.isIntersecting) {
+    if (!document.fullscreenElement) player.pause();
+  } else if (entry.intersectionRatio >= .8 && !played && !reduce.matches && player.muted) {
+    played = true;
+    player.play().catch(() => {});
+  }
+}, {threshold: [0, .8]}).observe(player);
+document.addEventListener('visibilitychange', () => { if (document.hidden) player.pause(); });
 
 const motion = $('.motion');
 const stopSkater = setupFooterSkater($('#skater'), $('.skate-rail'), reduce.matches);
@@ -311,9 +210,4 @@ function setStill(value) {
 }
 motion.onclick = () => setStill(!still);
 setStill(reduce.matches);
-reduce.addEventListener('change', () => {
-  setStill(reduce.matches);
-  select(current, reduce.matches);
-  setPaused(reduce.matches);
-  align();
-});
+reduce.addEventListener('change', () => setStill(reduce.matches));

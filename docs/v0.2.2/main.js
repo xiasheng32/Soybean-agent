@@ -6,7 +6,6 @@ const header = $('#head');
 const menu = $('.menu');
 const nav = all('nav a');
 const sections = nav.map(link => $(link.hash));
-const dialog = $('dialog');
 
 function showMenu(open) {
   header.classList.toggle('open', open);
@@ -118,66 +117,25 @@ all('.details details').forEach(item => {
 });
 
 const choices = all('.choice');
-const images = all('.shot img');
 const stories = all('.story article');
-const resetQuestion = enableCopy($('.story .copy-prompt'), () => $('h3', stories[current]));
-const zoom = $('.zoom');
-const large = $('picture', zoom);
-let current = 0;
-function loadLarge() {
-  zoom.classList.remove('large');
-  const source = images[current];
-  $('img', large).src = source.src;
-  $('img', large).alt = source.alt;
-}
-function select(index) {
-  resetQuestion();
-  current = (index + images.length) % images.length;
-  guide.play(choices[current].dataset.pose, true);
-  choices.forEach((button, i) => {
-    button.setAttribute('aria-pressed', String(i === current));
-    stories[i].hidden = i !== current;
-    images[i].classList.toggle('active', i === current);
-    images[i].setAttribute('aria-hidden', String(i !== current));
-  });
-  $('.caption').textContent = choices[current].textContent;
-  $('.count').textContent = [current + 1, images.length].map(n => String(n).padStart(2, '0')).join(' / ');
-  if (dialog.open) loadLarge();
-}
-select(0);
-choices.forEach((button,i) => button.onclick = () => select(i));
-all('.prev').forEach(btn => btn.onclick = () => select(current - 1));
-all('.next').forEach(btn => btn.onclick = () => select(current + 1));
-function move(e) {
-  if (!['ArrowLeft','ArrowRight'].includes(e.key) || zoom.classList.contains('large')) return;
-  e.preventDefault();
-  select(current + (e.key === 'ArrowLeft' ? -1 : 1));
-  if (e.target.closest('.choice')) choices[current].focus();
-}
-$('.tour').onkeydown = dialog.onkeydown = move;
-$('.shot').onclick = () => {
-  loadLarge();
-  dialog.showModal();
-};
-$('.close').onclick = () => dialog.close();
-dialog.onclick = e => { if (e.target === dialog) dialog.close(); };
-dialog.onclose = () => zoom.classList.remove('large');
-zoom.onclick = e => {
-  const x = e.offsetX / large.clientWidth;
-  const y = e.offsetY / large.clientHeight;
-  if (zoom.classList.toggle('large')) {
-    zoom.scrollTo(large.clientWidth * x - zoom.clientWidth / 2, large.clientHeight * y - zoom.clientHeight / 2);
-  }
-};
-
-let touch;
-$('.shot').addEventListener('touchstart', e => { touch = e.touches[0]; }, {passive:true});
-$('.shot').addEventListener('touchend', e => {
-  if (!touch || e.touches.length) return;
-  const dx = e.changedTouches[0].clientX - touch.clientX;
-  const dy = e.changedTouches[0].clientY - touch.clientY;
-  if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) select(current - Math.sign(dx));
-}, {passive:true});
+const resetQuestion = enableCopy($('.story .copy-prompt'), () => $('.story article:not([hidden]) h3'));
+choices.forEach((button, index) => {
+  button.onclick = () => {
+    resetQuestion();
+    guide.play(button.dataset.pose, true);
+    choices.forEach((choice, i) => {
+      choice.setAttribute('aria-pressed', String(i === index));
+      stories[i].hidden = i !== index;
+    });
+  };
+  button.onkeydown = event => {
+    if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+    event.preventDefault();
+    const next = choices[(index + (event.key === 'ArrowLeft' ? -1 : 1) + choices.length) % choices.length];
+    next.focus();
+    next.click();
+  };
+});
 
 // 点击封面后交给浏览器原生控件，保留音量、字幕和全屏操作。
 const film = $('video');

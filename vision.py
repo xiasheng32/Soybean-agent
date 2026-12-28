@@ -1,4 +1,4 @@
-"""本地图片输入与 Chat Completions 的工具图片适配。"""
+"""本地图片输入与 Responses 工具图片适配。"""
 
 import base64
 import re
@@ -103,35 +103,29 @@ def image_url(file: Path) -> str:
 
 
 def user_message(question: str, root: Path) -> dict:
-    """支持直接粘贴路径、终端拖入图片，或 /image "路径" 问题。"""
+    """仅在输入内容是单个本地图片路径时附加图片。"""
     message = {"role": "user", "content": question}
-    if question == "/image" or question.startswith("/image "):
-        args = shlex.split(question)
-        if len(args) < 2:
-            raise ValueError('用法：/image "图片路径" 你的问题')
-        path = args[1]
-        prompt = " ".join(args[2:])
-    else:
-        path = question
-        prompt = ""
-        if Path(path.strip("'\"")).suffix.lower() not in IMAGE_TYPES:
-            return message
-        try:
-            if not local_path(root, path).is_file():
-                parts = shlex.split(question)
-                if len(parts) != 1 or not local_path(root, parts[0]).is_file():
-                    return message
-                path = parts[0]
-        except (OSError, ValueError, RuntimeError):
-            return message
+    if Path(question.strip("'\"")).suffix.lower() not in IMAGE_TYPES:
+        return message
+    try:
+        path = local_path(root, question)
+        if not path.is_file():
+            parts = shlex.split(question)
+            if len(parts) != 1 or parts[0] == question:
+                return message
+            path = local_path(root, parts[0])
+            if not path.is_file():
+                return message
+    except (OSError, ValueError, RuntimeError):
+        return message
     return {"role": "user", "content": [
-        {"type": "input_text", "text": prompt or "请描述这张图片，并识别其中的文字。"},
-        {"type": "input_image", "image_url": image_url(local_path(root, path)), "detail": "auto"},
+        {"type": "input_text", "text": "请描述这张图片，并识别其中的文字。"},
+        {"type": "input_image", "image_url": image_url(path), "detail": "auto"},
     ]}
 
 
 def forward_tool_images(data: CallModelData) -> ModelInputData:
-    """Chat Completions 的工具消息只接收文本，将图片放在同批工具结果之后。"""
+    """将工具图片放在同批工具结果之后，兼容只接收文本工具输出的平台。"""
     messages = []
     images = []
     for item in data.model_data.input:

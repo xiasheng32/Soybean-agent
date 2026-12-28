@@ -103,7 +103,7 @@ export function highlightCode(div) {
   }, 150));
 }
 
-async function copyText(value) {
+export async function copyText(value) {
   if (navigator.clipboard?.writeText) {
     try {
       await navigator.clipboard.writeText(value);
@@ -121,7 +121,7 @@ async function copyText(value) {
     field.focus({ preventScroll: true });
     field.select();
     field.setSelectionRange(0, field.value.length);
-    if (!document.execCommand('copy')) throw Error('无法复制代码，请手动选择后复制。');
+    if (!document.execCommand('copy')) throw Error('无法复制，请手动选择后复制。');
   } finally {
     field.remove();
     previous?.focus?.({ preventScroll: true });
@@ -148,6 +148,6 @@ async function copyCode(button) {
       copyTimers.delete(button);
     }, 1800));
   } catch (_) {
-    toast('无法复制代码，请手动选择后复制。');
+    toast('无法复制，请手动选择后复制。');
   }
 }

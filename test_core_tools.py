@@ -1,68 +1,60 @@
 """离线测试：只在临时目录中写入和执行命令，不调用模型或 MCP。"""
 
 import asyncio
-import base64
 import json
 import os
 import re
 import shlex
 import shutil
-import struct
 import subprocess
 import sys
 import tempfile
 import unittest
 import zipfile
-from contextlib import asynccontextmanager, redirect_stderr, redirect_stdout
+from contextlib import asynccontextmanager, redirect_stderr
 from io import StringIO
 from pathlib import Path
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, patch
 
 import httpx
-from agents import ModelResponse, RunConfig, Runner, Usage, custom_span, trace
+from agents import (
+    ModelBehaviorError, ModelResponse, RunConfig, RunContextWrapper, Runner, ToolErrorFormatterArgs, Usage,
+    custom_span, trace,
+)
 from agents.mcp import MCPServerStreamableHttp
 from agents.tool_context import ToolContext
 from agents.run_config import CallModelData, ModelInputData
 from openpyxl import Workbook
 from PIL import Image
 from mcp import Tool
-from prompt_toolkit.application import create_app_session
-from prompt_toolkit.completion import CompleteEvent
-from prompt_toolkit.document import Document
-from prompt_toolkit.input import create_input, create_pipe_input
-from prompt_toolkit.input.typeahead import get_typeahead
-from prompt_toolkit.output import DummyOutput
 from pptx import Presentation
-from rich.cells import cell_len
-from rich.text import Text
 from openai.types.responses import ResponseFunctionToolCall, ResponseOutputMessage, ResponseOutputText
 
 if __name__ == "__main__":
     sys.dont_write_bytecode = True
 
 if __package__:
-    from . import bot02, media_tools, welcome
-    from .bot02 import agent, approve_actions, confirm_actions, make_run_config
-    from .command_input import COMMANDS, SlashCompleter, command_session
+    from . import agent_runtime, media_prompts, media_tools, media_options
+    from .agent_runtime import agent, make_run_config
     from .core_tools import CORE_TOOLS
     from .documents import extract_text
     from . import mcp_servers
     from .mentions import build_message
-    from .tool_loader import GROUPS, LOCAL_TOOLS, MAX_ACTIVE, MODES, WRITE_GROUPS, for_question
-    from .tool_calls import ToolCalls, primary, summarize_result
+    from .tool_loader import GROUPS, LOCAL_TOOLS, MAX_ACTIVE, WRITE_GROUPS, for_question
+    from .tool_calls import primary, summarize_result
     from .vision import forward_tool_images, user_message
 else:
-    import bot02
+    import agent_runtime
+    import media_prompts
     import media_tools
-    import welcome
-    from bot02 import agent, approve_actions, confirm_actions, make_run_config
-    from command_input import COMMANDS, SlashCompleter, command_session
+    import media_options
+    from agent_runtime import agent, make_run_config
     from core_tools import CORE_TOOLS
     from documents import extract_text
     import mcp_servers
     from mentions import build_message
-    from tool_loader import GROUPS, LOCAL_TOOLS, MAX_ACTIVE, MODES, WRITE_GROUPS, for_question
-    from tool_calls import ToolCalls, primary, summarize_result
+    from tool_loader import GROUPS, LOCAL_TOOLS, MAX_ACTIVE, WRITE_GROUPS, for_question
+    from tool_calls import primary, summarize_result
     from vision import forward_tool_images, user_message
 
 
@@ -106,7 +98,7 @@ class CoreToolsTest(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve() / "project"
         self.root.mkdir()
-        self.enterContext(patch.object(bot02, "SETTINGS_FILE", self.root.parent / "settings.json"))
+        self.enterContext(patch.object(agent_runtime, "SETTINGS_FILE", self.root.parent / "settings.json"))
         self.tools = {tool.name: tool for tool in CORE_TOOLS}
 
     async def call(self, name, **kwargs):
@@ -154,11 +146,10 @@ class CoreToolsTest(unittest.IsolatedAsyncioTestCase):
         Image.new("RGB", (30, 20), "blue").save(image)
         output = await self.call("read", path=str(image))
         self.assertTrue(output.image_url.startswith("data:image/png;base64,"))
-        for prompt in (str(image), shlex.quote(str(image)), str(image).replace(" ", "\\ "),
-                       image.as_uri(), f'/image "{image}" 识别颜色'):
+        for prompt in (str(image), shlex.quote(str(image)), str(image).replace(" ", "\\ "), image.as_uri()):
             content = user_message(prompt, self.root)["content"]
             self.assertEqual(content[1]["image_url"], output.image_url)
-        self.assertEqual(content[0]["text"], "识别颜色")
+            self.assertEqual(content[0]["text"], "请描述这张图片，并识别其中的文字。")
         self.assertEqual(user_message("查看 test.png", self.root)["content"], "查看 test.png")
         image.write_text("invalid")
         self.assertIn("操作失败", await self.call("read", path=str(image)))
@@ -183,7 +174,7 @@ class CoreToolsTest(unittest.IsolatedAsyncioTestCase):
             shutil.copyfile(Path(__file__).parent / "tests/fixtures/photo.heic", photo)
             output = await self.call("read", path=name)
             self.assertTrue(output.image_url.startswith("data:image/jpeg;base64,"))
-            for prompt in (name, f"/image {name} 看图", f"看看 @{name}"):
+            for prompt in (name, f"看看 @{name}"):
                 message, _, warnings = build_message(prompt, self.root)
                 self.assertEqual(warnings, [])
                 self.assertEqual(message["content"][1]["image_url"], output.image_url)
@@ -204,103 +195,6 @@ class CoreToolsTest(unittest.IsolatedAsyncioTestCase):
         output = await self.call("bash", command="python -c 'print(100000 * chr(65))'")
         self.assertIn("截断", output)
         self.assertLess(len(output), 17000)
-
-    def test_slash_candidates(self):
-        completer = SlashCompleter({
-            "/model": {label.lower(): label for label in bot02.MODEL_LABELS.values()},
-            "/effort": {"low": "低", "high": "高", "max": "最高"},
-            "/mode": dict(MODES),
-        })
-
-        def options(text):
-            return [c.text for c in completer.get_completions(Document(text), CompleteEvent())]
-
-        self.assertEqual(options("/"), list(COMMANDS))
-        self.assertEqual(options("/E"), ["/effort"])
-        self.assertEqual(options("/q"), ["/quit"])
-        self.assertEqual(options("/effort "), ["low", "high", "max"])
-        self.assertEqual(options("/effort  m"), ["max"])
-        self.assertEqual(options("/effort h"), ["high"])
-        self.assertEqual(options("/model "), ["qwen4-35b-a3b", "deepseek-v4.1-flash"])
-        self.assertEqual(options("/model qwen4-"), ["qwen4-35b-a3b"])
-        self.assertEqual(options("/model DeepSeek-V4.1"), ["deepseek-v4.1-flash"])
-        menu = completer.get_completions(Document("/model "), CompleteEvent())
-        self.assertEqual([c.display_text for c in menu], ["Qwen4-35B-A3B", "DeepSeek-V4.1-Flash"])
-        self.assertEqual(options("/mode "), ["qa", "full"])
-        self.assertEqual(options("/mode f"), ["full"])
-        completer.set_arguments("/effort", {"off": "", "low": "", "high": "", "xhigh": ""})
-        self.assertEqual(options("/effort "), ["off", "low", "high", "xhigh"])
-        for line in ("", "查看 /tools", "/Users/example/图.png", "/image /tmp/a.png", "/etc/hosts", "/tools "):
-            self.assertEqual(options(line), [])
-
-    async def test_slash_keys(self):
-        arguments = {
-            "/model": {name: "" for name in bot02.MODELS},
-            "/effort": {"low": "低", "high": "高", "max": "最高"},
-            "/mode": dict(MODES),
-        }
-        with (
-            patch.dict(os.environ, TERM="xterm-256color"),
-            create_pipe_input() as pipe,
-            create_app_session(input=pipe, output=DummyOutput()),
-        ):
-            session = command_session(arguments, welcome.ACCENT)
-
-            async def submit(keys):
-                pipe.send_text(keys + "\r")
-                return await asyncio.wait_for(session.prompt_async(), timeout=2)
-
-            self.assertEqual(await submit("/to\t"), "/tools")
-            self.assertEqual(await submit("/ef\th\t"), "/effort high")
-            self.assertEqual(await submit('/im\t"/tmp/图 1.png" 描述'), '/image "/tmp/图 1.png" 描述')
-            self.assertEqual(await submit("/effort"), "/effort")
-            self.assertEqual(await submit("/quit"), "/quit")
-            self.assertEqual(await submit("/q\t"), "/quit")
-            self.assertEqual(await submit("/qu\r"), "/quit")
-            self.assertEqual(await submit("/Users/example/图片.png"), "/Users/example/图片.png")
-            self.assertEqual(await submit("普通问题 /help"), "普通问题 /help")
-
-            async def select(prefix, keys):
-                def menu_ready(buffer):
-                    if buffer.complete_state and buffer.complete_state.completions:
-                        buffer.on_completions_changed -= menu_ready
-                        pipe.send_text(keys)
-
-                session.default_buffer.on_completions_changed += menu_ready
-                pipe.send_text(prefix)
-                return await asyncio.wait_for(session.prompt_async(), timeout=2)
-
-            self.assertEqual(await select("/", "\x1b[B\x1b[B\r"), "/tools")
-            self.assertEqual(await select("/", "\x1b[A\r"), "/quit")
-            self.assertEqual(await select("/e", "\x1b[B\rhi\t\r"), "/effort high")
-            self.assertEqual(await select("/e", "\x1b[A\x1bff\tlow\r"), "/effort low")
-
-    @unittest.skipUnless(hasattr(os, "openpty"), "需要伪终端")
-    async def test_busy_input(self):
-        import select
-        import termios
-
-        master, slave = os.openpty()
-        self.addCleanup(os.close, master)
-        stream = self.enterContext(os.fdopen(slave, "r", encoding="utf-8"))
-        source = create_input(stdin=stream)
-        with create_app_session(input=source, output=DummyOutput()):
-            session = command_session({}, welcome.ACCENT)
-            original = termios.tcgetattr(slave)
-            with bot02.busy_input(session):
-                os.write(master, b"\x1b[A\x1b[B" * 96 + b"/quit")
-                pending = []
-                async with asyncio.timeout(2):
-                    while len(pending) < 5:
-                        await asyncio.sleep(0.01)
-                        pending.extend(get_typeahead(source))
-                self.assertEqual("".join(key.data for key in pending), "/quit")
-                self.assertFalse(select.select([master], [], [], 0)[0])
-            # macOS 恢复规范模式后会暂时设置 PENDIN，下一次读取才清除。
-            os.write(master, b"ok\n")
-            self.assertTrue(select.select([slave], [], [], 1)[0])
-            self.assertEqual(os.read(slave, 100), b"ok\n")
-            self.assertEqual(termios.tcgetattr(slave), original)
 
     def test_documents(self):
         make_docx(self.root / "报告.docx", ["第一段", "第二段"])
@@ -390,6 +284,19 @@ class CoreToolsTest(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(attached)
                 self.assertIn("无法解析", warnings[0])
 
+    async def test_long_plain_text_continuation_and_shell_tail(self):
+        lines = [str(i) + " 字" * 250 for i in range(100)]
+        (self.root / "长文件.txt").write_text("\n".join(lines))
+        first = await self.call("read", path="长文件.txt")
+        message, _, _ = build_message("@长文件.txt", self.root)
+        self.assertIn(first, message["content"])
+        offset = int(re.search(r"offset=(\d+)", first)[1])
+        self.assertEqual(first.splitlines()[:-1], lines[:offset-1])
+        self.assertTrue((await self.call("read", path="长文件.txt", offset=offset)).startswith(lines[offset-1]))
+        output = await self.call("bash", command="python -c 'print(80000 * chr(65))'; echo final-error; exit 7")
+        self.assertIn("退出码 7", output)
+        self.assertTrue(output.endswith("final-error\n"))
+
     async def test_document_pagination(self):
         lines = [f"第{i}行" + "数据" * 90 for i in range(240)]
         make_docx(self.root / "长文档.docm", lines)
@@ -406,29 +313,6 @@ class CoreToolsTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(collected + page.splitlines(), lines)
 
     def test_tool_calls(self):
-        output = StringIO()
-        calls = ToolCalls(bot02.Console(file=output, width=80, color_system=None))
-        calls.start("1", "load_tools", '{"group": "日期时间"}')
-        self.assertEqual(calls.status(), "正在调用 load_tools(日期时间)")
-        calls.end("1", "当前可调用：get_current_time")
-        self.assertEqual(calls.status(), "")
-        calls.start("2", "get_current_time", '{"timezone": "UTC"}')
-        calls.end("2", "UTC 12:00")
-        calls.start("3", "read", '{"path": "a.txt", "offset": 1, "limit": 200}')
-        calls.start("4", "read", '{"path": "b.txt"}')
-        calls.end("3", "操作失败：文件不存在")
-        calls.end("4", "成功")
-        calls.start("5", "write", '{"path": "b.txt", "content": "很长的正文"}')
-        calls.end("5", "已写入 b.txt（2 字节）。")
-
-        lines = output.getvalue().splitlines()
-        self.assertEqual(len(lines), 5)
-        self.assertRegex(lines[0], r"^load_tools\(日期时间\).*当前可调用：get_current_time$")
-        self.assertRegex(lines[1], r"^get_current_time\(UTC\).*UTC 12:00$")
-        self.assertRegex(lines[2], r"^read\(a.txt\).*操作失败：文件不存在$")
-        self.assertRegex(lines[3], r"^read\(b.txt\).*成功$")
-        self.assertRegex(lines[4], r"^write\(b.txt\).*已写入 b.txt（2 字节）。$")
-
         self.assertEqual(primary('{"path": "a.txt", "content": "x"}'), "a.txt")
         self.assertEqual(primary('{"command": "ls -l"}'), "ls -l")
         self.assertEqual(primary("不是 JSON"), "")
@@ -440,56 +324,6 @@ class CoreToolsTest(unittest.IsolatedAsyncioTestCase):
         for payload in (weather, [weather], weather["text"]):
             self.assertEqual(summarize_result(payload), ("已返回结果", False))
         self.assertEqual(summarize_result({"type": "text", "text": "MCP 调用失败"}), ("MCP 调用失败", True))
-
-    async def test_tool_calls_from_run(self):
-        output = StringIO()
-        console = bot02.Console(file=output, width=80, color_system=None)
-        hooks = bot02.ToolLog(console)
-        assistant = for_question(agent, AsyncMock(), "full")
-        load = ResponseFunctionToolCall(
-            type="function_call", name="load_tools", call_id="call_0",
-            arguments=json.dumps({"group": "日期时间"}),
-        )
-        call = ResponseFunctionToolCall(
-            type="function_call", name="get_current_time", call_id="call_1",
-            arguments=json.dumps({"timezone": "UTC"}),
-        )
-        end = ResponseOutputMessage(
-            type="message", id="message_1", role="assistant", status="completed",
-            content=[ResponseOutputText(type="output_text", text="已查询 UTC 时间", annotations=[])],
-        )
-        replies = [ModelResponse(output=[item], usage=Usage(), response_id=None) for item in (load, call, end)]
-        config = RunConfig(tracing_disabled=True)
-        with patch.object(agent.model, "get_response", AsyncMock(side_effect=replies)):
-            await Runner.run(assistant, "test", context=self.root, run_config=config, hooks=hooks)
-        lines = output.getvalue().splitlines()
-        self.assertEqual(len(lines), 2)
-        self.assertRegex(lines[0], r"^load_tools\(日期时间\).*当前可调用：get_current_time$")
-        self.assertRegex(lines[1], r"^get_current_time\(UTC\).*UTC\+0000\)$")
-        hooks.reset()
-        self.assertEqual(hooks.calls.running, {})
-        self.assertEqual(hooks.calls.status(), "")
-
-    def test_at_completion(self):
-        (self.root / "src").mkdir()
-        (self.root / "src" / "app.py").write_text("print(1)")
-        (self.root / "readme.md").write_text("hi")
-        (self.root / ".hidden").write_text("x")
-        completer = SlashCompleter({}, self.root)
-
-        def options(text):
-            return [c.text for c in completer.get_completions(Document(text), CompleteEvent())]
-
-        self.assertEqual(options("@"), ["src/", "readme.md"])
-        self.assertEqual(options("@s"), ["src/"])
-        self.assertEqual(options("@src/"), ["app.py"])
-        self.assertEqual(options("@src/a"), ["app.py"])
-        self.assertEqual(options("@."), [".hidden"])
-        self.assertEqual(options("看看 @r"), ["readme.md"])
-        self.assertEqual(options("@missing"), [])
-        self.assertEqual(options("邮箱 a@b.com"), [])
-        completion = next(completer.get_completions(Document("@src/a"), CompleteEvent()))
-        self.assertEqual(completion.start_position, -1)
 
     def test_mentions(self):
         (self.root / "note.txt").write_text("第一行\n第二行")
@@ -557,413 +391,181 @@ class CoreToolsTest(unittest.IsolatedAsyncioTestCase):
         message, _, _ = build_message("@config.txt", self.root)
         self.assertNotIn("sk-" + "x" * 32, message["content"])
 
-        # /image 仍走原有图片输入逻辑。
-        message, attached, warnings = build_message('/image "图.png" 识别', self.root)
-        self.assertEqual((attached, warnings), ([], []))
-        self.assertEqual([part["type"] for part in message["content"]], ["input_text", "input_image"])
+        # 旧命令不能触发文件读取。
+        for prompt in ("/image", "/image 图.png", '/image "图.png" 识别'):
+            message, attached, warnings = build_message(prompt, self.root)
+            self.assertEqual((attached, warnings), ([], []))
+            self.assertEqual(message, {"role": "user", "content": prompt})
 
-    async def test_at_keys(self):
-        (self.root / "src").mkdir()
-        (self.root / "src" / "app.py").write_text("print(1)")
+    def test_media_prompt_limits_and_verbatim_requirements(self):
+        brief = '海报写「春分」；不要字幕。'
+        plan = dict(detail="叶片微动", shot="低角度", sound="雨声")
+        self.assertEqual(media_prompts.compose(brief, dict(as_is=True), False), brief)
+        self.assertEqual(media_prompts.compose(brief, plan, False), brief + "\n叶片微动\n低角度")
+        self.assertEqual(media_prompts.compose(brief, plan, True, audio=False), brief + "\n叶片微动\n低角度")
+        self.assertEqual(media_prompts.compose(brief, plan, True, audio=True), brief + "\n叶片微动\n低角度\n雨声")
+        for video, latin, chinese in [(False, 25000, 10500), (True, 26000, 11000)]:
+            mixed = "a" * latin + "花" * chinese
+            self.assertEqual(media_prompts.compose(mixed, plan, video), mixed)
+            with self.assertRaises(media_prompts.BriefError):
+                media_prompts.compose(mixed + "a", plan, video)
 
-        async def submit(keys):
-            # 每种输入用独立会话，避免批量按键在相邻提示之间串扰。
-            with (
-                patch.dict(os.environ, TERM="xterm-256color"),
-                create_pipe_input() as pipe,
-                create_app_session(input=pipe, output=DummyOutput()),
-            ):
-                session = command_session({}, welcome.ACCENT, self.root)
-                pipe.send_text(keys + "\r")
-                return await asyncio.wait_for(session.prompt_async(), timeout=2)
-
-        # Tab 补全目录后再回车补全文件，第二次回车才提交。
-        self.assertEqual(await submit("@sr\t\r\r"), "@src/app.py")
-        # 已经完整输入的路径，回车直接提交。
-        self.assertEqual(await submit("@src/app.py"), "@src/app.py")
-        # 没有候选时回车照常提交，邮箱写法不会被拦截。
-        self.assertEqual(await submit("联系 @张三"), "联系 @张三")
-        self.assertEqual(await submit("邮箱 a@b.com"), "邮箱 a@b.com")
-
-    async def test_complete_command_submits(self):
-        arguments = {
-            "/model": {name: "" for name in bot02.MODELS},
-            "/effort": {"low": "低", "high": "高", "max": "最高"},
-            "/mode": dict(MODES),
-        }
-
-        async def submit(keys):
-            with (
-                patch.dict(os.environ, TERM="xterm-256color"),
-                create_pipe_input() as pipe,
-                create_app_session(input=pipe, output=DummyOutput()),
-            ):
-                session = command_session(arguments, welcome.ACCENT, self.root)
-                pipe.send_text(keys + "\r")
-                return await asyncio.wait_for(session.prompt_async(), timeout=2)
-
-        # 完整命令和完整参数直接提交，不会被相近候选改写。
-        self.assertEqual(await submit("/mode"), "/mode")
-        self.assertEqual(await submit("/model"), "/model")
-        self.assertEqual(await submit("/effort high"), "/effort high")
-        # 未写完的部分先补全，再回车才提交。
-        self.assertEqual(await submit("/mod\r\r"), "/model ")
-        self.assertEqual(await submit("/effort hi\r\r"), "/effort high")
-
-    async def test_clear_conversation(self):
-        reply = Mock(final_output="已回答", interruptions=[])
-        reply.to_input_list.side_effect = lambda: [{"role": "assistant", "content": "旧回复"}]
-        commands = ["旧问题", "追问", "/effort high", "/clear", "新问题", "/quit"]
-        with (
-            patch.object(sys, "argv", ["bot02.py", "--workspace", str(self.root)]),
-            patch.object(bot02, "client", AsyncMock()),
-            patch.object(bot02.Console, "input", side_effect=commands),
-            patch.object(bot02.Console, "clear") as clear,
-            patch.object(bot02, "show_welcome") as welcome,
-            patch.object(Runner, "run", AsyncMock(return_value=reply)) as run,
-            redirect_stdout(StringIO()),
-        ):
-            await bot02.main()
-        clear.assert_called_once()
-        self.assertEqual(welcome.call_count, 2)
-        self.assertEqual(welcome.call_args.args[2:], ("high", self.root))
-        self.assertEqual(run.await_count, 3)
-        self.assertEqual(run.await_args_list[1].args[1][0]["content"], "旧回复")
-        self.assertEqual(run.await_args.args[1], [{"role": "user", "content": "新问题"}])
-
-    async def test_terminal_media_choice_each_time(self):
-        output = StringIO()
-        console = bot02.Console(file=output, width=100, color_system=None)
-        timer = bot02.ThinkingTimer(ToolCalls(console), None)
-        self.tools.update(media_tools.generation_tools(choose_media=timer.choose_media))
+    async def test_session_image_and_video_generation(self):
+        self.tools.update(media_tools.generation_tools(self.root))
         with (
             patch.dict(os.environ, DASHSCOPE_API_KEY="offline"),
-            patch.object(console, "input", side_effect=[
-                "0", "", "2", "", "46", "8", "2", "1", "1",
-                "1", "2", "2", "1", "1", "", "2", "2", "2", EOFError(),
-            ]),
-            patch.object(media_tools, "AsyncClient") as client,
+            patch.object(media_tools, "AsyncClient"),
             patch.object(media_tools, "_generate", new_callable=AsyncMock) as generate,
-            patch.object(media_tools, "_save_result", new_callable=AsyncMock, return_value="已保存"),
+            patch.object(media_tools, "_save_result", new_callable=AsyncMock, return_value={"file": "media"}),
         ):
-            for name in ("generate_image", "generate_3d"):
-                self.assertIn("取消", await self.call(name, prompt="豆荚"))
-            client.assert_not_called()
-            self.assertEqual(await self.call("generate_video", prompt="豆荚", duration=5), "已保存")
-            self.assertEqual(generate.await_args.args[-1], dict(duration=8, resolution="1080p", aspect_ratio="16:9"))
-            self.assertEqual(await self.call("generate_3d", prompt="豆荚"), "已保存")
-            self.assertEqual(generate.await_args.args[-1], dict(geometry_quality="standard", texture=False, pbr=False))
-            self.assertEqual(await self.call("generate_image", prompt="豆荚"), "已保存")
-            self.assertEqual(generate.await_args.args[-3], "qwen-image-3.0-pro")
-            self.assertEqual(generate.await_args.args[-1], dict(n=1, size="1280*720", prompt_extend=False))
-            self.assertEqual(await self.call("generate_video", prompt="豆荚"), "已保存")
-            self.assertEqual(generate.await_args.args[-3], "happywan")
-            self.assertEqual(generate.await_args.args[-1], dict(reference_task_type="auto", resolution="720P",
-                                                               duration=2, ratio="16:9", audio=False))
-            self.assertIn("取消", await self.call("generate_3d", prompt="豆荚"))
-            self.assertEqual(generate.await_count, 4)
-        for text in ("Kling Image 4.0", "1080P 正片 · 8 秒 · 约 ¥12.00", "标准 · 无贴图 · 约 ¥0.70",
-                     "1K · 约 ¥0.25", "720P · 2 秒 · 约 ¥1.20"):
-            self.assertIn(text, output.getvalue())
+            for name, model, params in (
+                ("generate_image", "kling/kling-v4-image-generation", dict(resolution="4k", aspect_ratio="auto", result_type="single", n=1)),
+                ("generate_video", "kling/kling-v4.5-preview-video-generation", dict(resolution="480p", duration=5)),
+            ):
+                self.assertIn("media", str(await self.call(name, prompt="豆荚")))
+                self.assertEqual(generate.await_args.args[-3], model)
+                self.assertEqual(generate.await_args.args[-1], params)
+                self.assertIn("不再重复生成", await self.call(name, prompt="豆荚"))
+            self.assertEqual(generate.await_count, 2)
 
-    async def test_media_no_submission_without_valid_confirmation(self):
-        self.tools.update(media_tools.generation_tools())
-        with patch.dict(os.environ, DASHSCOPE_API_KEY="offline"), patch.object(media_tools, "AsyncClient") as client:
-            for name in ("generate_image", "generate_video", "generate_3d"):
-                self.assertIn("未确认", await self.call(name, prompt="豆荚"))
-            choose = AsyncMock()
-            self.tools.update(media_tools.generation_tools(choose_media=choose))
-            self.assertIn("1024", await self.call("generate_3d", prompt="豆" * 1025))
-            self.assertIn("时长", await self.call("generate_video", prompt="豆荚", duration=1))
-            self.assertIn("描述", await self.call("generate_image", prompt=" "))
-            choose.assert_not_awaited()
-            client.assert_not_called()
+    async def test_media_polling_only_checks_the_original_task(self):
+        for model, interval in ((media_tools.IMAGE, 3), (media_tools.VIDEO, 5)):
+            client = AsyncMock()
+            client.post.return_value = httpx.Response(200, json={"output": {"task_id": "original", "task_status": "PENDING"}})
+            client.get.side_effect = [httpx.Response(200, json={"output": {"task_status": status}})
+                                      for status in ("RUNNING", "SUCCEEDED")]
+            with patch.object(media_tools.asyncio, "sleep", AsyncMock()) as sleep:
+                await media_tools._generate(client, {}, model, "豆荚", {})
+            client.post.assert_awaited_once()
+            self.assertEqual([c.args[0] for c in sleep.await_args_list], [interval, interval])
+            self.assertEqual([c.args[0] for c in client.get.await_args_list],
+                             [media_tools.ORIGIN + "/api/v1/tasks/original"] * 2)
 
-    def test_tripo_geometry_texture_prices_and_parameters(self):
-        offer = media_tools.tripo_offer()
-        option, = offer.models
-        self.assertEqual(option.geometry, {"标准": 70, "Ultra": 210})
-        self.assertEqual(option.textures, {"无贴图": 0, "2K 贴图": 70, "4K 贴图": 140, "8K 贴图": 210})
-        for geometry, base in option.geometry.items():
-            for texture, extra in option.textures.items():
-                result = offer.select(f"{geometry} · {texture}")
-                self.assertIn(f"¥{(base + extra)/100:.2f}", result.summary)
-                quality = {"2K 贴图": "standard", "4K 贴图": "detailed", "8K 贴图": "extreme"}.get(texture)
-                params = dict(geometry_quality="standard" if geometry == "标准" else "ultra",
-                              texture=bool(quality), pbr=bool(quality))
-                if quality:
-                    params["texture_quality"] = quality
-                self.assertEqual(result.parameters, params)
-        for invalid in ("Ultra", "标准 · 1K 贴图", "无贴图"):
+    async def test_media_poll_transient_errors_never_repeat_paid_submission(self):
+        client = AsyncMock()
+        client.post.return_value = httpx.Response(200, json={"output": {"task_id": "original", "task_status": "PENDING"}})
+        client.get.side_effect = [httpx.ReadTimeout("timeout"), httpx.Response(503),
+                                  httpx.Response(200, json={"output": {"task_status": "SUCCEEDED"}})]
+        with patch.object(media_tools.asyncio, "sleep", AsyncMock()) as sleep:
+            await media_tools._generate(client, {}, media_tools.VIDEO, "豆荚", {})
+        client.post.assert_awaited_once()
+        self.assertEqual([c.args[0] for c in sleep.await_args_list], [5, 10, 20])
+        self.assertTrue(all(c.args[0].endswith("/tasks/original") for c in client.get.await_args_list))
+
+    def test_media_timing_is_optional(self):
+        for fields in ({}, {"submit_time": None}, {"submit_time": "invalid"},
+                       dict(submit_time="2026-01-02", scheduled_time="2026-01-01", end_time="2026-01-03")):
+            self.assertEqual(media_tools._cloud_times(fields), {})
+
+    def test_media_prompt_overrides(self):
+        select = media_options.prompt_selection
+        for brief in ("手机壁纸", "海报", "全景", "竖屏拍摄"):
+            self.assertEqual(select(media_options.IMAGE, brief).parameters["aspect_ratio"], "auto")
+            self.assertNotIn("aspect_ratio", select(media_options.VIDEO, brief).parameters)
+        self.assertEqual(select(media_options.IMAGE, "生成2k图，比例9：16").parameters,
+                         dict(resolution="2k", aspect_ratio="9:16", result_type="single", n=1))
+        self.assertEqual(select(media_options.IMAGE, "海报 960×1280").parameters["aspect_ratio"], "3:4")
+        self.assertEqual(select(media_options.VIDEO, "竖屏1080p，五秒").parameters,
+                         dict(resolution="1080p", duration=5))
+        self.assertEqual(select(media_options.VIDEO, "4:3 480P 7s").parameters,
+                         dict(resolution="480p", aspect_ratio="4:3", duration=7))
+        for brief in ("46秒", "2秒", "720P", "静音", "不要声音", "7s silent"):
             with self.assertRaises(ValueError):
-                offer.select(invalid)
+                select(media_options.VIDEO, brief)
+        with self.assertRaises(ValueError):
+            select(media_options.IMAGE, "1K 图片")
 
-    async def test_tripo_untextured_download_survives_missing_preview(self):
-        glb = struct.pack("<4sIII4s", b"glTF", 2, 48, 28, b"JSON") + b'{"asset":{"version":"2.0"}} '
-        selection = media_tools.tripo_offer().select("标准 · 无贴图")
+    def test_media_form_rejects_missing_extra_and_incompatible_choices(self):
+        image = dict(resolution="4K", ratio="3:2")
+        video = dict(resolution="1080P", ratio="16:9", duration="45")
+        select = media_options.select_media
+        self.assertEqual(select(media_options.IMAGE, image).parameters,
+                         dict(resolution="4k", aspect_ratio="3:2", result_type="single", n=1))
+        self.assertEqual(select(media_options.VIDEO, video).parameters,
+                         dict(resolution="1080p", aspect_ratio="16:9", duration=45))
+        for kind, fields in [(media_options.IMAGE, image), (media_options.VIDEO, video)]:
+            for key in fields:
+                with self.assertRaises(ValueError):
+                    select(kind, {k: v for k, v in fields.items() if k != key})
+            for extra in ({"output": "single-1"}, {"model": ""}, {"model": []}, {"ratio": "0:1"}):
+                with self.assertRaises(ValueError):
+                    select(kind, fields | extra)
+        for invalid in ({"model": "kling/kling-v4.5-preview-video-generation", "ratio": "16:9"}, {"resolution": "4K"},
+                        {"duration": "1"}, {"duration": "46"}, {"audio": False}, {"audio": "off"}):
+            with self.assertRaises(ValueError):
+                select(media_options.VIDEO, video | invalid)
+        for invalid in ({"model": "unknown"}, {"resolution": "1K"}, {"audio": "true"}):
+            with self.assertRaises(ValueError):
+                select(media_options.IMAGE, image | invalid)
+
+    def test_kling_presets_and_supported_aspect_ratios(self):
+        for resolution in ("2K", "4K", "8K"):
+            for ratio in media_options.IMAGE_RATIOS:
+                choice = dict(resolution=resolution, ratio=ratio)
+                params = media_options.select_media(media_options.IMAGE, choice).parameters
+                self.assertEqual(params, dict(n=1, aspect_ratio=ratio, resolution=resolution.lower(), result_type="single"))
+        preset = dict(image="8K", video="1080P", duration=10)
+        self.assertEqual(media_options.prompt_selection(media_options.VIDEO, "风景", preset).parameters,
+                         dict(resolution="1080p", duration=10))
+        self.assertEqual(media_options.prompt_selection(media_options.IMAGE, "风景", preset).parameters["resolution"], "8k")
+        self.assertEqual(media_options.prompt_selection(media_options.VIDEO, "480P 3秒", preset).parameters,
+                         dict(resolution="480p", duration=3))
+        for invalid in ({"image": []}, {"duration": "5"}, {"duration": 5.0}, {"duration": 46}, {"video": "720P"}, {"price": 0}):
+            with self.assertRaises(ValueError):
+                media_options.media_preset(preset | invalid)
+
+    async def test_media_no_submission_without_valid_prompt(self):
+        self.tools.update(media_tools.generation_tools(self.root))
+        with patch.dict(os.environ, DASHSCOPE_API_KEY="offline"), patch.object(media_tools, "AsyncClient") as client:
+            self.assertIn("描述", await self.call("generate_image", prompt=" "))
+            client.assert_not_called()
+
+    def test_media_tools_only_expose_prompt(self):
+        tools = media_tools.generation_tools()
+        self.assertEqual(set(tools), {"generate_image", "generate_video"})
+        for tool in tools.values():
+            self.assertEqual(list(tool.params_json_schema["properties"]), ["prompt"])
+            self.assertNotRegex(tool.description, r"¥|预估|张数")
+        self.assertEqual(set(media_tools.ENDPOINTS), {
+            "kling/kling-v4-image-generation", "kling/kling-v4.5-preview-video-generation",
+        })
+
+    async def test_media_download_rejects_retired_domains_and_invalid_content(self):
         downloads = []
 
         def respond(request):
             downloads.append(request.url.path)
-            if request.url.path == "/expired":
-                return httpx.Response(403)
-            return httpx.Response(200, content=glb if request.url.path == "/model" else b"invalid")
+            return httpx.Response(200, content=b"invalid")
 
-        root = "https://openapi.cdn.tripo3d.com"
         async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
-            for field, preview in (("base_model_url", root + "/expired"), ("model_url", "https://bad:port/")):
-                result = await media_tools._save_result(client, self.root, media_tools.TRIPO_MODEL, {
-                    "results": [{field: root + "/model", "rendered_image_url": preview}],
-                }, selection)
-                self.assertNotIn("preview", result)
-                self.assertEqual((self.root / result["file"]).read_bytes(), glb)
-            for url in (root + "/broken", "https://tripo3d.com.example.org/file"):
+            for url in ("https://bucket.aliyuncs.com/broken", "https://p4-fdl.klingai.com.invalid/old",
+                        "https://openapi.cdn.tripo3d.com/model"):
                 with self.assertRaises(media_tools.GenerationError):
-                    await media_tools._save(client, self.root, media_tools.TRIPO_MODEL, url)
-        self.assertEqual(downloads, ["/model", "/expired", "/model", "/broken"])
-        self.assertEqual(len(list(self.root.iterdir())), 2)
+                    await media_tools._save(client, self.root, "kling/kling-v4-image-generation", url)
+        self.assertEqual(downloads, ["/broken"])
+        self.assertEqual(list(self.root.iterdir()), [])
 
-    async def test_welcome_and_tools_stay_offline(self):
-        output = StringIO()
-        console = bot02.Console(file=output, width=80, height=24, color_system=None)
-        with (
-            patch.object(sys, "argv", ["bot02.py", "--workspace", str(self.root)]),
-            patch.object(bot02, "client", AsyncMock()),
-            patch.object(bot02, "Console", return_value=console),
-            patch.object(console, "input", side_effect=["/help", "/tools", "/clear", "/quit"]),
-            patch.object(mcp_servers, "open_mcp_servers") as connect,
-            patch.object(Runner, "run", AsyncMock()) as run,
-        ):
-            await bot02.main()
-        connect.assert_not_called()
-        run.assert_not_awaited()
-        screen = output.getvalue()
-        self.assertEqual(screen.count("/quit"), 1)
-        self.assertEqual(screen.count("已连接 0/3"), 1)
-        self.assertEqual(screen.count("5 个自定义工具  ·  3 个 MCP 服务"), 2)
-        self.assertIn("自定义工具 · 5 个", screen)
-        custom, operations = screen.split("本地操作")
-        for name in ("get_current_time", "generate_image", "generate_video", "generate_3d", "convert_live_photo"):
-            self.assertIn(name, custom)
-            self.assertNotIn(name, operations)
-        for tool in CORE_TOOLS:
-            self.assertIn(tool.name, operations)
-        self.assertIn("MCP 工具 · 11 个", screen)
-        for command in ("/help", "/tools", "/model", "/effort", "/mode", "/image", "/clear", "/quit"):
-            self.assertIn(command, screen)
-        for name in LOCAL_TOOLS:
-            self.assertIn(name, screen)
-        for tools in mcp_servers.ALLOWED_TOOLS.values():
-            for name in tools:
-                self.assertIn(name, screen)
-        # 问答模式下会改动环境的分类只做标注，不提供给模型。
-        self.assertEqual(screen.count("（仅 Full Access）"), 4)
-
-        output = StringIO()
-        console = bot02.Console(file=output, width=40, height=24, color_system=None)
-        bot02.show_tools(console, {"exa"}, "full")
-        self.assertIn("已连接 1/3", output.getvalue())
-        self.assertIn("Exa · 2 个 · ● 已连接", output.getvalue())
-        self.assertIn("高德地图 · 5 个 · ○ 按需连接", output.getvalue())
-        self.assertNotIn("仅 Full Access", output.getvalue())
-
-    async def test_interactive_scrollback(self):
-        output = StringIO()
-        console = bot02.Console(file=output, force_terminal=True, width=80, height=24)
-        session = Mock(prompt_async=AsyncMock(side_effect=["/tools", "/help", "/quit"]))
-        with (
-            patch.dict(os.environ, TERM="xterm-256color"),
-            patch.object(sys, "argv", ["bot02.py", "--workspace", str(self.root), "--avatar", "text"]),
-            patch.object(sys.stdin, "isatty", return_value=True),
-            patch.object(bot02, "client", AsyncMock()),
-            patch.object(bot02, "Console", return_value=console),
-            patch.object(bot02, "command_session", return_value=session),
-        ):
-            await bot02.main()
-        screen = output.getvalue()
-        self.assertIn("Soybean agent", screen)
-        self.assertIn("maps_weather", screen)
-        self.assertIn("/quit", screen)
-        self.assertNotIn("\x1b[?1049", screen)
-        self.assertNotIn("\x1b[3J", screen)
-
-    def test_compact_welcome(self):
-        for width in (32, 40, 52, 64, 80, 110):
-            output = StringIO()
-            console = bot02.Console(file=output, width=width, height=24, color_system=None)
-            bot02.show_welcome(console, "qwen4-35b-a3b", "xhigh", Path.home() / "project", mode="full")
-            screen = output.getvalue()
-            self.assertEqual(len(screen.splitlines()), 8)
-            for line, label in zip(screen.splitlines()[1:-1], ("模型", "推理", "权限", "目录", "资源", "命令")):
-                prefix, value = line.split(label, 1)
-                self.assertEqual(cell_len(prefix), 16 if width >= 40 else 2)
-                self.assertRegex(value, r"^  \S")
-            self.assertLessEqual(max(map(cell_len, screen.splitlines())), min(width, 60))
-            for label in ("~/project", "Qwen4-35B-A3B", "xhigh", "Full Access", "/help", "/tools"):
-                self.assertIn(label, screen)
-            for label in ("欢迎回来", "账号权限", "按需加载", "已连接", "/effort", "千问平台"):
-                self.assertNotIn(label, screen)
-            output = StringIO()
-            console = bot02.Console(file=output, width=width, height=24, color_system=None)
-            bot02.show_welcome(console, "deepseek-v4.1-flash-1214", "max", Path.home())
-            self.assertIn("DeepSeek-V4.1-Flash", output.getvalue())
-            self.assertNotIn("-1214", output.getvalue())
-
-    async def test_image_notice(self):
-        for message in ({"role": "user", "content": [{"type": "input_image"}]},
-                        {"type": "function_call_output", "output": [{"type": "input_image"}]}):
-            hooks = bot02.ToolLog()
-            data = CallModelData(ModelInputData(input=[message], instructions=None), agent, self.root)
-            items = forward_tool_images(data).input
-            with redirect_stdout(StringIO()) as output:
-                await hooks.on_llm_start(None, agent, None, [{"role": "user", "content": "hi"}])
-                self.assertEqual(output.getvalue(), "")
-                await hooks.on_llm_start(None, agent, None, items)
-                await hooks.on_llm_start(None, agent, None, items)
-            self.assertEqual(output.getvalue().count("图片将发送至千问平台"), 1)
-
-    def test_avatar_modes(self):
-        def render(mode, tty=True, width=80, height=24):
-            output = StringIO()
-            console = bot02.Console(file=output, width=width, height=height, force_terminal=tty,
-                                    color_system="truecolor", no_color=False)
-            bot02.show_welcome(console, "glm-5.4", "high", self.root, avatar=mode)
-            return output.getvalue()
-
-        with patch.dict(os.environ, {"TERM_PROGRAM": "ghostty", "TERM": "xterm-ghostty", "TMUX": "", "STY": ""}):
-            ghostty = render("auto")
-            self.assertIn("a=T,f=100,c=12,r=6,C=1", ghostty)
-            self.assertNotIn("\x1b_G", render("text"))
-            parts = re.findall(r"\x1b_G[^;]*m=(\d);([^\x1b]+)\x1b\\", ghostty)
-            self.assertTrue(parts)
-            self.assertEqual([m for m, _ in parts], ["1"] * (len(parts) - 1) + ["0"])
-            self.assertTrue(all(len(part) <= 4096 for _, part in parts))
-            png = base64.b64decode("".join(part for _, part in parts), validate=True)
-            self.assertEqual(png, welcome.SOYBEAN.read_bytes())
-            self.assertNotIn("\x1b_G", render("image", tty=False))
-            for width, height in [(72, 20), (80, 24), (100, 32), (64, 30)]:
-                text = Text.from_ansi(render("text", width=width, height=height)).plain
-                self.assertIn("▀", text)
-                self.assertLessEqual(max(map(cell_len, text.splitlines())), width)
-            with patch.dict(os.environ, {"TERM_PROGRAM": "vscode", "TERM": "xterm-256color"}):
-                screen = render("auto")
-                self.assertEqual(screen, render("text"))
-                self.assertEqual(render("image"), ghostty)
-                plain = Text.from_ansi(screen).plain
-                self.assertIn("▀", plain)
-                image_lines = Text.from_ansi(ghostty.split("\x1b7")[0]).plain.splitlines()
-                self.assertEqual(len(plain.splitlines()), 8)
-                self.assertEqual([line[16:] for line in plain.splitlines()],
-                                 [line[16:] for line in image_lines])
-                self.assertLessEqual(max(map(cell_len, plain.splitlines())), 80)
-            with patch.dict(os.environ, {"TERM_PROGRAM": "Apple_Terminal", "TERM": "xterm-256color"}):
-                self.assertEqual(render("auto"), render("text"))
-            with patch.dict(os.environ, {"TMUX": "test"}):
-                self.assertEqual(render("auto"), render("text"))
-
-    def test_avatar_uses_source_pixels(self):
-        # 核对 12×6 字符画中双眼、嘴和两侧腮红在原图上的取样点。
-        art = welcome._avatar(True)
-        console = bot02.Console(color_system="truecolor")
-        with Image.open(welcome.SOYBEAN) as image:
-            for x, y, sx, sy in [(4, 6, 75, 105), (7, 6, 118, 105), (5, 7, 89, 121),
-                                 (6, 7, 104, 121), (3, 7, 61, 121), (8, 7, 132, 121)]:
-                style = art.get_style_at_offset(console, (y // 2) * 13 + x)
-                color = style.bgcolor if y % 2 else style.color
-                self.assertEqual(tuple(color.triplet), image.getpixel((sx, sy))[:3])
-
-    def test_welcome_long_path(self):
-        output = StringIO()
-        console = bot02.Console(file=output, width=52, height=24, color_system=None)
-        path = Path.home() / "很长的项目目录" / "soyAgent02" / "workspace"
-        bot02.show_welcome(console, "qwen4-35b-a3b", "xhigh", path, mode="full")
-        self.assertIn("目录  …/soyAgent02/workspace", output.getvalue())
-        self.assertEqual(len(output.getvalue().splitlines()), 8)
-
-    async def test_effort_persists_between_sessions(self):
-        async def session(commands, *args):
-            with (
-                patch.object(sys, "argv", ["bot02.py", "--workspace", str(self.root), *args]),
-                patch.object(bot02, "client", AsyncMock()),
-                patch.object(bot02.Console, "input", side_effect=[*commands, "/quit"]),
-                patch.object(bot02, "show_welcome") as welcome,
-                redirect_stdout(StringIO()),
-            ):
-                await bot02.main()
-            return welcome.call_args.args[1], welcome.call_args.args[2]
-
-        qwen, deepseek = "qwen4-35b-a3b", "deepseek-v4.1-flash-1214"
-        self.assertEqual(await session([]), (qwen, "high"))
-        self.assertEqual(await session(["/effort xhigh"]), (qwen, "high"))
-        self.assertEqual(await session([]), (qwen, "xhigh"))
-        self.assertEqual(await session([], "--effort", "low"), (qwen, "low"))
-        self.assertEqual(await session(["/effort default"]), (qwen, "low"))
-        self.assertEqual(await session(["/model DeepSeek-V4.1-Flash"]), (qwen, "high"))
-        self.assertEqual(await session(["/effort max"]), (deepseek, "high"))
-        self.assertEqual(await session(["/effort xhigh", "/model Qwen4-35B-A3B"]), (deepseek, "max"))
-        self.assertEqual(await session([]), (qwen, "high"))
-        self.assertEqual(await session([], "--model", "DeepSeek-V4.1-Flash"), (deepseek, "max"))
-        self.assertEqual(await session([], "--model", deepseek), (deepseek, "max"))
-        self.assertEqual(await session([], "--model", qwen, "--effort", "off"), (qwen, "off"))
-        self.assertEqual(await session([]), (qwen, "off"))
-
-    async def test_mode_persists_between_sessions(self):
-        async def session(commands, *args):
-            with (
-                patch.object(sys, "argv", ["bot02.py", "--workspace", str(self.root), *args]),
-                patch.object(bot02, "client", AsyncMock()),
-                patch.object(bot02.Console, "input", side_effect=[*commands, "/quit"]),
-                patch.object(bot02, "show_welcome") as welcome,
-                redirect_stdout(StringIO()),
-            ):
-                await bot02.main()
-            return welcome.call_args.kwargs["mode"]
-
-        self.assertEqual(await session([]), "qa")
-        self.assertEqual(await session(["/mode full"]), "qa")
-        self.assertEqual(await session([]), "full")
-        self.assertEqual(await session(["/mode 未知"]), "full")
-        self.assertEqual(await session([], "--mode", "qa"), "qa")
-
-    def test_settings_preserve_other_models_and_invalid_files(self):
-        file = bot02.SETTINGS_FILE
-        file.write_text(json.dumps({"reasoning_effort": {"other": "low"}, "extra": 42}))
-        bot02.save_effort("qwen4-35b-a3b", "high")
-        data = json.loads(file.read_text())
-        self.assertEqual(data["reasoning_effort"], {"other": "low", "qwen4-35b-a3b": "high"})
-        self.assertEqual(data["extra"], 42)
-        bot02.save_setting("mode", "full")
-        self.assertEqual(json.loads(file.read_text())["mode"], "full")
-        file.write_text("{")
-        with redirect_stderr(StringIO()) as warnings:
-            self.assertEqual(bot02.load_effort("qwen4-35b-a3b"), "high")
-            bot02.save_effort("qwen4-35b-a3b", "xhigh")
-            self.assertEqual(bot02.load_choice("model", bot02.MODELS, bot02.DEFAULT_MODEL), bot02.DEFAULT_MODEL)
-            bot02.save_setting("model", "qwen4-35b-a3b")
-        self.assertIn("settings.json", warnings.getvalue())
-        self.assertEqual(file.read_text(), "{")
+    async def test_no_generation_outside_web_session(self):
+        self.tools.update(media_tools.generation_tools())
+        with patch.object(media_tools, "AsyncClient") as client:
+            self.assertIn("缺少网页会话", await self.call("generate_image", prompt="豆荚"))
+            client.assert_not_called()
 
     def test_reasoning_effort(self):
-        qwen, deepseek = "qwen4-35b-a3b", "deepseek-v4.1-flash-1214"
-        self.assertEqual(bot02.MODELS, (qwen, deepseek))
-        self.assertEqual(bot02.EFFORT_LEVELS, {
-            qwen: ("off", "low", "high", "xhigh"),
-            deepseek: ("low", "high", "max"),
-        })
-        for model, levels in bot02.EFFORT_LEVELS.items():
-            for level in levels:
-                config = make_run_config(model, level)
-                expected = "none" if level == "off" else level
-                self.assertEqual(config.model_settings.extra_body, {"reasoning_effort": expected})
-                self.assertIs(config.call_model_input_filter, forward_tool_images)
-        for model, level in ((qwen, "max"), (qwen, "default"), (deepseek, "xhigh"),
-                             (deepseek, "off"), ("unknown", "high")):
+        model = "deepseek-v4.1-flash-1214"
+        self.assertEqual(agent_runtime.MODELS, (model,))
+        self.assertEqual(agent_runtime.EFFORT_LEVELS, {model: ("off", "low", "high", "max")})
+        for level in agent_runtime.EFFORT_LEVELS[model]:
+            config = make_run_config(model, level)
+            self.assertEqual(config.model_settings.reasoning.effort, "none" if level == "off" else level)
+            self.assertEqual(config.model_settings.context_management[0]["compact_threshold"], 700000)
+            self.assertFalse(config.model_settings.store)
+        for name, level in ((model, "xhigh"), (model, "default"), ("qwen4-35b-a3b", "high"), ("unknown", "high")):
             with self.assertRaises(ValueError):
-                make_run_config(model, level)
-        bot02.SETTINGS_FILE.write_text(json.dumps({"reasoning_effort": {qwen: "default", deepseek: "xhigh"}}))
-        self.assertEqual(bot02.load_effort(qwen), "high")
+                make_run_config(name, level)
+        agent_runtime.SETTINGS_FILE.write_text(json.dumps({"reasoning_effort": {model: "xhigh"}}))
         with redirect_stderr(StringIO()):
-            self.assertEqual(bot02.load_effort(deepseek), "high")
+            self.assertEqual(agent_runtime.load_effort(model), "high")
 
     async def test_lazy_tools(self):
         opened = []
@@ -984,18 +586,21 @@ class CoreToolsTest(unittest.IsolatedAsyncioTestCase):
         with patch.object(mcp_servers, "open_mcp_servers", connect):
             async with mcp_servers.MCPPool() as pool:
                 assistant = for_question(agent, pool, "full")
-                self.assertEqual([t.name for t in assistant.tools], ["load_tools"])
+                pinned = {"load_tools", "codemode", *(t.name for t in CORE_TOOLS)}
+                self.assertEqual({t.name for t in assistant.tools}, pinned)
                 loader = assistant.tools[0]
-                self.assertEqual(loader.params_json_schema["properties"]["group"]["enum"], list(GROUPS))
-                for retired in ("未知分类", "计算", "当前天气"):
+                lazy = [g for g, (_, names) in GROUPS.items() if not set(names) <= pinned and g != "表格展示"]
+                self.assertEqual(loader.params_json_schema["properties"]["group"]["enum"], lazy)
+                for retired in ("未知分类", "日期时间", "计算", "当前天气", "高德天气预报", "高德地点与周边", "高德驾车路线", "表格展示"):
                     invalid = json.dumps({"group": retired})
                     ctx = ToolContext(context=self.root, tool_name="load_tools",
                                       tool_call_id="invalid", tool_arguments=invalid)
                     self.assertIn("未知工具分类", await loader.on_invoke_tool(ctx, invalid))
-                self.assertEqual(assistant.tools, [loader])
+                self.assertEqual({t.name for t in assistant.tools}, pinned)
                 self.assertFalse(opened)
-                seen = set()
-                for group, (service, names) in GROUPS.items():
+                seen = pinned - {"load_tools", "codemode"}
+                for group in lazy:
+                    service, names = GROUPS[group]
                     if service is None:
                         self.assertFalse(opened)
                     args = json.dumps({"group": group})
@@ -1004,16 +609,80 @@ class CoreToolsTest(unittest.IsolatedAsyncioTestCase):
                     await assistant.tools[0].on_invoke_tool(ctx, args)
                     visible = {t.name: t for t in assistant.tools}
                     self.assertTrue(set(names) <= visible.keys())
-                    self.assertLessEqual(len(visible), MAX_ACTIVE + 1)
+                    self.assertLessEqual(len(visible), MAX_ACTIVE + len(pinned))
                     seen.update(names)
-                self.assertEqual(opened, ["exa", "amap", "notion"])
+                self.assertEqual(opened, ["exa", "notion"])
                 for name in ("notion-create-pages", "notion-update-page"):
                     self.assertIs(visible[name].needs_approval, True)
                 expected = set(LOCAL_TOOLS)
                 for allowed in mcp_servers.ALLOWED_TOOLS.values():
                     expected.update(allowed)
                 self.assertEqual(seen, expected)
-                self.assertEqual([t.name for t in for_question(agent, pool, "full").tools], ["load_tools"])
+                self.assertEqual({t.name for t in for_question(agent, pool, "full").tools}, pinned)
+                self.assertNotIn("get_current_time", seen)
+                self.assertNotIn("generate_image", visible)
+                self.assertTrue(pinned <= visible.keys())
+
+    async def test_evicted_tool_returns_error_to_model(self):
+        """工具被移出后模型误调时返回提示并继续，而不是抛错终止整轮。"""
+        config = make_run_config("deepseek-v4.1-flash-1214", "high")
+        self.assertEqual(config.tool_not_found_behavior, "return_error_to_model")
+        self.assertIs(config.tool_error_formatter, agent_runtime.tool_error_message)
+        run_context = RunContextWrapper(context=None)
+        missing = ToolErrorFormatterArgs(
+            kind="tool_not_found", tool_type="function", tool_name="read",
+            call_id="call_6", default_message="默认提示", run_context=run_context,
+        )
+        self.assertIn("load_tools", agent_runtime.tool_error_message(missing))
+        failed = ToolErrorFormatterArgs(
+            kind="tool_exception", tool_type="function", tool_name="read",
+            call_id="call_6", default_message="默认提示", run_context=run_context,
+        )
+        # 其他错误沿用 SDK 默认文案。
+        self.assertIsNone(agent_runtime.tool_error_message(failed))
+
+        (self.root / "a.txt").write_text("hello")
+        events = [("load_tools", {"group": group}) for group in (
+            "浏览目录与读取文件或图片", "查找文件与搜索文本", "写入与编辑文件", "执行命令",
+            "文生视频", "文生图")] + [
+            ("unknown_tool", {}),  # 过期或未知的工具不应终止整轮
+            ("load_tools", {"group": "浏览目录与读取文件或图片"}),
+            ("read", {"path": "a.txt"}),
+        ]
+
+        def replies():
+            calls = [
+                ResponseFunctionToolCall(
+                    type="function_call", name=name, call_id=f"call_{index}", arguments=json.dumps(arguments)
+                ) for index, (name, arguments) in enumerate(events)
+            ]
+            end = ResponseOutputMessage(
+                type="message", id="message_1", role="assistant", status="completed",
+                content=[ResponseOutputText(type="output_text", text="已读取", annotations=[])],
+            )
+            return [ModelResponse(output=[item], usage=Usage(), response_id=None) for item in (*calls, end)]
+
+        async def run(run_config):
+            assistant = for_question(agent, AsyncMock(), "full")
+            with patch.object(assistant.model, "get_response", AsyncMock(side_effect=replies())) as model:
+                result = await Runner.run(assistant, "读 a.txt", context=self.root, run_config=run_config)
+            return result, model
+
+        # 默认配置找不到 read 会直接抛错，正是截图中请求失败的来源。
+        with self.assertRaises(ModelBehaviorError):
+            await run(RunConfig(tracing_disabled=True))
+
+        result, model = await run(config)
+        self.assertEqual(result.final_output, "已读取")
+        outputs = {
+            item["call_id"]: item["output"]
+            for item in model.await_args_list[-1].kwargs["input"] if item.get("type") == "function_call_output"
+        }
+        self.assertIn("当前可调用", outputs["call_4"])
+        self.assertNotIn("已移出", outputs["call_5"])
+        self.assertIn("load_tools", outputs["call_6"])
+        self.assertIn("已直接可用", outputs["call_7"])
+        self.assertEqual(outputs["call_8"], "hello")
 
     async def test_qa_mode_hides_write_tools(self):
         opened = []
@@ -1032,7 +701,9 @@ class CoreToolsTest(unittest.IsolatedAsyncioTestCase):
             async with mcp_servers.MCPPool() as pool:
                 assistant = for_question(agent, pool, "qa")
                 loader = assistant.tools[0]
-                allowed = [name for name in GROUPS if name not in WRITE_GROUPS]
+                pinned = {"load_tools", "codemode", "ls", "read", "find", "grep"}
+                allowed = [name for name, (_, names) in GROUPS.items()
+                           if name not in WRITE_GROUPS and name != "表格展示" and not set(names) <= pinned]
                 self.assertEqual(loader.params_json_schema["properties"]["group"]["enum"], allowed)
                 self.assertIn("问答模式", assistant.instructions)
                 self.assertFalse(opened)
@@ -1041,16 +712,57 @@ class CoreToolsTest(unittest.IsolatedAsyncioTestCase):
                     ctx = ToolContext(context=self.root, tool_name="load_tools",
                                       tool_call_id="blocked", tool_arguments=args)
                     self.assertIn("未知工具分类", await loader.on_invoke_tool(ctx, args))
-                    self.assertEqual(assistant.tools, [loader])
+                    self.assertEqual({t.name for t in assistant.tools}, pinned)
                 # 只读分类照常可用，包括 Notion 的搜索与读取。
                 args = json.dumps({"group": "Notion搜索与读取"})
                 ctx = ToolContext(context=self.root, tool_name="load_tools",
                                   tool_call_id="read", tool_arguments=args)
                 await loader.on_invoke_tool(ctx, args)
-                self.assertEqual({t.name for t in assistant.tools}, {"load_tools", "notion-search", "notion-fetch"})
+                self.assertEqual({t.name for t in assistant.tools}, pinned | {"notion-search", "notion-fetch"})
                 self.assertEqual(opened, ["notion"])
                 with self.assertRaises(ValueError):
                     for_question(agent, pool, "root")
+
+    async def test_codemode_independent_reads_overlap(self):
+        tools = {t.name: t for t in for_question(agent, AsyncMock(), "qa").tools}
+        self.tools.update(tools)
+        both = asyncio.Event()
+        started = []
+
+        async def read(ctx, args):
+            started.append(ctx.tool_call_id)
+            if len(started) == 2:
+                both.set()
+            await asyncio.wait_for(both.wait(), 2)
+            return json.loads(args)["path"]
+
+        with patch.object(tools["read"], "on_invoke_tool", read):
+            script = "return await Promise.all(['a','b'].map(path => tools.read({path})))"
+            self.assertEqual(await self.call("codemode", code=script), '["a","b"]')
+        self.assertEqual(len(set(started)), 2)
+
+    async def test_codemode_scoped_calls_and_output(self):
+        (self.root / "a.txt").write_text("apple\nsecret")
+        (self.root / "b.txt").write_text("banana")
+        self.tools.update({t.name: t for t in for_question(agent, AsyncMock(), "qa").tools})
+        self.assertFalse(self.tools["codemode"].needs_approval)
+        self.assertEqual(await self.call("codemode", code="""
+            const lines = await Promise.all(["a.txt","b.txt"].map(path => tools.read({path})));
+            text(lines.map(s => s.slice(0,3)));
+            return [typeof process, typeof fetch, typeof tools.write, typeof tools.generate_3d];
+        """), '["app","ban"]\n["undefined","undefined","undefined","undefined"]')
+        for code in ("await tools.write({path:'blocked',content:'x'})", "while(true){}",
+                     "await new Promise(()=>{})", "await Promise.all(Array.from({length:25},()=>tools.ls()))"):
+            self.assertIn("操作失败", await self.call("codemode", code=code))
+        self.assertFalse((self.root / "blocked").exists())
+        self.tools.update({t.name: t for t in for_question(agent, AsyncMock(), "full").tools})
+        self.assertTrue(self.tools["codemode"].needs_approval)
+        self.assertEqual(await self.call("codemode", code=r"""
+            const text = await tools.read({path:"a.txt", limit:1});
+            await tools.write({path:"test.txt",content:text.split("\n")[0]});
+            await tools.edit({path:"test.txt",old_text:"apple",new_text:"pear"});
+            return await tools.read({path:"test.txt"});
+        """), 'pear')
 
     async def test_approval(self):
         self.assertEqual({t.name for t in CORE_TOOLS if t.needs_approval}, {"write", "edit", "bash"})
@@ -1074,26 +786,13 @@ class CoreToolsTest(unittest.IsolatedAsyncioTestCase):
             self.enterContext(patch.object(assistant.model, "get_response", AsyncMock(side_effect=replies)))
             return await Runner.run(assistant, "test", context=self.root, run_config=config)
 
-        for answer in ("", "n", "y"):
-            assistant = for_question(agent, AsyncMock(), "full")
-            result = await interrupt(assistant)
-            self.assertEqual(len(result.interruptions), 1)
-            file = self.root / "approved.txt"
-            self.assertFalse(file.exists())
-            with patch("builtins.input", return_value=answer), redirect_stdout(StringIO()):
-                state = confirm_actions(result)
-            await Runner.run(assistant, state, run_config=config)
-            self.assertEqual(file.exists(), answer == "y")
-
-        # 完全控制模式直接放行，不再询问。
-        file = self.root / "approved.txt"
-        file.unlink(missing_ok=True)
         assistant = for_question(agent, AsyncMock(), "full")
         result = await interrupt(assistant)
+        self.assertEqual(len(result.interruptions), 1)
+        file = self.root / "approved.txt"
         self.assertFalse(file.exists())
-        with patch("builtins.input", side_effect=AssertionError("不应询问")) as ask, redirect_stdout(StringIO()):
-            state = approve_actions(result)
-        ask.assert_not_called()
+        state = result.to_state()
+        state.approve(result.interruptions[0])
         await Runner.run(assistant, state, run_config=config)
         self.assertTrue(file.exists())
 

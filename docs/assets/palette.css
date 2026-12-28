@@ -1,0 +1,28 @@
+/* 聊天页与官网共用的界面色。陶土色用于操作，深色用于小字和选中状态。 */
+:root {
+  --ink: #282720;
+  --secondary: #554f46;
+  --muted: #706c63;
+  --paper: #fdfcf9;
+  --rail: #f4f3ee;
+  --bubble: #efeee8;
+  --highlight: #eae8e1;
+  --pressed: #e5e2d9;
+  --line: #e3e1da;
+  --rust: #b35632;
+  --rust-ink: #994623;
+  --rust-deep: #87381e;
+  --rust-tint: #f8ebe3;
+  --rust-line: #dba78f;
+  --rust-ring: #b3563224;
+  accent-color: var(--rust);
+  -webkit-tap-highlight-color: var(--rust-ring);
+}
+::selection {
+  color: var(--ink);
+  background: #f1d2c2;
+}
+:focus-visible {
+  outline: 2px solid var(--rust);
+  outline-offset: 2px;
+}

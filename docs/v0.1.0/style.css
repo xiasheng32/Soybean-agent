@@ -23,9 +23,8 @@
   -webkit-text-size-adjust: 100%;
 }
 * { box-sizing: border-box }
-body, figure, h1, h2, h3, p, pre { margin: 0 }
+body, h1, h2, h3, p, pre { margin: 0 }
 [hidden], .symbols { display: none !important }
-body:has(dialog[open]) { overflow: hidden }
 a, button { color: inherit; text-decoration: none; -webkit-tap-highlight-color: transparent }
 button, summary { cursor: pointer; touch-action: manipulation }
 button { font: inherit; border: 0; padding: 0; background: none }
@@ -259,7 +258,7 @@ h1 {
 .more svg { width: 18px; fill: #2e481b; animation: bob 2.2s infinite }
 @keyframes bob { 0%,100% { transform: translateY(-3px) } 52% { transform: translateY(3px) } }
 
-/* 实机预览 */
+/* 功能介绍 */
 .showcase, .install, .capabilities { padding-block: clamp(76px, 8vw, 130px) }
 .section-head { text-align: center }
 .kicker { display: inline-flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 600; color: var(--accent); letter-spacing: .08em }
@@ -272,74 +271,16 @@ h1 {
 }
 h2 { font-size: clamp(32px, 3.42vw, 52px); margin-top: 12px; line-height: 1.32; letter-spacing: -.04em; font-weight: 650 }
 .section-head p { margin-top: 20px; font-size: 17px; color: var(--muted); line-height: 1.9 }
-.tour {
-  scroll-margin-top: 32px;
+.features {
   display: grid;
-  grid-template-columns: 32% 1fr;
-  align-items: center;
-  gap: 6%;
-  margin-top: clamp(40px, 5vw, 76px);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: clamp(24px, 4vw, 60px);
+  margin-top: clamp(32px, 5vw, 72px);
 }
-.choices { display: grid; gap: 6px }
-.choice {
-  display: flex;
-  text-align: left;
-  gap: 16px;
-  padding: clamp(12px,1.42vw,22px);
-  border-radius: 18px;
-  color: var(--muted);
-  font-size: 15px;
-  line-height: 1.75;
-  transition: background .25s;
-}
-.choice strong { display: block; font-size: 20px; line-height: 1.4; color: var(--ink); margin-bottom: 6px }
-.choice svg { width: 23px; height: 23px; margin-top: 2px; color: var(--ink) }
-.choice[aria-pressed=true] { background: #e8f4da; color: #374e38 }
-.choice[aria-pressed=true] :is(strong,svg) { color: #295f2b }
-.screen { min-width: 0; position: relative }
-.pet.perched { position: absolute; width: clamp(66px,6.2vw,90px); right: 6%; bottom: 100% }
-.shot {
-  display: grid;
-  position: relative;
-  width: 100%;
-  aspect-ratio: 114 / 92;
-  box-shadow: 0 18px 46px -16px #20372830, 0 0 0 1px #283c311a;
-  border-radius: 18px;
-  overflow: hidden;
-  background: #f6f6ef;
-  cursor: zoom-in;
-}
-.shot > img, .shot > picture {
-  position: absolute;
-  width: 100%;
-  height: auto;
-  opacity: 0;
-  transition: opacity .3s;
-  pointer-events: none;
-}
-.shot > img.active, .shot > picture:has(.active) { opacity: 1 }
-/* 原图保留在仓库中，两个预览框都取从 (72, 52) 开始的 1140 × 920 区域。 */
-.ghostty {
-  display: block;
-  position: relative;
-  overflow: hidden;
-  aspect-ratio: 114 / 92;
-  background: #282c34;
-}
-.ghostty img {
-  position: absolute;
-  width: calc(100% * 2008 / 1140);
-  height: auto;
-  left: calc(-100% * 72 / 1140);
-  top: calc(-100% * 52 / 920);
-  /* 隐藏 macOS 窗口投影，保留标题栏和左侧字符。 */
-  clip-path: inset(5.45% 0 0 5.73% round 1.3% 0 0 0);
-}
-.shot .round { position: absolute; top: 13px; right: 13px; color: var(--ink); background: #fffe }
-figcaption { display: flex; gap: 12px; align-items: center; margin-top: 22px; font-size: 14px; font-weight: 550 }
-.count { color: var(--muted); padding-right: 12px; border-right: 1px solid var(--line); font-size: 13px }
-figcaption .prev { margin-left: auto }
-.next svg, .up svg { transform: rotate(180deg) }
+.features article { display: flex; gap: 14px; line-height: 1.8; font-size: 15px; color: var(--muted) }
+.features strong { display: block; margin-bottom: 6px; font-size: 19px; color: var(--ink) }
+.features svg { width: 24px; height: 24px; margin-top: 5px; color: var(--accent); flex: none }
+.up svg { transform: rotate(180deg) }
 
 /* 工具与安装 */
 .capabilities { background: #edf5e5 }
@@ -399,9 +340,6 @@ pre code { display: block; overflow-x: auto; white-space: pre; scrollbar-width: 
 .copy { position: absolute; right: 11px; top: 11px; width: 38px; height: 38px; border-radius: 10px; display: grid; place-items: center; background: #ffffff14 }
 .copy:hover { background: #ffffff29 }
 .copy[data-state]::after { content: attr(data-state); position: absolute; right: 0; top: -38px; background: #16231e; border-radius: 7px; padding: 4px 10px; white-space: nowrap; color: white; font-size: 13px }
-.switch { display: flex; border-radius: 80px; background: #edf1e9; padding: 4px; width: fit-content; margin-top: 16px }
-.switch button { padding: 6px 21px; border-radius: inherit; font-size: 14px; font-weight: 550 }
-.switch [aria-pressed=true] { background: #fff; box-shadow: 0 1px 4px #1121151c }
 footer { position: relative; border-top: 1px solid var(--line) }
 /* 轨道与像素角色一起缩放，让蹬地速度和轮子接触点与输入框一致。 */
 .skate-rail {
@@ -425,24 +363,10 @@ footer .motion { position: static; margin-left: auto; width: 32px; height: 32px;
 footer .wrap { display: flex; align-items: center; gap: 20px; padding-block: 35px; font-size: 14px; color: var(--muted) }
 footer .brand { font-size: 18px; color: var(--ink) }
 .up { gap: 6px }
-dialog { border: 0; padding: 0; background: transparent; max-width: 96vw; max-height: 96dvh; overflow: visible }
-dialog::backdrop { background: #0c1714d9; backdrop-filter: blur(9px) }
-dialog[open] { animation: appear .2s }
-.viewer-bar { display: flex; align-items: center; gap: 12px; color: white; margin-bottom: 14px }
-.viewer-bar button { background: #ffffff20; border-color: #ffffff50 }
-.close { margin-left: auto }
-.zoom { overflow: auto; max-width: 94vw; max-height: 84dvh; border-radius: 12px; cursor: zoom-in }
-.zoom picture { display: block; width: min(94vw, 103dvh, 1350px) }
-.zoom picture:not(.ghostty) img { width: 100%; height: auto }
-.zoom img { pointer-events: none }
-.zoom.large { cursor: zoom-out }
-.zoom.large picture { width: max(1350px,120vw) }
 @media (hover: hover) {
   .repo:hover, .version:hover, .round:hover { background: white; border-color: transparent }
   .button:hover { transform: translateY(-3px); box-shadow: 0 7px 0 #142e242c }
   .primary:hover { background: #284937 }
-  .choice[aria-pressed=false]:hover { background: #f1f4ec }
-  .viewer-bar button:hover { background: #ffffff42 }
 }
 .button:active, .round:active { transform: translateY(2px) }
 @media (min-aspect-ratio: 21/10) {
@@ -452,9 +376,6 @@ dialog[open] { animation: appear .2s }
   :root { --width: 90vw; --skate-scale: 1.25 }
   .bar { width: var(--width); height: 80px }
   .brand { font-size: 19px }
-  .tour { gap: 4%; grid-template-columns: 36% 1fr }
-  .choice { font-size: 14px; gap: 12px }
-  .choice strong { font-size: 18px }
   .tool-layout { gap: 6% }
   .intro p { font-size: 17px }
   .intro { top: 38% }
@@ -477,15 +398,6 @@ dialog[open] { animation: appear .2s }
     border-radius: 0 0 18px 18px;
   }
   .open nav { display: flex; animation: appear .22s }
-  .tour { display: flex; flex-direction: column; gap: 22px }
-  .choices { display: flex; position: relative; gap: 4px; justify-content: center; width: 100%; padding-bottom: 72px }
-  .choice { padding: 11px clamp(7px,1.8vw,16px); border-radius: 90px; line-height: 1; gap: 6px }
-  .choice span { font-size: 0 }
-  .choice strong { font-size: 15px; margin: 0 }
-  .choice svg { width: 19px; height: 19px; margin-top: 0 }
-  .description { display: block; position: absolute; top: 61px; width: min(100%,550px); text-align: center; font-size: 15px; line-height: 1.75; color: var(--muted) }
-  .screen { width: min(100%,660px) }
-  .pet.perched { display: none }
   .tool-layout { display: block }
   .tool-layout .section-head { position: relative; padding-right: 120px; margin-bottom: 32px }
   .pet.small { position: absolute; width: 105px; right: 0; bottom: 0 }
@@ -493,10 +405,6 @@ dialog[open] { animation: appear .2s }
   .tool-layout p { max-width: none }
   h1 { font-size: 10.5vw }
   .stage { width: min(24cqh,29vw) }
-}
-@media (min-width:861px) {
-  .tour:target { scroll-margin-top: clamp(78px, 6.6vw, 94px); margin-top: clamp(86px,7.5vw,112px) }
-  .description { display: none }
 }
 @media (max-aspect-ratio: 9/10) {
   .stage { bottom: 7.8%; width: min(40vw, 23cqh) }
@@ -528,14 +436,6 @@ dialog[open] { animation: appear .2s }
   .showcase, .install, .capabilities { padding-block: 65px }
   .section-head p { font-size: 15px; margin-top: 16px }
   h2, .tool-layout h2 { font-size: clamp(26px, 7vw, 33px) }
-  .tour { margin-top: 30px; gap: 16px }
-  .choice { padding: 12px 0; flex: 1; justify-content: center }
-  .choice strong { font-size: clamp(12px,3.5vw,15px) }
-  .choice .icon { display: none }
-  .description { font-size: 14px; top: 57px }
-  .shot { border-radius: 10px }
-  .shot .round { top: 6px; right: 6px; width: 29px; height: 29px; font-size: 13px }
-  figcaption { margin-top: 15px }
   .tool-layout .section-head { padding: 0 }
   .pet.small { width: 64px; top: -25px; right: 3px; margin: 0 }
   summary { padding: 20px 0; font-size: 16px; gap: 10px }
@@ -551,7 +451,6 @@ dialog[open] { animation: appear .2s }
   footer span { display: none }
 }
 @media (max-width: 370px) {
-  .choices { padding-bottom: 91px }
   .pet.small { width: 49px; top: -17px }
 }
 #start { padding-bottom: calc(94px * var(--skate-scale) + 18px) }

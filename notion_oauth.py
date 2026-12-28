@@ -2,7 +2,6 @@
 
 import asyncio
 import secrets
-import sys
 import time
 import webbrowser
 from contextlib import asynccontextmanager
@@ -18,10 +17,6 @@ NOTION_URL = "https://mcp.notion.com/mcp"
 PORT = 48731
 REDIRECT = f"http://127.0.0.1:{PORT}/callback"
 SERVICE = "soyAgent.notion.mcp"
-
-
-def mcp_notice(message):
-    print(f"[MCP] {message}", file=sys.stderr)
 
 
 class NotionStore(BaseModel):
@@ -61,7 +56,6 @@ class BrowserLogin:
 
     async def redirect(self, url):
         self.state = parse_qs(urlsplit(url).query)["state"][0]
-        print("请在浏览器中选择 Notion 工作区并授权 Soybean agent。", file=sys.stderr, flush=True)
         if not await asyncio.to_thread(webbrowser.open, url):
             raise RuntimeError("无法打开默认浏览器")
 
@@ -69,7 +63,7 @@ class BrowserLogin:
         return await asyncio.wait_for(self.result, timeout=600)
 
     async def receive(self, reader, writer):
-        status, message = "400 Bad Request", "授权请求无效，请返回终端重试。"
+        status, message = "400 Bad Request", "授权请求无效，请返回网页重试。"
         try:
             raw = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), timeout=5)
             method, target, _ = raw.split(b"\r\n", 1)[0].decode("ascii").split()
@@ -85,7 +79,7 @@ class BrowserLogin:
                     self.result.set_result(AuthorizationCodeResult(
                         code=args["code"][0], state=state, iss=args.get("iss", [None])[0]
                     ))
-                    status, message = "200 OK", "已收到 Notion 授权回调。请关闭此页并在终端查看结果。"
+                    status, message = "200 OK", "已收到 Notion 授权回调。请返回「插件 → MCP」查看结果。"
             writer.write((
                 f"HTTP/1.1 {status}\r\nContent-Type: text/plain; charset=utf-8\r\n"
                 f"Cache-Control: no-store\r\nConnection: close\r\n\r\n{message}"
@@ -101,7 +95,6 @@ class BrowserLogin:
 async def notion_auth(login=False):
     store = NotionStore.load()
     if not login and not store.tokens:
-        mcp_notice("请运行 python bot02.py --login-notion 授权 Notion。")
         yield None
         return
 
@@ -111,7 +104,7 @@ async def notion_auth(login=False):
     provider = OAuthClientProvider(
         server_url=NOTION_URL,
         client_metadata=OAuthClientMetadata(
-            client_name="soyAgent", redirect_uris=[REDIRECT], token_endpoint_auth_method="none"
+            client_name="SoyBuddy", redirect_uris=[REDIRECT], token_endpoint_auth_method="none"
         ),
         storage=store,
         redirect_handler=browser.redirect if browser else None,

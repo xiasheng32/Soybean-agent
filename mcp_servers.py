@@ -5,27 +5,19 @@ import logging
 import os
 import time
 from contextlib import AsyncExitStack, asynccontextmanager
-from urllib.parse import urlencode
 
 from agents.mcp import MCPServerManager, MCPServerStreamableHttp, create_static_tool_filter
 
 if __package__:
-    from .notion_oauth import NOTION_URL, NotionStore, mcp_notice, notion_auth
+    from .notion_oauth import NOTION_URL, NotionStore, notion_auth
 else:
-    from notion_oauth import NOTION_URL, NotionStore, mcp_notice, notion_auth
+    from notion_oauth import NOTION_URL, NotionStore, notion_auth
 
-# 白名单同时提供终端显示的功能名称。
+# 白名单同时提供工具面板显示的功能名称。
 ALLOWED_TOOLS = {
     "exa": {
         "web_search_exa": "网页搜索",
         "web_fetch_exa": "读取网页",
-    },
-    "amap": {
-        "maps_weather": "天气查询",
-        "maps_geo": "地址转坐标",
-        "maps_text_search": "地点搜索",
-        "maps_around_search": "周边搜索",
-        "maps_direction_driving": "驾车路线规划",
     },
     "notion": {
         "notion-search": "搜索页面",
@@ -34,19 +26,13 @@ ALLOWED_TOOLS = {
         "notion-update-page": "编辑页面",
     },
 }
-SERVICE_NAMES = {"exa": "Exa", "amap": "高德地图", "notion": "Notion"}
-
-
-def amap_key():
-    return os.getenv("AMAP_MAPS_API_KEY") or os.getenv("AMAP_API_KEY")
+SERVICE_NAMES = {"exa": "Exa", "notion": "Notion"}
 
 
 def configuration_status(service):
     """查看配置时不连接服务，不返回密钥、令牌或异常内容。"""
     if service == "exa":
         return "configured" if os.getenv("EXA_API_KEY") else "optional"
-    if service == "amap":
-        return "configured" if amap_key() else "missing"
     if service == "notion":
         try:
             store = NotionStore.load()
@@ -64,19 +50,13 @@ def server_config(service):
     if service == "exa":
         key = os.getenv("EXA_API_KEY")
         return "https://mcp.exa.ai/mcp", {"x-api-key": key} if key else {}
-    if service == "amap":
-        key = amap_key()
-        if not key:
-            mcp_notice("未配置 AMAP_MAPS_API_KEY，跳过高德。")
-            return None
-        return "https://mcp.amap.com/mcp?" + urlencode({"key": key}), {}
     if service == "notion":
         return NOTION_URL, {}
     raise ValueError("未知服务")
 
 
 def tool_error(context, error):
-    # 高德的请求地址包含 key，不能将原始异常发给模型。
+    # 连接异常可能含凭据，不向模型返回异常原文。
     return f"MCP 调用失败（{type(error).__name__}），请检查网络、参数或权限。"
 
 
@@ -91,10 +71,7 @@ async def open_mcp_servers(*, login_notion=False, only=None):
                 continue
             if login_notion and service != "notion":
                 continue
-            config = server_config(service)
-            if not config:
-                continue
-            url, headers = config
+            url, headers = server_config(service)
             auth = None
             if service == "notion":
                 try:
@@ -102,7 +79,6 @@ async def open_mcp_servers(*, login_notion=False, only=None):
                 except Exception as error:
                     print(f"[MCP] Notion 授权初始化失败（{type(error).__name__}）。")
                 if auth is None:
-                    print("[MCP] 可运行 python bot02.py --login-notion 授权。")
                     continue
 
             servers.append(MCPServerStreamableHttp(
@@ -133,13 +109,11 @@ async def open_mcp_servers(*, login_notion=False, only=None):
                 continue
             if tools:
                 active.append(server)
-            if only is None:
-                print(f"[MCP] {server.name} 已连接，发现 {len(tools)} 个工具。")
         yield active
 
 
 class MCPPool(AsyncExitStack):
-    """同一终端会话复用连接。首次请求某个服务时才读取配置并连接。"""
+    """同一轮对话复用连接。首次请求某个服务时才读取配置并连接。"""
 
     def __init__(self):
         super().__init__()

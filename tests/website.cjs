@@ -7,8 +7,11 @@ const {join} = require('node:path');
 const {chromium} = require('playwright-core');
 
 const local = readFileSync(join(__dirname, '..', 'web.html'), 'utf8');
-assert.ok(local.includes('<title>Soybean agent</title>'));
+assert.ok(local.includes('<title>SoyBuddy</title>'));
 const version = 'v' + local.match(/name="application-version" content="(\d+\.\d+\.\d+)"/)[1];
+const license = readFileSync(join(__dirname, '..', 'LICENSE'), 'utf8');
+assert.equal(readFileSync(join(__dirname, '..', 'docs/LICENSE.txt'), 'utf8'), license);
+assert.ok(license.startsWith('MIT License'));
 const readme = readFileSync(join(__dirname, '..', 'README.md'), 'utf8');
 assert.ok(readme.includes('/releases/tag/' + version + '">' + version + '</a>'));
 
@@ -26,24 +29,41 @@ async function check(browser, url, width, height) {
   async function copy(button, source) {
     await button.click();
     await page.waitForFunction(expected => navigator.clipboard.readText().then(text => text === expected),
-      await source.textContent());
+      typeof source === 'string' ? source : await source.textContent());
   }
-  assert.equal(await page.title(), 'Soybean agent');
-  assert.equal(await find('meta[property="og:title"]').getAttribute('content'), 'Soybean agent');
+  assert.equal(await page.title(), 'SoyBuddy');
+  assert.equal(await find('meta[property="og:title"]').getAttribute('content'), 'SoyBuddy');
+  assert.equal(await find('h1').innerText(), 'SoyBuddy');
+  const root = await find('link[rel="canonical"]').getAttribute('href');
+  async function checkShareImage() {
+    const image = await find('meta[property="og:image"]').getAttribute('content');
+    assert.ok(image.startsWith(root));
+    const response = await page.request.get(new URL(image.slice(root.length), url).href);
+    assert.ok(response.ok(), '官网分享图片应存在');
+    assert.match(response.headers()['content-type'], /^image\//);
+  }
+  await checkShareImage();
   assert.equal(await find('.versions summary').textContent(), version);
   assert.equal(await find('.versions [aria-current="page"]').textContent(), version + ' 当前版本');
-  const assets = await find('meta[property="og:image"], .shot img, video track, link[rel="stylesheet"], script[src]')
+  const accent = await page.evaluate(() => getComputedStyle(document.documentElement).accentColor);
+  assert.notEqual(accent, 'auto');
+  assert.equal(await find('.launch').evaluate(el => getComputedStyle(el).backgroundColor), accent);
+  assert.equal(await find('.specs, .approval').count(), 0);
+  assert.match(await find('#tools').textContent(), /排队.*插队/);
+  const assets = await find('meta[property="og:image"], #preview img, video track, link[rel="stylesheet"], script[src]')
     .evaluateAll(nodes => nodes.map(el => new URL(el.content || el.src || el.href, document.baseURI).searchParams.get('v')));
   assert.ok(assets.every(value => value === version.slice(1)), '官网资源版本应与本地网页同步');
   assert.match(await find('#tools').textContent(), /实况照片.*静态主图/);
   assert.match(await find('#tools').textContent(), /\/quit.*只退出当前标签页/);
   assert.match(await find('#tools').textContent(), /复制按钮.*语法高亮/);
-  const links = await find('a[href*="/releases/tag/"]').evaluateAll(nodes => nodes.map(a => a.href));
-  assert.ok(links.length && links.every(url => url.endsWith('/' + version)));
+  const repo = find('a[href^="https://github.com/"]');
+  assert.equal(await repo.count(), 1);
+  assert.equal(await repo.getAttribute('href'), 'https://github.com/xiasheng32/Soybean-agent');
+  assert.ok(await repo.isVisible());
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
-  assert.equal(await find('.meadow, .shot, [src*="seedling."], [src*="pods."]').count(), 0);
+  assert.equal(await find('.meadow, .shot, [src*="orbit."], [src*="sprout."], [poster*="sprout."]').count(), 0);
   await find('.downloads summary').click();
-  assert.ok(await find('.downloads a[href$=".zip"]').isVisible());
+  assert.ok(await find('.downloads a[href*="codeload.github.com/"]').isVisible());
   await page.keyboard.press('Escape');
   assert.ok(await find('.downloads .popover').isHidden());
   if (width <= 860) {
@@ -51,93 +71,107 @@ async function check(browser, url, width, height) {
     assert.ok(await find('#links').isVisible());
   }
   await find('nav a[href="#preview"]').click();
-  const topics = ['看图提问', '语音输入', '数据分析', '3D 创作', '资料空间'];
-  const choices = find('.choice');
-  assert.deepEqual(await choices.allTextContents(), topics);
-  for (const [i, title] of topics.entries()) {
-    await choices.nth(i).click();
-    assert.equal(await find('.choice[aria-pressed=true]').textContent(), title);
-    assert.equal(await find('.caption').textContent(), title);
-    assert.equal(await find('.app').getAttribute('data-scene'), String(i));
-    assert.equal(await find('.count').textContent(), '0' + (i + 1) + ' / 05');
-    assert.ok(await find('.app').evaluate(el => el.scrollWidth <= el.clientWidth + 1 &&
-      el.scrollHeight <= el.clientHeight + 1), title + ' 内容应完整显示');
-    const article = find('.story article').nth(i);
-    if (i < 4) await copy(article.locator('.copy-prompt'), article.locator('h3'));
-    if (width > 960) {
-      await article.evaluate(el => el.scrollIntoView({block:'center'}));
-      await page.waitForFunction(i => document.querySelector('.app').dataset.scene === String(i), i);
-      const frame = await find('.device').boundingBox();
-      const text = await article.boundingBox();
-      assert.ok(frame.x >= text.x + text.width - 1 && frame.y >= 60, title + ' 演示窗口不遮挡左侧内容');
-    }
+  assert.equal(await find('#preview .scene').count(), 3);
+  assert.equal(await find('#preview .desk img, #preview .handset img').count(), 2);
+  assert.equal(await find('.license').getAttribute('href'), 'LICENSE.txt');
+  assert.equal(await find('.release').innerText(), version);
+  assert.ok(await find('#preview .desk').isVisible());
+  for (const img of await find('#preview img').all()) {
+    await img.scrollIntoViewIfNeeded();
+    await img.evaluate(img => img.decode());
   }
-  await find('.expand').click();
-  await find('dialog[open] .next').click();
-  assert.equal(await find('dialog .caption').textContent(), topics[0]);
-  await page.keyboard.press('ArrowRight');
-  assert.equal(await find('dialog .caption').textContent(), topics[1]);
-  await page.keyboard.press('Escape');
-  await find('.stage .prev').click();
-  assert.equal(await find('.count').textContent(), '01 / 05');
-  await find('.replay').click();
-  await page.waitForFunction(() => document.querySelector('.app').classList.contains('typing') &&
-    document.querySelector('.question').textContent.length >= 3);
-  await find('.playback').click();
-  const frozen = await find('.progress').getAttribute('style');
-  await page.waitForTimeout(150);
-  assert.equal(await find('.progress').getAttribute('style'), frozen);
-  await find('.playback').click();
-  await page.waitForFunction(() => document.querySelector('.answer strong').textContent.length > 4);
-  await find('.playback').click();
-  await find('#media').evaluate(el => el.scrollIntoView());
-  const model = find('model-viewer');
-  await page.waitForFunction(() => document.querySelector('model-viewer')?.loaded);
-  assert.ok(await model.evaluate(m => m.getDimensions().y > 0));
-  const theta = await model.evaluate(m => m.getCameraOrbit().theta);
-  const box = await model.boundingBox();
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(box.x + box.width * .77, box.y + box.height / 2, {steps:8});
-  await page.mouse.up();
-  await page.waitForFunction(t => Math.abs(document.querySelector('model-viewer').getCameraOrbit().theta - t) > .1, theta);
-  await find('.reset').click();
-  await page.waitForFunction(t => Math.abs(document.querySelector('model-viewer').getCameraOrbit().theta - t) < .02, theta);
-  for (const [i, id] of ['model-prompt', 'image-prompt', 'video-prompt'].entries()) {
-    await find('.formats button').nth(i).click();
-    await copy(find('.gallery-info article:visible .copy-prompt'), find('#' + id));
-    assert.ok(await find('.work').nth(i).isVisible());
-    const [download] = await Promise.all([page.waitForEvent('download'), find('.gallery-info article:visible a[download]').click()]);
-    assert.equal(await download.failure(), null);
-  }
-  const video = find('.work video');
+  for (const item of await find('[data-prompt]').all()) await copy(item, await item.getAttribute('data-prompt'));
+  const video = find('#movie video');
+  await video.scrollIntoViewIfNeeded();
+  assert.equal(await video.evaluate(v => v.paused), true);
   await video.evaluate(v => v.play());
-  await page.waitForFunction(() => document.querySelector('.work video').currentTime > .15);
-  assert.ok(await video.evaluate(v => v.controls && v.videoWidth === 1280 && Math.abs(v.duration - 8) < .1));
-  await find('.formats button').first().click();
-  assert.ok(await video.evaluate(v => v.paused));
+  await page.waitForFunction(() => document.querySelector('video').currentTime > 0);
+  assert.ok(await video.evaluate(v => v.videoWidth > 0 && v.duration >= 5 && v.duration < 6));
+  await video.evaluate(v => v.pause());
+  const sort = find('#trial thead button').last();
+  for (const expected of ['丙组', '甲组', '甲组']) {
+    await sort.click();
+    assert.equal(await find('#trial tbody th').first().textContent(), expected);
+  }
+  assert.equal(await find('#trial [aria-sort]').count(), 0);
+  await find('#copy-table').click();
+  await page.waitForFunction(() => navigator.clipboard.readText().then(text => text.includes('甲组\t185\t208\t+23')));
+  assert.deepEqual(await find('.connections h3').evaluateAll(nodes => nodes.map(n => n.firstChild.textContent.trim())),
+    ['MCP','Skills','Tools']);
+  if (width <= 860) await find('.menu').click();
+  await find('nav a[href="#architecture"]').click();
+  assert.ok(await find('#architecture').evaluate(el => el.open));
+  assert.match(await find('#architecture').textContent(), /OpenAI Agents SDK/);
+  const buttons = find('.chapters button');
+  assert.equal(await buttons.count(), 5);
+  for (let i = 0; i < 5; i++) {
+    await buttons.nth(i).click();
+    await page.waitForFunction(i => document.querySelectorAll('.chapters button')[i].getAttribute('aria-pressed') === 'true', i);
+    assert.equal(await find('.source-panels figure:visible').count(), 1);
+    const panel = find('.source-panels figure').nth(i);
+    const label = await panel.locator('figcaption').textContent();
+    const [, file, start, end] = label.match(/^(.+) · L(\d+)–(\d+)$/);
+    const lines = readFileSync(join(__dirname, '..', file), 'utf8').split('\n').slice(start-1, Number(end));
+    const indent = Math.min(...lines.map(line => line.search(/\S/)));
+    assert.equal(await panel.locator('code').textContent(), lines.map(line => line.slice(indent)).join('\n'));
+  }
   for (const item of await find('.details details').all()) {
     const open = await item.evaluate(node => node.open);
     await item.locator('summary').click();
     assert.equal(await item.evaluate(node => node.open), !open);
   }
-  for (const block of await find('pre').all()) await copy(block.locator('button'), block.locator('code'));
-  assert.match(await find('pre code').first().textContent(), /^git clone https:/);
-  assert.equal(await find('pre code').last().textContent(), 'python bot02-web.py');
+  for (const block of await find('.guide pre').all()) await copy(block.locator('button'), block.locator('code'));
+  assert.match(await find('.guide pre code').first().textContent(), /^git clone --branch v0\.4\.0 https:/);
+  assert.equal(await find('.guide pre code').last().textContent(), 'python bot02-web.py');
   for (const pageVersion of ['v0.2.2', 'v0.1.0']) {
     await find('.versions summary').click();
     await find('.versions a[href="' + pageVersion + '/"]').click();
     await page.waitForURL('**/' + pageVersion + '/');
-    assert.ok((await page.title()).includes(pageVersion));
-    for (const choice of await find('.choice').all()) {
-      await choice.click();
-      await find('.shot img.active').evaluate(img => img.decode());
+    assert.ok((await page.title()).startsWith('SoyBuddy ' + pageVersion));
+    await checkShareImage();
+    assert.equal(await find('a[href^="https://github.com/"]').count(), 1);
+    assert.equal(await find('.shot, .viewer, [src*="shots/"], [href*="shots/"]').count(), 0);
+    if (pageVersion === 'v0.2.2') {
+      const choices = await find('.choice').all();
+      assert.equal(choices.length, 5);
+      for (const [index, choice] of choices.entries()) {
+        await choice.click();
+        assert.equal(await choice.getAttribute('aria-pressed'), 'true');
+        assert.equal(await find('.story article:visible').count(), 1);
+        assert.ok(await find('.story article').nth(index).isVisible());
+      }
+      await copy(find('.story .copy-prompt'), find('.story article:visible h3'));
+      await find('.versions summary').click();
+    } else {
+      assert.equal(await find('.features article:visible').count(), 3);
     }
-    if (pageVersion === 'v0.2.2') await find('.versions summary').click();
     await find('footer a[href="../"]').click();
     await page.waitForURL(url);
   }
   assert.deepEqual(errors, []);
+  await page.close();
+}
+async function checkMotion(browser, url) {
+  const page = await browser.newPage({viewport:{width:1440,height:900}, reducedMotion:'no-preference'});
+  await page.goto(url);
+  await page.locator('.moving .destination').waitFor({state:'attached'});
+  const rect = () => page.locator('.desk').boundingBox();
+  const start = await rect();
+  await page.locator('.sentence a').first().click();
+  await page.waitForFunction(() => {
+    const desk = document.querySelector('.desk').getBoundingClientRect();
+    const target = document.querySelector('.destination').getBoundingClientRect();
+    return Math.abs(desk.left-target.left) < 1 && Math.abs(desk.top-target.top) < 1;
+  }, null, {timeout:5000});
+  const end = await rect();
+  assert.ok(end.x > start.x && end.width < start.width);
+  await page.evaluate(() => document.querySelector('#movie').scrollIntoView({behavior:'instant',block:'center'}));
+  await page.waitForFunction(() => document.querySelector('video').currentTime > 0, null, {timeout:5000});
+  await page.evaluate(() => scrollTo({top:0,behavior:'instant'}));
+  await page.waitForFunction(() => document.querySelector('video').paused);
+  await page.setViewportSize({width:390,height:844});
+  await page.waitForFunction(() => !document.querySelector('#preview').classList.contains('moving'));
+  assert.equal(await page.locator('.desk').evaluate(el => el.style.transform), '');
   await page.close();
 }
 async function run() {
@@ -151,6 +185,7 @@ async function run() {
     const port = value.match(/port (\d+)/)[1];
     browser = await chromium.launch(process.env.CHROME_PATH ?
       {executablePath: process.env.CHROME_PATH} : {channel: 'chrome'});
+    await checkMotion(browser, 'http://127.0.0.1:' + port + '/');
     for (const [width, height] of [[1440, 900], [390, 844], [320, 568]]) {
       await check(browser, 'http://127.0.0.1:' + port + '/', width, height);
       console.log('Website checks passed at ' + width + 'px');

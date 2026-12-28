@@ -5,11 +5,10 @@ const $ = id => document.getElementById('library-' + id);
 const kinds = {
   image: ['图片', 'image'],
   video: ['视频', 'video'],
-  model: ['3D 模型', 'cube'],
 };
 const batch = 24;
 const day = new Intl.DateTimeFormat('zh-CN', {year: 'numeric', month: '2-digit', day: '2-digit'});
-const kindOf = file => file.endsWith('.glb') ? 'model' : file.endsWith('.mp4') ? 'video' : 'image';
+const kindOf = file => file.endsWith('.mp4') ? 'video' : 'image';
 
 function cover(item, kind) {
   const thumb = el('span', 'library-cover');
@@ -26,12 +25,12 @@ function cover(item, kind) {
     video.src = '/library/' + item.file + '#t=0.1';
     video.onerror = fallback;
     thumb.replaceChildren(video, badge, icon('resume'));
-  } else if (kind === 'image' || item.preview) {
+  } else {
     const img = el('img');
     img.alt = '';
     img.loading = 'lazy';
     img.onerror = fallback;
-    img.src = '/library/' + (item.preview || item.file);
+    img.src = '/library/' + item.file;
     thumb.replaceChildren(img, badge);
   }
   return thumb;
@@ -41,6 +40,14 @@ export function setupLibrary(api, onOpen) {
   const dialog = document.getElementById('library');
   const grid = $('grid'), search = $('search'), filters = $('filters');
   let items = [], matches = [], filter = 'all', selected, opener, version = 0;
+
+  // 按卡片实际高度占用 4px 网格行，预留 12px 间距，下一张自动排到最短列。
+  const masonry = new ResizeObserver(entries => {
+    for (const {target, borderBoxSize} of entries) {
+      const height = borderBoxSize[0].blockSize;
+      if (height) target.style.gridRowEnd = 'span ' + Math.ceil((height + 12) / 4);
+    }
+  });
 
   function appendBatch() {
     const start = grid.childElementCount;
@@ -54,6 +61,7 @@ export function setupLibrary(api, onOpen) {
       card.append(cover(item, kind), el('span', 'library-title', item.title), meta);
       card.onclick = () => show(item, card);
       grid.append(card);
+      masonry.observe(card);
     }
     $('more').hidden = grid.childElementCount >= matches.length;
   }
@@ -64,6 +72,7 @@ export function setupLibrary(api, onOpen) {
       (filter === 'all' || kindOf(item.file) === filter) &&
       (item.title + ' ' + item.model).toLowerCase().includes(query));
     $('count').textContent = matches.length + ' 件';
+    masonry.disconnect();
     grid.replaceChildren();
     $('scroll').scrollTop = 0;
     $('empty').hidden = !!matches.length;
@@ -83,7 +92,7 @@ export function setupLibrary(api, onOpen) {
     try {
       const data = await api('library');
       if (request !== version) return;
-      items = data;
+      items = data.filter(item => /\.(png|jpg|webp|mp4)$/.test(item.file));
       render();
     } catch (error) {
       if (request !== version) return;
@@ -176,6 +185,7 @@ export function setupLibrary(api, onOpen) {
   dialog.onclose = () => {
     ++version;
     back();
+    masonry.disconnect();
     grid.replaceChildren();
     items = matches = [];
     if (!$('open').getClientRects().length) document.getElementById('sidebar-toggle').focus({preventScroll: true});
