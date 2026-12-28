@@ -18,6 +18,8 @@ from agents.mcp import MCPServerStreamableHttp
 from mcp.types import CallToolResult, TextContent, Tool
 from PIL import ExifTags, Image
 
+# 导入入口文件时，Python 会在执行其模块代码前写入字节码。
+sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 try:
     web = importlib.import_module("bot02-web")
