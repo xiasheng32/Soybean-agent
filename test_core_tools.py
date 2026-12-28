@@ -1,6 +1,5 @@
 """离线测试：只在临时目录中写入和执行命令，不调用模型或 MCP。"""
 
-import asyncio
 import json
 import os
 import re
@@ -9,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 import zipfile
 from contextlib import asynccontextmanager, redirect_stderr
@@ -34,7 +34,7 @@ if __name__ == "__main__":
     sys.dont_write_bytecode = True
 
 if __package__:
-    from . import agent_runtime, media_prompts, media_tools, media_options
+    from . import agent_runtime, core_tools, media_prompts, media_tools, media_options
     from .agent_runtime import agent, make_run_config
     from .core_tools import CORE_TOOLS
     from .documents import extract_text
@@ -45,6 +45,7 @@ if __package__:
     from .vision import forward_tool_images, user_message
 else:
     import agent_runtime
+    import core_tools
     import media_prompts
     import media_tools
     import media_options
@@ -586,7 +587,7 @@ class CoreToolsTest(unittest.IsolatedAsyncioTestCase):
         with patch.object(mcp_servers, "open_mcp_servers", connect):
             async with mcp_servers.MCPPool() as pool:
                 assistant = for_question(agent, pool, "full")
-                pinned = {"load_tools", "codemode", *(t.name for t in CORE_TOOLS)}
+                pinned = {"load_tools", *(t.name for t in CORE_TOOLS)}
                 self.assertEqual({t.name for t in assistant.tools}, pinned)
                 loader = assistant.tools[0]
                 lazy = [g for g, (_, names) in GROUPS.items() if not set(names) <= pinned and g != "表格展示"]
@@ -598,7 +599,7 @@ class CoreToolsTest(unittest.IsolatedAsyncioTestCase):
                     self.assertIn("未知工具分类", await loader.on_invoke_tool(ctx, invalid))
                 self.assertEqual({t.name for t in assistant.tools}, pinned)
                 self.assertFalse(opened)
-                seen = pinned - {"load_tools", "codemode"}
+                seen = pinned - {"load_tools"}
                 for group in lazy:
                     service, names = GROUPS[group]
                     if service is None:
@@ -701,7 +702,7 @@ class CoreToolsTest(unittest.IsolatedAsyncioTestCase):
             async with mcp_servers.MCPPool() as pool:
                 assistant = for_question(agent, pool, "qa")
                 loader = assistant.tools[0]
-                pinned = {"load_tools", "codemode", "ls", "read", "find", "grep"}
+                pinned = {"load_tools", "ls", "read", "find", "grep"}
                 allowed = [name for name, (_, names) in GROUPS.items()
                            if name not in WRITE_GROUPS and name != "表格展示" and not set(names) <= pinned]
                 self.assertEqual(loader.params_json_schema["properties"]["group"]["enum"], allowed)
@@ -723,46 +724,33 @@ class CoreToolsTest(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(ValueError):
                     for_question(agent, pool, "root")
 
-    async def test_codemode_independent_reads_overlap(self):
-        tools = {t.name: t for t in for_question(agent, AsyncMock(), "qa").tools}
-        self.tools.update(tools)
-        both = asyncio.Event()
-        started = []
+    async def test_batch_read_overlaps_in_input_order(self):
+        ready = threading.Barrier(4, timeout=3)
 
-        async def read(ctx, args):
-            started.append(ctx.tool_call_id)
-            if len(started) == 2:
-                both.set()
-            await asyncio.wait_for(both.wait(), 2)
-            return json.loads(args)["path"]
+        def read_page(file, offset, limit, *, budget):
+            ready.wait()
+            return f"{file.name}:{offset}:{limit}"
 
-        with patch.object(tools["read"], "on_invoke_tool", read):
-            script = "return await Promise.all(['a','b'].map(path => tools.read({path})))"
-            self.assertEqual(await self.call("codemode", code=script), '["a","b"]')
-        self.assertEqual(len(set(started)), 2)
+        paths = ["d.txt", "c.txt", "a.txt", "b.txt"]
+        with patch.object(core_tools, "document_page", read_page):
+            result = json.loads(await self.call("read", path=paths, offset=2, limit=3))
+        self.assertEqual(result, [{"path": p, "content": f"{p}:2:3"} for p in paths])
 
-    async def test_codemode_scoped_calls_and_output(self):
-        (self.root / "a.txt").write_text("apple\nsecret")
-        (self.root / "b.txt").write_text("banana")
-        self.tools.update({t.name: t for t in for_question(agent, AsyncMock(), "qa").tools})
-        self.assertFalse(self.tools["codemode"].needs_approval)
-        self.assertEqual(await self.call("codemode", code="""
-            const lines = await Promise.all(["a.txt","b.txt"].map(path => tools.read({path})));
-            text(lines.map(s => s.slice(0,3)));
-            return [typeof process, typeof fetch, typeof tools.write, typeof tools.generate_3d];
-        """), '["app","ban"]\n["undefined","undefined","undefined","undefined"]')
-        for code in ("await tools.write({path:'blocked',content:'x'})", "while(true){}",
-                     "await new Promise(()=>{})", "await Promise.all(Array.from({length:25},()=>tools.ls()))"):
-            self.assertIn("操作失败", await self.call("codemode", code=code))
-        self.assertFalse((self.root / "blocked").exists())
-        self.tools.update({t.name: t for t in for_question(agent, AsyncMock(), "full").tools})
-        self.assertTrue(self.tools["codemode"].needs_approval)
-        self.assertEqual(await self.call("codemode", code=r"""
-            const text = await tools.read({path:"a.txt", limit:1});
-            await tools.write({path:"test.txt",content:text.split("\n")[0]});
-            await tools.edit({path:"test.txt",old_text:"apple",new_text:"pear"});
-            return await tools.read({path:"test.txt"});
-        """), 'pear')
+    async def test_batch_read_limits_redaction_and_partial_failure(self):
+        for paths in ([], ["a"] * 5):
+            self.assertIn("1 至 4", await self.call("read", path=paths))
+        (self.root / "sample.txt").write_text("TOKEN=secret\n" + "x" * 5000)
+        paths = ["sample.txt", "missing.txt", "photo.jpg", "not-a-file"]
+        output = await self.call("read", path=paths)
+        self.assertNotIn("secret", output)
+        items = json.loads(output)
+        self.assertIn("offset=2", items[0]["content"])
+        self.assertTrue(all("error" in item for item in items[1:]))
+        self.assertIn("单独", items[2]["error"])
+        summary, failed = summarize_result(output, "read")
+        self.assertTrue(failed)
+        self.assertIn("1/4", summary)
+        self.assertEqual(await self.call("read", path=paths[0], offset=2), "x" * 5000)
 
     async def test_approval(self):
         self.assertEqual({t.name for t in CORE_TOOLS if t.needs_approval}, {"write", "edit", "bash"})

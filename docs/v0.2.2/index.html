@@ -15,8 +15,8 @@
   <link rel="icon" type="image/png" sizes="32x32" href="../assets/soybean-32.png">
   <link rel="apple-touch-icon" href="../assets/soybean.png">
   <link rel="preload" as="font" type="font/woff2" href="../assets/JetBrainsMono.woff2" crossorigin>
-  <link rel="stylesheet" href="style.css?v=0.2.2-2">
-  <script type="module" src="main.js?v=0.2.2-2"></script>
+  <link rel="stylesheet" href="style.css?v=0.2.2-3">
+  <script type="module" src="main.js?v=0.2.2-3"></script>
 </head>
 <body>
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -25,7 +25,6 @@
     </symbol>
     <symbol id="out" viewBox="0 0 24 24"><path d="M6 18 18 6M6 6h12v12"/></symbol>
     <symbol id="down" viewBox="0 0 24 24"><path d="M12 4v16m-7-7 7 7 7-7"/></symbol>
-    <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
     <symbol id="left" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol>
     <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V3H5a2 2 0 0 0-2 2v10h2"/></symbol>
     <symbol id="tick" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
@@ -42,7 +41,6 @@
         <a href="#preview">应用场景</a>
         <a href="#media">视频示例</a>
         <a href="#tools">常见问题</a>
-        <a href="#start">快速开始</a>
       </nav>
       <a href="https://github.com/xiasheng32/Soybean-agent" class="repo" target="_blank" rel="noopener" aria-label="在 GitHub 上查看仓库">
         <svg class="icon"><use href="#github"/></svg><span>GitHub</span><svg class="icon"><use href="#out"/></svg>
@@ -63,8 +61,7 @@
         <h1 id="title"><img src="../assets/wordmark.svg?v=2" alt="SoyBuddy" width="480" height="85"></h1>
         <p>面向大豆种植与科研的 AI 助手</p>
         <div class="actions">
-          <a class="button primary" href="#start">快速开始<svg class="icon"><use href="#arrow"/></svg></a>
-          <a class="button secondary" href="#preview">应用场景<svg class="icon"><use href="#down"/></svg></a>
+          <a class="button primary" href="#preview">应用场景<svg class="icon"><use href="#down"/></svg></a>
         </div>
       </div>
 
@@ -178,7 +175,7 @@
           </details>
           <details data-pose="browse">
             <summary>如何查找论文和当地天气？</summary>
-            <p>在 <code>.env</code> 里填写 <code>EXA_API_KEY</code> 后，可以搜索网页和阅读资料。填写 <code>AMAP_MAPS_API_KEY</code> 后，还能查询天气预报。重启服务后，在「工具与 MCP」中查看配置状态，点击回答中的来源查看原文。</p>
+            <p>可通过 Exa 搜索网页和阅读资料，也可以用高德地图查询天气。回答中的来源链接可用于核对原文。</p>
           </details>
           <details data-pose="draw">
             <summary>可以指定图片尺寸和视频时长吗？</summary>
@@ -198,34 +195,6 @@
             <p>提问、查资料和生成图片或视频都可以使用问答模式。如果在本机切换到完全控制，写文件、执行命令和编辑已授权的 Notion 页面会直接执行，操作前不会逐项确认。仅在可信任务中开启，用完请切回问答模式。</p>
           </details>
         </div>
-      </div>
-    </section>
-
-    <section class="wrap install" id="start" aria-labelledby="install-title">
-      <div class="section-head">
-        <div class="kicker">快速开始</div>
-        <h2 id="install-title">在浏览器里打开 SoyBuddy</h2>
-        <p>准备好 Git、Python 3.13 或更高版本，以及千问平台的 API 密钥。<br>以下命令适用于 macOS 和 Linux。</p>
-      </div>
-      <div class="guide">
-        <section>
-          <h3>下载项目并安装依赖</h3>
-          <pre><code>git clone https://github.com/xiasheng32/Soybean-agent.git SoyBuddy
-cd SoyBuddy
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt</code></pre>
-        </section>
-        <section>
-          <h3>配置模型密钥</h3>
-          <p>运行下方命令复制配置模板。在本地打开 <code>.env</code>，把密钥填在 <code>DASHSCOPE_API_KEY=</code> 后面并保存。</p>
-          <pre><code>cp -n .env.example .env</code></pre>
-        </section>
-        <section>
-          <h3>启动网页服务</h3>
-          <pre><code>python bot02-web.py</code></pre>
-          <p>浏览器会自动打开。在输入框下方选择「栽培」「育种」或「植保」，点选一条建议，补充自己的情况后再发送。</p>
-        </section>
       </div>
     </section>
   </main>

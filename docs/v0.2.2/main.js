@@ -169,7 +169,7 @@ versions.addEventListener('focusout', event => {
   if (!versions.contains(event.relatedTarget)) versions.open = false;
 });
 
-// 同一套复制反馈用于场景问题、创作提示词和安装步骤。
+// 同一套复制反馈用于场景问题和创作提示词。
 function enableCopy(button, source) {
   const label = $('span', button);
   const initial = label.textContent;
@@ -195,11 +195,3 @@ function enableCopy(button, source) {
   return reset;
 }
 all('[data-copy]').forEach(button => enableCopy(button, () => $(button.dataset.copy)));
-all('pre').forEach(block => {
-  const button = document.createElement('button');
-  button.className = 'copy';
-  button.innerHTML = '<svg class="icon"><use href="#copy"/></svg><span role="status"></span>';
-  button.setAttribute('aria-label', '复制' + $('h3', block.parentElement).textContent + '的命令');
-  enableCopy(button, () => $('code', block));
-  block.append(button);
-});

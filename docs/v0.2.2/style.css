@@ -237,7 +237,7 @@ h1 img { width: 100%; height: auto }
 @keyframes bob { 0%,100% { transform: translateY(-3px) } 52% { transform: translateY(3px) } }
 
 /* 大豆应用场景 */
-.showcase, .install, .capabilities, .media { padding-block: clamp(78px, 7.4vw, 125px) }
+.showcase, .capabilities, .media { padding-block: clamp(78px, 7.4vw, 125px) }
 .section-head { text-wrap: balance; text-align: center }
 .kicker { display: inline-flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 600; color: var(--accent); letter-spacing: .08em }
 .kicker::before {
@@ -329,7 +329,7 @@ video { aspect-ratio: 16 / 9 }
 .watch span { position: absolute; bottom: 12px; right: 12px; background: #10271fd9; color: white; padding: 4px 10px; border-radius: 7px; font-size: 13px }
 .note { font-size: 14px; color: var(--muted); text-align: center; text-wrap: pretty }
 
-/* 使用与安装 */
+/* 使用 */
 .capabilities { background: #fff }
 .tool-layout { display: grid; grid-template-columns: 42% 1fr; gap: 9% }
 .tool-layout .section-head { text-align: left }
@@ -352,41 +352,7 @@ summary::-webkit-details-marker { display: none }
 details p { color: #465a4c; line-height: 1.85; padding-bottom: 26px; animation: appear .32s var(--ease) }
 @keyframes appear { from { opacity: 0; transform: translateY(-5px) } }
 p code { font-size: .91em; color: #30602b; font-weight: 600; overflow-wrap: anywhere }
-.install { text-align: center }
-.guide { text-align: left; max-width: 750px; margin: 56px auto; counter-reset: steps }
-.guide section { position: relative; padding-left: 56px; counter-increment: steps }
-.guide section + section { margin-top: 40px }
-.guide section::before {
-  position: absolute;
-  left: 0;
-  content: counter(steps,decimal-leading-zero);
-  display: grid;
-  place-items: center;
-  color: #28522d;
-  background: #e8f4da;
-  width: 36px;
-  height: 36px;
-  border-radius: 50%;
-  font-size: 14px;
-  font-weight: 700;
-}
 h3 { font-size: 21px; line-height: 36px; font-weight: 600 }
-.guide p { color: var(--muted); margin-top: 12px }
-pre {
-  background: #192c25;
-  color: #f9fbf3;
-  line-height: 1.85;
-  font-size: 14px;
-  padding: 17px 56px 17px 21px;
-  margin-top: 16px;
-  border-radius: 14px;
-  text-align: left;
-  position: relative;
-}
-pre code { display: block; overflow-x: auto; white-space: pre; scrollbar-width: thin; scrollbar-color: #7c9580 transparent }
-.copy { position: absolute; right: 11px; top: 11px; width: 38px; height: 38px; border-radius: 10px; display: grid; place-items: center; background: #ffffff14 }
-.copy:hover { background: #ffffff29 }
-.copy span:not(:empty) { position: absolute; right: 0; top: -38px; background: #16231e; border-radius: 7px; padding: 4px 10px; white-space: nowrap; color: white; font-size: 13px }
 footer { position: relative; border-top: 1px solid var(--line) }
 /* 轨道与像素角色一起缩放，让蹬地速度和轮子接触点与输入框一致。 */
 .skate-rail {
@@ -508,7 +474,7 @@ footer .brand { font-size: 18px; color: var(--ink); justify-content: flex-start 
   .motion { right: 15px; bottom: 18px }
   .more { bottom: .5% }
   .stage { bottom: 8.2%; width: min(43vw,23cqh) }
-  .showcase, .install, .capabilities, .media { padding-block: 65px }
+  .showcase, .capabilities, .media { padding-block: 65px }
   .section-head p { font-size: 15px; margin-top: 16px }
   h2, .tool-layout h2 { font-size: clamp(26px, 7vw, 33px) }
   .tour { margin-top: 28px }
@@ -523,13 +489,7 @@ footer .brand { font-size: 18px; color: var(--ink); justify-content: flex-start 
   .tool-layout .section-head { padding: 0 }
   .pet.small { width: 64px; top: -25px; right: 3px; margin: 0 }
   summary { padding: 20px 0; font-size: 16px; gap: 10px }
-  details p, .guide p { font-size: 14px }
-  .guide { margin: 36px auto 40px }
-  .guide section { padding: 0 }
-  .guide section::before { width: 30px; height: 30px; font-size: 12px }
-  .guide h3 { padding-left: 41px; font-size: 18px; line-height: 30px }
-  pre { padding: 15px 46px 15px 14px; font-size: 12.5px }
-  .copy { width: 32px; height: 32px; top: 10px; right: 9px }
+  details p { font-size: 14px }
   footer .wrap { flex-wrap: wrap; font-size: 13px; gap: 18px 12px }
   footer .brand { font-size: 16px; flex: 1 0 45% }
   .versions div { right: 0; left: auto }
@@ -544,7 +504,7 @@ footer .brand { font-size: 18px; color: var(--ink); justify-content: flex-start 
   .choice { font-size: 11px }
   .button { padding-inline: 13px }
 }
-#start { padding-bottom: calc(94px * var(--skate-scale) + 18px) }
+#tools { padding-bottom: calc(94px * var(--skate-scale) + 18px) }
 @media (prefers-reduced-motion: reduce) {
   :root:not(.animate) { scroll-behavior: auto }
   :root:not(.animate) *, :root:not(.animate) *::after { animation: none !important; transition: none !important }

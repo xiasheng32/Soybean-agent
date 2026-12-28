@@ -5,7 +5,7 @@ export const actions = {
   write: '写入文件', edit: '编辑文件', bash: '执行命令',
   web_search_exa: '搜索网页', web_fetch_exa: '读取页面',
   generate_image: '生成图片', generate_video: '生成视频',
-  show_table: '展示表格', codemode: '编排工具',
+  show_table: '展示表格',
   convert_live_photo: '转换照片',
   'notion-search': '搜索 Notion', 'notion-fetch': '读取 Notion',
   'notion-create-pages': '新建 Notion 页面', 'notion-update-page': '更新 Notion 页面',
@@ -153,7 +153,7 @@ class Activity {
     this.pending.replaceChildren();
     this.title.removeAttribute('role');
     const entries = [...this.counts];
-    const actions = entries.filter(([action]) => action !== '加载工具' && action !== '编排工具');
+    const actions = entries.filter(([action]) => action !== '加载工具');
     const visible = actions.length || this.failures || this.clarifications ? actions : entries;
     const parts = visible.slice(0, 2).map(([action, count]) =>
       '已' + action + (count > 1 ? ' ' + count + ' 次' : ''));

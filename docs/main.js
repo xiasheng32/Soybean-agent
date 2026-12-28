@@ -4,7 +4,7 @@ const $ = (selector, root = document) => root.querySelector(selector);
 const all = (selector, root = document) => [...root.querySelectorAll(selector)];
 const header = $('#head'), menu = $('.menu');
 const reduce = matchMedia('(prefers-reduced-motion: reduce)');
-const popups = all('.downloads, .versions');
+const versions = $('.versions');
 function action(button, label, icon) {
   button.title = label;
   button.setAttribute('aria-label', label);
@@ -19,23 +19,20 @@ function showMenu(open) {
 menu.onclick = () => showMenu(!header.classList.contains('open'));
 document.addEventListener('click', e => {
   if (!menu.contains(e.target)) showMenu(false);
-  for (const popup of popups) if (!$('summary', popup).contains(e.target)) popup.open = false;
+  if (!$('summary', versions).contains(e.target)) versions.open = false;
 });
-for (const popup of popups) {
-  popup.addEventListener('focusout', e => {
-    if (e.relatedTarget && !popup.contains(e.relatedTarget)) popup.open = false;
-  });
-}
+versions.addEventListener('focusout', e => {
+  if (e.relatedTarget && !versions.contains(e.relatedTarget)) versions.open = false;
+});
 document.addEventListener('keydown', e => {
   if (e.key !== 'Escape') return;
   if (header.classList.contains('open')) {
     showMenu(false);
     menu.focus();
   }
-  for (const popup of popups) {
-    if (!popup.open) continue;
-    popup.open = false;
-    $('summary', popup).focus();
+  if (versions.open) {
+    versions.open = false;
+    $('summary', versions).focus();
   }
 });
 matchMedia('(max-width:860px)').addEventListener('change', () => showMenu(false));
@@ -48,14 +45,14 @@ for (const link of all('a[href^="#"]')) link.addEventListener('click', () => rev
 revealDetails(location.hash);
 window.addEventListener('hashchange', () => revealDetails(location.hash));
 
-// 复制示例和安装命令。浏览器不允许访问剪贴板时保留手动复制入口。
-function enableCopy(button, getText, label, iconOnly = false) {
+// 复制示例和试验结果。浏览器不允许访问剪贴板时保留手动复制入口。
+function enableCopy(button, getText, label) {
   let timer;
   button.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#copy"/></svg><span role="status"></span>';
   const status = $('span', button);
   function reset() {
     action(button, label, 'copy');
-    status.textContent = iconOnly ? '' : label;
+    status.textContent = label;
   }
   reset();
   button.onclick = async () => {
@@ -71,19 +68,23 @@ function enableCopy(button, getText, label, iconOnly = false) {
     }
   };
 }
-for (const code of all('.guide pre code')) {
-  const copy = document.createElement('button');
-  copy.className = 'copy';
-  code.after(copy);
-  enableCopy(copy, () => code.textContent, '复制' + $('h3', code.closest('section')).textContent + '的命令', true);
-}
 for (const button of all('[data-prompt]')) enableCopy(button, () => button.dataset.prompt, button.textContent);
 
 const table = $('.report table');
 const body = table.tBodies[0];
 const rows = Array.from(body.rows);
 const headers = Array.from(table.tHead.rows[0].cells);
-headers.forEach((header, i) => {
+function sortRows() {
+  const index = headers.findIndex(h => h.hasAttribute('aria-sort'));
+  if (index < 0) return body.replaceChildren(...rows);
+  const direction = headers[index].getAttribute('aria-sort') === 'ascending' ? 1 : -1;
+  const value = row => row.cells[index].textContent;
+  const ordered = rows.slice().sort((a, b) => direction * (index
+    ? parseFloat(value(a)) - parseFloat(value(b))
+    : value(a).localeCompare(value(b), 'zh-CN')));
+  body.replaceChildren(...ordered);
+}
+headers.forEach(header => {
   const sort = document.createElement('button');
   const label = header.textContent;
   sort.setAttribute('aria-label', '按' + label + '排序');
@@ -97,40 +98,77 @@ headers.forEach((header, i) => {
       cell.removeAttribute('aria-sort');
       $('use', cell).setAttribute('href', '#sort');
     }
-    if (!order) return body.replaceChildren(...rows);
-    header.setAttribute('aria-sort', order);
-    $('use', header).setAttribute('href', '#down');
-    const cell = row => row.cells[i].textContent.replace('−','-');
-    const sorted = rows.slice().sort((a, b) => i ? Number(cell(a)) - Number(cell(b)) : cell(a).localeCompare(cell(b), 'zh-CN'));
-    body.replaceChildren(...(order === 'ascending' ? sorted : sorted.reverse()));
+    if (order) {
+      header.setAttribute('aria-sort', order);
+      $('use', header).setAttribute('href', '#down');
+    }
+    sortRows();
   };
 });
-enableCopy($('#copy-table'), () => Array.from(table.rows, row =>
-  Array.from(row.cells, cell => cell.textContent.replace('−', '-')).join('\t')).join('\n'), '复制表格');
 
-const buttons = all('.chapters button');
-const steps = all('.explanations article');
-const panels = all('.source-panels figure');
-function select(index) {
-  buttons.forEach((button, i) => {
-    button.setAttribute('aria-pressed', String(i === index));
-    panels[i].hidden = steps[i].hidden = i !== index;
+const season = $('#season'), oil = $('#oil');
+const yields = rows.map(row => [Number(row.dataset.previous), Number(row.cells[1].textContent)]);
+function compareOil() {
+  const rates = [20, oil.valueAsNumber, 23];
+  const amounts = rows.map((row, i) => {
+    const weight = yields[i][season.selectedIndex];
+    // 用整数克计算，最后统一换算成公斤显示。
+    const grams = weight * Math.round(rates[i] * 10);
+    row.cells[1].textContent = weight;
+    row.cells[2].textContent = rates[i] + '%';
+    row.cells[3].textContent = (grams / 1000).toFixed(2);
+    return grams;
   });
+  const best = Math.max(...amounts);
+  const winner = rows[amounts.indexOf(best)].cells[0].textContent;
+  rows.forEach((row, i) => row.classList.toggle('leading', amounts[i] === best));
+  const rate = oil.valueAsNumber.toFixed(1) + '%';
+  $('.oil-control output').textContent = rate;
+  oil.setAttribute('aria-valuetext', rate);
+  $('#oil-up').disabled = oil.value === oil.max;
+  $('#oil-down').disabled = oil.value === oil.min;
+  const diff = amounts[1] - amounts[0];
+  $('.result').textContent = '乙组比甲组' + (diff > 0 ? '多 ' : '少 ') +
+    (Math.abs(diff) / 1000).toFixed(2) + ' 公斤/亩。' + winner + '最高。';
+  sortRows();
 }
-buttons.forEach((button, i) => { button.onclick = () => select(i); });
-select(0);
+season.onchange = oil.oninput = compareOil;
+$('#oil-up').onclick = () => { oil.stepUp(); compareOil(); };
+$('#oil-down').onclick = () => { oil.stepDown(); compareOil(); };
+compareOil();
+enableCopy($('#copy-trial'), () => '根据 @品种试验.xlsx 中 ' + season.value +
+  '的亩产，假设甲、乙、丙三组含油率分别为 ' + rows.map(row => row.cells[2].textContent).join('、') +
+  '，按相同水分口径计算各组的亩含油量，比较排名和甲乙两组的差距。', '复制问题');
+enableCopy($('#copy-table'), () => [
+  season.value + '（模拟）\t亩产（公斤/亩）\t含油率\t亩含油量（公斤/亩）',
+  ...Array.from(body.rows, row => Array.from(row.cells, cell => cell.textContent).join('\t')),
+].join('\n'), '复制表格');
 
-// 预览从首屏移动到图文栏，不接管滚轮或触摸滚动。
+function switchExamples(selector, figures = []) {
+  const buttons = all(selector);
+  function select(current) {
+    buttons.forEach((button, index) => {
+      const selected = button === current;
+      button.setAttribute('aria-pressed', String(selected));
+      document.getElementById(button.getAttribute('aria-controls')).hidden = !selected;
+      if (figures[index]) {
+        figures[index].hidden = !selected;
+        figures[index].inert = !selected;
+      }
+    });
+  }
+  for (const button of buttons) button.onclick = () => select(button);
+  select(buttons[0]);
+}
+switchExamples('.topics button');
+switchExamples('.chapters button', all('.source-panels figure'));
+
+// 首屏保留两端主界面，案例随页面滚动进入视口。
 const preview = $('#preview');
-const origin = $('.origin');
-const destination = $('.destination');
-const desktop = $('.desk');
+const demos = [$('#illustration'), $('#trial')];
 const nav = all('nav a[href^="#"]');
 const movie = $('#movie');
-const film = $('.film');
-const player = $('video', film);
-const report = $('.report');
-const trial = $('#trial');
+const player = $('video', movie);
 const wide = matchMedia('(min-width:901px) and (min-height:635px) and (prefers-reduced-motion:no-preference)');
 const unit = value => Math.max(0, Math.min(1, value));
 const smooth = t => t * t * (3 - 2 * t);
@@ -141,20 +179,10 @@ function align() {
   const center = (height + header.offsetHeight) / 2;
   const active = nav.findLast(link => $(link.hash).getBoundingClientRect().top <= center);
   if (wide.matches) {
-    const a = origin.getBoundingClientRect(), b = destination.getBoundingClientRect();
-    const start = Math.min(height * .24, center - a.height / 2);
-    const end = center - b.height / 2;
-    const distance = b.top - a.top;
-    // 垂直方向跟随滚动，水平方向先让出左侧的文字区。
-    const t = unit((start - a.top) / Math.max(1, distance + start - end));
-    const x = smooth(unit(t * 1.6));
-    const scale = 1 + (b.width / a.width - 1) * x;
-    const transform = 'translate3d(' + (b.left - a.left) * x + 'px,' + distance * t + 'px,0) scale(' + scale + ')';
-    const v = smooth(unit((height - film.getBoundingClientRect().top) / (height * .54)));
-    const r = smooth(unit((height - trial.getBoundingClientRect().top) / (height * .48)));
-    desktop.style.transform = transform;
-    film.style.setProperty('--entry', v.toFixed(3));
-    report.style.setProperty('--entry', r.toFixed(3));
+    for (const section of demos) {
+      const entry = smooth(unit((height - section.getBoundingClientRect().top) / (height * .48)));
+      section.style.setProperty('--entry', entry.toFixed(3));
+    }
   }
   for (const link of nav) {
     if (link === active) link.setAttribute('aria-current', 'location');
@@ -168,9 +196,7 @@ function update() {
 function layout() {
   preview.classList.toggle('moving', wide.matches);
   if (!wide.matches) {
-    desktop.style.transform = '';
-    film.style.removeProperty('--entry');
-    report.style.removeProperty('--entry');
+    for (const section of demos) section.style.removeProperty('--entry');
   }
   align();
 }
@@ -179,22 +205,32 @@ window.addEventListener('scroll', update, {passive: true});
 window.addEventListener('resize', update);
 window.addEventListener('pageshow', update);
 const geometry = new ResizeObserver(update);
-for (const node of [origin, destination, preview, header]) geometry.observe(node);
+for (const node of [preview, header]) geometry.observe(node);
 layout();
 
-// 靠近视频再加载。只在首次进入视口时静音播放一次，离开即暂停。
+// 宽屏演示随滚动静音播放一次。小屏和减少动态效果模式保留封面，点按后再加载。
 new IntersectionObserver(([entry], observer) => {
-  if (!entry.isIntersecting) return;
+  if (!entry.isIntersecting || !wide.matches) return;
   player.preload = 'auto';
   observer.disconnect();
 }, {rootMargin: '320px'}).observe(movie);
-let played = false;
-player.addEventListener('play', () => { played = true; });
+const playClip = $('.play-clip');
+playClip.hidden = false;
+player.controls = false;
+function showControls() {
+  playClip.hidden = true;
+  player.controls = true;
+}
+playClip.onclick = () => {
+  showControls();
+  player.focus({preventScroll: true});
+  player.play().catch(() => {});
+};
+player.addEventListener('playing', showControls, {once: true});
 new IntersectionObserver(([entry]) => {
   if (!entry.isIntersecting) {
     if (!document.fullscreenElement) player.pause();
-  } else if (entry.intersectionRatio >= .8 && !played && !reduce.matches && player.muted) {
-    played = true;
+  } else if (entry.intersectionRatio >= .8 && !playClip.hidden && wide.matches && player.muted) {
     player.play().catch(() => {});
   }
 }, {threshold: [0, .8]}).observe(player);

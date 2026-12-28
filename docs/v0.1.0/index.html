@@ -16,8 +16,8 @@
   <link rel="icon" type="image/png" sizes="32x32" href="assets/soybean-32.png">
   <link rel="apple-touch-icon" href="assets/soybean.png">
   <link rel="preload" as="font" type="font/woff2" href="assets/JetBrainsMono.woff2" crossorigin>
-  <link rel="stylesheet" href="style.css?v=0.1.0-2">
-  <script type="module" src="main.js?v=0.1.0-2"></script>
+  <link rel="stylesheet" href="style.css?v=0.1.0-3">
+  <script type="module" src="main.js?v=0.1.0-3"></script>
 </head>
 <body>
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -26,9 +26,6 @@
     </symbol>
     <symbol id="out" viewBox="0 0 24 24"><path d="M6 18 18 6M6 6h12v12"/></symbol>
     <symbol id="down" viewBox="0 0 24 24"><path d="M12 4v16m-7-7 7 7 7-7"/></symbol>
-    <symbol id="shell" viewBox="0 0 24 24"><path d="m4 5 7 7-7 7m9 0h8"/></symbol>
-    <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V3H5a2 2 0 0 0-2 2v10h2"/></symbol>
-    <symbol id="tick" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
     <symbol id="chart" viewBox="0 0 24 24"><path d="M4 4v16h16M9 15v-4m5 4V5m5 10V8"/></symbol>
     <symbol id="file" viewBox="0 0 24 24"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8Zm0 0v5h5M9 12h6m-6 4h4"/></symbol>
     <symbol id="model" viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5ZM2 12l10 5 10-5M2 17l10 5 10-5"/></symbol>
@@ -44,7 +41,6 @@
       <nav id="links" aria-label="页面导航">
         <a href="#preview">功能介绍</a>
         <a href="#tools">工具与权限</a>
-        <a href="#start">快速开始</a>
       </nav>
       <a href="https://github.com/xiasheng32/Soybean-agent" class="repo" target="_blank" rel="noopener" aria-label="在 GitHub 上查看仓库">
         <svg class="icon"><use href="#github"/></svg><span>GitHub</span><svg class="icon"><use href="#out"/></svg>
@@ -68,8 +64,7 @@
         <h1 id="title">SoyBuddy</h1>
         <p>浏览器里的 AI 助手，<br>陪你读文档、做图表、写代码。</p>
         <div class="actions">
-          <a class="button primary" href="#start"><svg class="icon"><use href="#shell"/></svg>快速开始</a>
-          <a class="button secondary" href="#preview">功能介绍<svg class="icon"><use href="#down"/></svg></a>
+          <a class="button primary" href="#preview">功能介绍<svg class="icon"><use href="#down"/></svg></a>
         </div>
       </div>
 
@@ -142,34 +137,6 @@
             <p>电脑启动网页服务后，在同一可信局域网内，用手机打开启动时提供的完整局域网链接。手机端仅开放部分查询工具，无法读写主机文件或执行命令。请妥善保管链接。</p>
           </details>
         </div>
-      </div>
-    </section>
-
-    <section class="wrap install" id="start" aria-labelledby="install-title">
-      <div class="section-head">
-        <div class="kicker">快速开始</div>
-        <h2 id="install-title">在你的电脑上运行</h2>
-        <p>准备好 Git、Python 3.13 或更高版本，以及千问平台的 API 密钥。<br>以下命令适用于 macOS 和 Linux。</p>
-      </div>
-      <div class="guide">
-        <section>
-          <h3>下载项目并安装依赖</h3>
-          <pre><code>git clone --branch v0.1.0 https://github.com/xiasheng32/Soybean-agent.git SoyBuddy
-cd SoyBuddy
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt</code></pre>
-        </section>
-        <section>
-          <h3>配置模型密钥</h3>
-          <p>运行下方命令复制配置模板。在本地打开 <code>.env</code>，把密钥填在 <code>DASHSCOPE_API_KEY=</code> 后面并保存。</p>
-          <pre><code>cp -n .env.example .env</code></pre>
-        </section>
-        <section>
-          <h3>启动网页</h3>
-          <pre><code id="run-command">python bot02-web.py</code></pre>
-          <p id="run-hint" aria-live="polite">浏览器会自动打开。输入 <code>/quit</code> 可关闭本次服务。</p>
-        </section>
       </div>
     </section>
   </main>

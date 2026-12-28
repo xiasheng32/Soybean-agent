@@ -91,6 +91,29 @@ async function checkCodeBlocks(page, fallback) {
   assert.equal(await go.locator('pre code').textContent(), samples[0][2] + '\n');
 }
 
+async function checkEditDialog(page) {
+  const more = page.locator('.thread.current .more');
+  const dialog = page.locator('#edit');
+  async function open(action) {
+    await more.click();
+    await page.locator('#menu').getByRole('button', {name: action}).click();
+    await dialog.waitFor();
+  }
+  await open('删除');
+  assert.equal(await dialog.locator('h2').innerText(), '删除对话？');
+  assert.equal(await dialog.locator('p').innerText(), '您确定要删除此对话吗？');
+  assert.ok(await dialog.locator('input').isHidden());
+  await dialog.getByRole('button', {name: '取消'}).click();
+  await open('重命名');
+  assert.ok(await dialog.locator('input').isVisible());
+  assert.equal(await dialog.locator('#confirm').innerText(), '保存');
+  await page.keyboard.press('Escape');
+  await open('删除');
+  const count = await page.locator('.thread').count();
+  await dialog.getByRole('button', {name: '删除'}).click();
+  await page.waitForFunction(n => document.querySelectorAll('.thread').length === n - 1, count);
+}
+
 async function checkExit(browser, host, lanUrl, errors) {
   const profile = await browser.newContext();
   const guest = await profile.newPage();
@@ -436,7 +459,7 @@ async function run() {
     assert.match(await detail.locator('output').innerText(), /¥15[.]00/);
     await operations.click();
     assert.deepEqual(await detail.locator('li:visible code').allTextContents(),
-      ['ls', 'read', 'find', 'grep', 'write', 'edit', 'bash', 'codemode']);
+      ['ls', 'read', 'find', 'grep', 'write', 'edit', 'bash']);
     assert.equal(await detail.getByText(/查询天气|计算/).count(), 0);
     assert.equal(await custom.getAttribute('aria-expanded'), 'false');
     assert.match(await detail.locator('.tool-hint').innerText(), /完全控制/);
@@ -1105,6 +1128,7 @@ async function run() {
     await values.first().waitFor();
     assert.deepEqual(await values.allTextContents(), ['9.5','5.2','11']);
     await checkCodeBlocks(page, false);
+    await checkEditDialog(page);
     await checkExit(browser, page, lanUrl, errors);
     assert.deepEqual(errors, []);
     console.log('Chrome checks passed for greetings, fonts, completions, context, the toolbox, chat, code highlighting and copy, iPhone photos, media downloads, playback, library and history.');

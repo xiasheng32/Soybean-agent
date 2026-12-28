@@ -118,9 +118,13 @@ def tool_info(name, arguments, arg):
         args = json.loads(arguments or "{}")
     except ValueError:
         return info
-    if not isinstance(args, dict) or not isinstance(args.get("path"), str):
+    path = args.get("path") if isinstance(args, dict) else None
+    if name == "read" and isinstance(path, list) and path and all(isinstance(p, str) for p in path):
+        info["subject"] = "、".join(Path(p).name for p in path)[:255]
+    elif isinstance(path, str):
+        info["subject"] = Path(path).name[:255] or arg
+    else:
         return info
-    info["subject"] = Path(args["path"]).name[:255] or arg
     offset = args.get("offset")
     if name == "read" and isinstance(offset, int) and offset > 1:
         info["offset"] = offset
@@ -307,7 +311,7 @@ class Reply(RunHooks):
             self.blocks[-1]["text"] += event["text"]
         else:
             self.blocks.append(event)
-        # 资料和对应工具一起保存。并行子调用共享检查点，外层工具结束时立即保存。
+        # 资料和对应工具一起保存。多个工具共享检查点，最后一个工具结束时立即保存。
         batch = kind in ("text", "sources") or (kind == "tool" and bool(self.tools))
         if not batch or time.monotonic() - self.saved > 0.6:
             self.checkpoint()
@@ -340,7 +344,6 @@ class Reply(RunHooks):
     def tool_status(self):
         web = None
         if self.tools:
-            # 编排期间优先显示正在执行的具体操作。
             info, label, _ = next(reversed(self.tools.values()))
             phase = {"web_search_exa": "web_search", "web_fetch_exa": "web_fetch"}.get(info["name"], "tool")
             web = dict(info, phase=phase, host=label)
@@ -367,11 +370,6 @@ class Reply(RunHooks):
         if tool.name == self.ask_tool.name:
             return
         info, label, started = self.tools.pop(context.tool_call_id)
-        if tool.name == "codemode":
-            # 超时取消的子调用不会再触发 on_tool_end。
-            for key in list(self.tools):
-                if key.startswith(context.tool_call_id + "."):
-                    del self.tools[key]
         text, failed = summarize_result(result, tool.name)
         media = (tool.name in ("generate_image", "generate_video")
                  and isinstance(result, dict) and "file" in result)
@@ -441,7 +439,7 @@ class Reply(RunHooks):
                                  allowed_groups=available(self.mode, self.local, self.web),
                                  media_dir=self.db.media_dir(self.chat["id"]), director=director,
                                  preset=self.preset, skills=self.skills, selected_skill=skill,
-                                 media_details=self.media_details, emit=self.emit, hooks=self)
+                                 media_details=self.media_details, emit=self.emit)
             agent.model = self.sdk_model
             agent.tools.append(self.ask_tool)
             agent.model_settings = agent.model_settings.resolve({"parallel_tool_calls": False})

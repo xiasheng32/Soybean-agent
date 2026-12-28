@@ -1905,8 +1905,45 @@ dialog input {
   background: var(--ink);
   color: white;
 }
-#confirm.delete {
-  background: var(--rust-deep);
+#edit.delete {
+  width: min(400px, 100% - 32px);
+  border: 0;
+  border-radius: 16px;
+  box-shadow: 0 0 0 1px #28272014, 0 6px 22px #16141226;
+  font: 14px/18px var(--reading);
+}
+#edit.delete h2 {
+  font-size: 15px;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+#edit.delete p {
+  font-size: inherit;
+  color: var(--muted);
+}
+#edit.delete .dialog-actions {
+  gap: 8px;
+  margin-top: 24px;
+}
+#edit.delete button {
+  padding: 4px 8px;
+  font-weight: 550;
+  background: var(--bubble);
+  border-color: transparent;
+}
+#edit.delete button:hover {
+  background: var(--highlight);
+}
+#edit.delete #confirm {
+  background: var(--paper);
+  border-color: var(--rust);
+  color: var(--rust-deep);
+}
+#edit.delete #confirm:hover {
+  background: var(--rust-tint);
+}
+@media (pointer: coarse) {
+  #edit.delete button { min-height: 44px; padding-inline: 14px }
 }
 html:has(:is(#library, #toolbox)[open]) { overflow: hidden }
 #library {

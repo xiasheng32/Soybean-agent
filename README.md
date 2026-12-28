@@ -32,9 +32,9 @@
 - **文生图**　输入「画一张清晨大豆幼苗的水彩插画」。[Kling Image 4](https://platform.qianwenai.com/docs/models/kling-v4-image-generation) 默认生成一张 4K 图片。按[千问平台原价](https://platform.qianwenai.com/docs/developer-guides/getting-started/model-prices#kli002a0h3001)，2K、4K、8K 单张分别为 0.40、0.60、1.00 元。
 - **文生视频**　输入「生成一段大豆幼苗随风摇曳的微距视频」。[Kling 4.5 Preview](https://platform.qianwenai.com/docs/models/kling-v4-5-preview-video-generation) 固定有声，可选 3 至 45 整秒。480P 样片每秒 0.40 元，1080P 正片每秒 1.50 元。默认直接生成 5 秒样片，原价 2 元，不自动转正片。
 
-[官网产品演示](https://xiasheng32.github.io/Soybean-agent/#preview)展示了桌面端生成的[水彩病虫害图谱](docs/media/field-guide.png)和手机端的[出苗视频](docs/media/emergence.mp4)。可在网页上对比两年亩产，也可以下载[品种试验表](docs/media/品种试验.xlsx) 到本地体验。图谱和视频为 AI 生成样例，表格中的亩产为演示数值。
+[官网产品演示](https://xiasheng32.github.io/Soybean-agent/#preview)展示了 AI 生成的[水彩病虫害图谱](docs/media/field-guide.png)和[出苗视频](docs/media/emergence.mp4)。在[高油大豆测算](https://xiasheng32.github.io/Soybean-agent/#trial)中切换年份、调整含油率，比较三组大豆的亩含油量。[品种试验表](docs/media/品种试验.xlsx)中的亩产为模拟数据，含油率为演示假设。[研究热点](https://xiasheng32.github.io/Soybean-agent/#research)提供可查阅原文的大豆研究问答示例。
 
-[运行原理](https://xiasheng32.github.io/Soybean-agent/#architecture)结合源码讲解 OpenAI Agents SDK 的运行流程、工具按需加载、MCP 连接复用、Code Mode 和流式输出。
+[运行原理](https://xiasheng32.github.io/Soybean-agent/#architecture)结合源码讲解 OpenAI Agents SDK 的运行流程、工具按需加载、MCP 连接复用、批量读取和流式输出。
 
 ### 图片和视频提示词增强
 
@@ -116,19 +116,11 @@ python bot02-web.py
 - 网页服务监听所有网络接口。本机链接和局域网链接都包含本次启动的访问凭据。仅在可信网络使用，只将局域网链接交给可信设备。局域网设备可使用服务端账号额度生成图片和视频，也能搜索和读取服务端账号已授权的 Notion 内容。局域网只支持问答模式，不能新建或编辑 Notion 页面、访问主机文件或执行命令。
 - 网页端会话与图片存放在运行服务的电脑上，目录为 `~/.local/share/soyagent02/`。本机和局域网浏览器分别存储。服务端默认设置可通过项目中的 `settings.json` 配置。
 
-### 本地工具与 Code Mode
+### 本地工具与批量读取
 
-本机问答模式可直接调用 `read`、`ls`、`find`、`grep`。完全控制模式还提供 `write`、`edit` 和 `bash`。这些工具始终可用，媒体、表格与 MCP 工具通过 `load_tools` 按需加载。局域网不提供本机文件、命令或 `codemode`。
+本机问答模式可直接调用 `read`、`ls`、`find` 和 `grep`。完全控制模式还提供 `write`、`edit` 和 `bash`。媒体、表格与 MCP 工具通过 `load_tools` 按需加载。局域网会话无法访问主机文件或执行命令。
 
-参考 [Pi Codemode](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/codemode.md)，助手可在一次 `codemode` 调用中编排多个操作。比如并行读取试验记录，在本地筛选后只返回目标行。
-
-```js
-const files = ["东区.txt", "西区.txt"];
-const records = await Promise.all(files.map(path => tools.read({path})));
-return records.map((s, i) => [files[i], s.split("\n").filter(line => line.includes("亩产"))]);
-```
-
-脚本在独立 QuickJS 进程运行，使用 `text(value)` 或 `return` 输出。一次最多 24 次工具调用、4 项并行读取、90 秒，含写入或命令的批次按顺序执行。脚本支持当前权限下的本地工具和已加载的只读 MCP 及表格工具。图片请单独用 `read` 查看。生成、追问、Notion 写入和递归编排不在脚本工具列表中。完全控制下的命令仍可使用当前账号权限，失败或停止不会撤销已完成的写入。
+比较多份记录时，助手可以把最多 4 个文本或文档路径交给一次 `read`。例如，`{"path":["东区.txt","西区.txt"]}` 会并行读取两份文件，按传入顺序返回各自的内容或错误。长文档可根据返回的 `offset` 单独续读。图片仍逐张读取。
 
 ### 添加技能
 
@@ -161,7 +153,7 @@ python -B -m unittest -q
 python -m http.server 8000 --bind 127.0.0.1 --directory docs
 ```
 
-第一条命令运行离线测试。第二条命令在 [本机 8000 端口](http://127.0.0.1:8000/) 预览官网。官网使用原生 HTML、CSS 和 JavaScript，由 GitHub Pages 从 `main` 分支的 `docs/` 发布。在线页面提供交互演示、示例下载和安装指南。实际对话服务在本机运行。
+第一条命令运行离线测试。第二条命令在 [本机 8000 端口](http://127.0.0.1:8000/) 预览官网。官网使用原生 HTML、CSS 和 JavaScript，由 GitHub Pages 从 `main` 分支的 `docs/` 发布。在线页面展示产品案例、交互测算和研究资料。实际对话服务在本机运行。
 
 可选的浏览器回归测试使用本机 Chrome，无需模型密钥。在能加载 `playwright-core` 的 Node.js 环境中运行 `node tests/browser.cjs` 测试网页对话，运行 `node tests/website.cjs` 测试官网产品演示、源码导览与版本切换。可通过 `CHROME_PATH` 和 `PYTHON` 指定可执行文件。
 

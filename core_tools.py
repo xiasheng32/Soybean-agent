@@ -1,6 +1,7 @@
 """Pi 风格的本地工具。Runner 的 context 是本次会话的工作目录。"""
 
 import asyncio
+import json
 import os
 import re
 import signal
@@ -99,19 +100,21 @@ def _clip(text: str) -> str:
     return text if len(text) <= MAX_OUTPUT else text[:MAX_OUTPUT] + "\n[输出已截断]"
 
 
-def document_page(file: Path, offset: int = 1, limit: int | None = None) -> str:
+def document_page(file: Path, offset: int = 1, limit: int | None = None, *, budget: int = MAX_OUTPUT) -> str:
     """附件和 read 使用同一套文本行号。为续读提示预留空间，超长单行也能分段读完。"""
     text = _redact(extract_text(file) if is_document(file) else _text(file))
     width = MAX_OUTPUT - 80
     lines = (line[i:i + width] for line in text.splitlines()
              for i in range(0, max(1, len(line)), width))
     selected = []
-    remaining = width
+    # 批量阅读时平分输出额度，但分行宽度保持不变，便于单独续读。
+    remaining = budget - 80
     for number, line in enumerate(lines, 1):
         if number < offset:
             continue
         if (limit is not None and len(selected) >= limit) or len(line) > remaining:
-            selected.append(f"[内容已截断，可用 read 从 offset={number} 继续]")
+            hint = "可用 read" if budget == MAX_OUTPUT else "请单独用 read"
+            selected.append(f"[内容已截断，{hint} 从 offset={number} 继续]")
             break
         selected.append(line)
         remaining -= len(line) + 1
@@ -138,15 +141,34 @@ def find(ctx: RunContextWrapper[Path], pattern: str, path: str = ".") -> str:
     return _clip("\n".join(results)) or "未找到文件。"
 
 
-@function_tool(failure_error_function=_tool_error)
-def read(ctx: RunContextWrapper[Path], path: str, offset: int = 1, limit: int = 200) -> str | ToolOutputImage:
-    """读取本地图片，或按行读取 UTF-8 文本、Word、Excel、PowerPoint 和 PDF。支持新旧 Office 格式及绝对路径、~ 和相对路径。offset 从 1 开始，长文档按返回的 offset 续读。"""
-    file = _path(ctx.context, path)
+def _read_file(root: Path, path: str, offset: int, limit: int, *, batch_size: int = 0) -> str | ToolOutputImage:
+    file = _path(root, path)
     if file.suffix.lower() in IMAGE_TYPES:
+        if batch_size:
+            raise ValueError("图片请单独传入一个路径读取。")
         return ToolOutputImage(image_url=image_url(file), detail="auto")
+    return document_page(file, offset, limit, budget=MAX_OUTPUT // (batch_size or 1))
+
+
+@function_tool(failure_error_function=_tool_error)
+async def read(ctx: RunContextWrapper[Path], path: str | list[str], offset: int = 1, limit: int = 200) -> str | ToolOutputImage:
+    """读取本地文件。图片传单个路径；UTF-8 文本、Word、Excel、PowerPoint 和 PDF 可传路径或最多 4 个路径的数组。按文件从第 offset 行起读 limit 行，长文档按提示单独续读。"""
     if offset < 1 or limit < 1:
         return "offset 和 limit 必须为正整数。"
-    return document_page(file, offset, limit)
+    if isinstance(path, str):
+        return await asyncio.to_thread(_read_file, ctx.context, path, offset, limit)
+    if not 1 <= len(path) <= 4:
+        raise ValueError("批量读取需要 1 至 4 个文件路径。")
+
+    def read_one(name):
+        try:
+            text = _read_file(ctx.context, name, offset, limit, batch_size=len(path))
+            return {"path": name, "content": text}
+        except (OSError, ValueError, RuntimeError) as exc:
+            return {"path": name, "error": _tool_error(ctx, exc)}
+
+    results = await asyncio.gather(*(asyncio.to_thread(read_one, name) for name in path))
+    return json.dumps(results, ensure_ascii=False)
 
 
 @function_tool(needs_approval=True, failure_error_function=_tool_error)

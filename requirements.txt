@@ -16,5 +16,4 @@ pdfplumber>=0.11,<1
 psutil>=7,<8
 uvicorn>=0.40,<1
 starlette>=1.0,<2
-quickjs-ng>=0.18.0.2,<0.19
 ruamel.yaml>=0.18.16,<0.20

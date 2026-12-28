@@ -259,7 +259,7 @@ h1 {
 @keyframes bob { 0%,100% { transform: translateY(-3px) } 52% { transform: translateY(3px) } }
 
 /* 功能介绍 */
-.showcase, .install, .capabilities { padding-block: clamp(76px, 8vw, 130px) }
+.showcase, .capabilities { padding-block: clamp(76px, 8vw, 130px) }
 .section-head { text-align: center }
 .kicker { display: inline-flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 600; color: var(--accent); letter-spacing: .08em }
 .kicker::before {
@@ -282,7 +282,7 @@ h2 { font-size: clamp(32px, 3.42vw, 52px); margin-top: 12px; line-height: 1.32; 
 .features svg { width: 24px; height: 24px; margin-top: 5px; color: var(--accent); flex: none }
 .up svg { transform: rotate(180deg) }
 
-/* 工具与安装 */
+/* 工具 */
 .capabilities { background: #edf5e5 }
 .tool-layout { display: grid; grid-template-columns: 42% 1fr; gap: 9% }
 .tool-layout .section-head { text-align: left }
@@ -305,41 +305,7 @@ details[open] summary::after { background-size: 100% 2px, 2px 0 }
 details p { color: #465a4c; line-height: 1.85; padding-bottom: 26px; animation: appear .32s var(--ease) }
 @keyframes appear { from { opacity: 0; transform: translateY(-5px) } }
 p code { font-size: .91em; color: #30602b; font-weight: 600; overflow-wrap: anywhere }
-.install { text-align: center }
-.guide { text-align: left; max-width: 750px; margin: 56px auto; counter-reset: steps }
-.guide section { position: relative; padding-left: 56px; counter-increment: steps }
-.guide section + section { margin-top: 40px }
-.guide section::before {
-  position: absolute;
-  left: 0;
-  content: counter(steps,decimal-leading-zero);
-  display: grid;
-  place-items: center;
-  color: #28522d;
-  background: #e8f4da;
-  width: 36px;
-  height: 36px;
-  border-radius: 50%;
-  font-size: 14px;
-  font-weight: 700;
-}
 h3 { font-size: 21px; line-height: 36px; font-weight: 600 }
-.guide p { color: var(--muted); margin-top: 12px }
-pre {
-  background: #192c25;
-  color: #f9fbf3;
-  line-height: 1.85;
-  font-size: 14px;
-  padding: 17px 56px 17px 21px;
-  margin-top: 16px;
-  border-radius: 14px;
-  text-align: left;
-  position: relative;
-}
-pre code { display: block; overflow-x: auto; white-space: pre; scrollbar-width: thin; scrollbar-color: #7c9580 transparent }
-.copy { position: absolute; right: 11px; top: 11px; width: 38px; height: 38px; border-radius: 10px; display: grid; place-items: center; background: #ffffff14 }
-.copy:hover { background: #ffffff29 }
-.copy[data-state]::after { content: attr(data-state); position: absolute; right: 0; top: -38px; background: #16231e; border-radius: 7px; padding: 4px 10px; white-space: nowrap; color: white; font-size: 13px }
 footer { position: relative; border-top: 1px solid var(--line) }
 /* 轨道与像素角色一起缩放，让蹬地速度和轮子接触点与输入框一致。 */
 .skate-rail {
@@ -433,19 +399,13 @@ footer .brand { font-size: 18px; color: var(--ink) }
   .motion { right: 15px; bottom: 18px }
   .more { bottom: .5% }
   .stage { bottom: 8.2%; width: min(43vw,23cqh) }
-  .showcase, .install, .capabilities { padding-block: 65px }
+  .showcase, .capabilities { padding-block: 65px }
   .section-head p { font-size: 15px; margin-top: 16px }
   h2, .tool-layout h2 { font-size: clamp(26px, 7vw, 33px) }
   .tool-layout .section-head { padding: 0 }
   .pet.small { width: 64px; top: -25px; right: 3px; margin: 0 }
   summary { padding: 20px 0; font-size: 16px; gap: 10px }
-  details p, .guide p { font-size: 14px }
-  .guide { margin: 36px auto 40px }
-  .guide section { padding: 0 }
-  .guide section::before { width: 30px; height: 30px; font-size: 12px }
-  h3 { padding-left: 41px; font-size: 18px; line-height: 30px }
-  pre { padding: 15px 46px 15px 14px; font-size: 12.5px }
-  .copy { width: 32px; height: 32px; top: 10px; right: 9px }
+  details p { font-size: 14px }
   footer .wrap { font-size: 12px; gap: 8px }
   footer .brand { font-size: 15px }
   footer span { display: none }
@@ -453,7 +413,7 @@ footer .brand { font-size: 18px; color: var(--ink) }
 @media (max-width: 370px) {
   .pet.small { width: 49px; top: -17px }
 }
-#start { padding-bottom: calc(94px * var(--skate-scale) + 18px) }
+#tools { padding-bottom: calc(94px * var(--skate-scale) + 18px) }
 @media (prefers-reduced-motion: reduce) {
   :root:not(.animate) { scroll-behavior: auto }
   :root:not(.animate) *, :root:not(.animate) *::after { animation: none !important; transition: none !important }

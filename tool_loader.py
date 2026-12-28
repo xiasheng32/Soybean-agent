@@ -8,14 +8,12 @@ from pydantic import Field
 
 if __package__:
     from .core_tools import CORE_TOOLS
-    from .codemode import code_tool
     from .table_tool import table_tool
     from .media_tools import generation_tools
     from .mcp_servers import MCPPool
     from .vision import convert_live_photo
 else:
     from core_tools import CORE_TOOLS
-    from codemode import code_tool
     from table_tool import table_tool
     from media_tools import generation_tools
     from mcp_servers import MCPPool
@@ -36,7 +34,6 @@ GROUPS = {
     "查找文件与搜索文本": (None, ("find", "grep")),
     "写入与编辑文件": (None, ("write", "edit")),
     "执行命令": (None, ("bash",)),
-    "多工具编排": (None, ("codemode",)),
     "Exa网页搜索与读取": ("exa", ("web_search_exa", "web_fetch_exa")),
     "Notion搜索与读取": ("notion", ("notion-search", "notion-fetch")),
     "Notion新建与编辑": ("notion", ("notion-create-pages", "notion-update-page")),
@@ -65,7 +62,7 @@ def groups_for(mode: str) -> dict:
 
 
 def for_question(base: Agent, pool: MCPPool, mode: str = "qa", *, allowed_groups=None,
-                 media_dir=None, director=None, media_details=None, preset=None, skills=None, selected_skill=None, emit=None, hooks=None) -> Agent:
+                 media_dir=None, director=None, media_details=None, preset=None, skills=None, selected_skill=None, emit=None) -> Agent:
     """每个问题独立创建工具列表，审批恢复时继续使用同一个 Agent。"""
     groups = groups_for(mode)
     if allowed_groups is not None:
@@ -87,22 +84,8 @@ def for_question(base: Agent, pool: MCPPool, mode: str = "qa", *, allowed_groups
     for group, (service, names) in groups.items():
         if not service and set(names) <= core:
             direct.update({name: local_tools[name] for name in names})
-    if not direct:
-        groups.pop("多工具编排", None)
-    if "多工具编排" in groups:
-        def script_tools():
-            # 付费、交互、递归和 Notion 写入均不能通过脚本间接调用。
-            allowed = core | {"web_search_exa", "web_fetch_exa",
-                              "notion-search", "notion-fetch", "show_table"}
-            return {k: v for k, v in (direct | active).items() if k in allowed}
-        direct["codemode"] = code_tool(script_tools, mode == "full", hooks)
-        assistant.instructions += (
-            "本地工具已直接可用：" + "、".join(direct) + "。单次操作直接调用，不需要 load_tools。"
-            "复杂任务优先用 codemode 一次编排，多文件并行读，先筛选再输出。"
-            "脚本可用 tools 下的本地工具（除 codemode），以及已加载的表格和只读 MCP 工具。"
-            "示例：return await Promise.all(['a','b'].map(async path=>(await tools.read({path})).slice(0,200)))。"
-            "顺序 await 有依赖的修改，检查 bash 退出码。图片单独 read，付费生成和追问单独调用。"
-        )
+    if "read" in direct:
+        assistant.instructions += "多份独立文档用一次 read 传入路径数组，图片逐张读取。"
     if skills:
         @function_tool
         async def load_skill(name: str) -> str:

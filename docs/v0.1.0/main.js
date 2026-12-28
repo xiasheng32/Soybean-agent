@@ -113,28 +113,3 @@ all('details').forEach(item => {
     else helper.play($('details[open]')?.dataset.pose || 'idle', true);
   };
 });
-
-all('pre').forEach(block => {
-  const copy = document.createElement('button');
-  copy.className = 'copy';
-  copy.innerHTML = '<svg class="icon"><use href="#copy"/></svg>';
-  copy.setAttribute('aria-label', '复制' + $('h3', block.parentElement).textContent + '的命令');
-  const code = $('code', block);
-  let timer;
-  copy.onclick = async () => {
-    clearTimeout(timer);
-    try {
-      await navigator.clipboard.writeText(code.textContent);
-      $('use', copy).setAttribute('href', '#tick');
-      copy.dataset.state = '已复制';
-    } catch {
-      window.getSelection().selectAllChildren(code);
-      copy.dataset.state = '已选中，请手动复制';
-    }
-    timer = setTimeout(() => {
-      delete copy.dataset.state;
-      $('use', copy).setAttribute('href','#copy');
-    }, 1900);
-  };
-  block.append(copy);
-});

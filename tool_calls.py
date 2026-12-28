@@ -29,6 +29,8 @@ def primary(arguments: str | None) -> str:
         return ""
     if not isinstance(data, dict):
         return ""
+    if isinstance(data.get("path"), list):
+        return f"{len(data['path'])} 个文件"
     for key in PRIMARY_KEYS:
         if key in data:
             return _short(data[key])
@@ -44,6 +46,15 @@ def summarize_result(result: object, name: str = "") -> tuple[str, bool]:
         return "已读取图片", False
     # MCP 的结构化内容留给模型，网页只显示简短状态或错误。
     if isinstance(result, (dict, list)):
+        if name == "read" and isinstance(result, list) and result and all(
+            isinstance(item, dict) and "path" in item and ("content" in item or "error" in item)
+            for item in result
+        ):
+            failed = [item for item in result if "error" in item]
+            summary = f"已读取 {len(result) - len(failed)}/{len(result)} 个文件"
+            if failed:
+                return _short(f"{summary}。{failed[0]['error']}", MAX_RESULT), True
+            return summary, False
         parts = result if isinstance(result, list) else [result]
         for part in parts:
             if isinstance(part, dict):
@@ -53,7 +64,7 @@ def summarize_result(result: object, name: str = "") -> tuple[str, bool]:
         return "已返回结果", False
     if isinstance(result, str) and result.lstrip().startswith(("{", "[")):
         try:
-            return summarize_result(json.loads(result))
+            return summarize_result(json.loads(result), name)
         except (ValueError, RecursionError):
             pass
     text = _short(result, MAX_RESULT)

@@ -3,21 +3,21 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#fdfcf9">
+  <meta name="color-scheme" content="only light">
+  <meta name="theme-color" content="#ffffff">
   <title>SoyBuddy</title>
-  <meta name="description" content="SoyBuddy（豆伴）是面向大豆种植与科研的开源 AI 助手。通过电脑和手机浏览器整理田间记录、比较试验数据、制作科普图谱和视频。">
+  <meta name="description" content="SoyBuddy（豆伴）是面向大豆种植与科研的开源 AI 助手。看病虫害图谱和出苗短片，比较高油大豆的亩含油量，查阅 AI 估产、盐碱地种植和超早熟品种的研究资料。">
   <meta property="og:title" content="SoyBuddy">
-  <meta property="og:description" content="绘制病虫害图谱，制作出苗视频，对比两年试验数据。体验 SoyBuddy 在电脑和手机上的工作方式。">
-  <meta property="og:image" content="https://xiasheng32.github.io/Soybean-agent/shots/desktop.webp?v=0.4.0">
+  <meta property="og:description" content="高油大豆能弥补多少产量差距？AI 估产换一年还准吗？用豆伴对比试验数据，核对研究原文。">
+  <meta property="og:image" content="https://xiasheng32.github.io/Soybean-agent/shots/home.webp?v=0.4.0">
   <meta property="og:url" content="https://xiasheng32.github.io/Soybean-agent/">
   <meta property="og:locale" content="zh_CN">
   <link rel="canonical" href="https://xiasheng32.github.io/Soybean-agent/">
   <link rel="icon" type="image/png" sizes="32x32" href="assets/soybean-32.png">
   <link rel="apple-touch-icon" href="assets/soybean.png">
   <link rel="preload" as="font" type="font/woff2" href="assets/JetBrainsMono.woff2" crossorigin>
-  <link rel="stylesheet" href="assets/palette.css?v=0.4.0">
-  <link rel="stylesheet" href="style.css?v=0.4.0">
-  <script type="module" src="main.js?v=0.4.0"></script>
+  <link rel="stylesheet" href="style.css?v=0.4.0&amp;rev=2">
+  <script type="module" src="main.js?v=0.4.0&amp;rev=2"></script>
 </head>
 <body>
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -26,7 +26,6 @@
     </symbol>
     <symbol id="out" viewBox="0 0 24 24"><path d="M6 18 18 6M6 6h12v12"/></symbol>
     <symbol id="down" viewBox="0 0 24 24"><path d="M12 4v16m-7-7 7 7 7-7"/></symbol>
-    <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
     <symbol id="left" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol>
     <symbol id="expand" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></symbol>
     <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V3H5a2 2 0 0 0-2 2v10h2"/></symbol>
@@ -38,29 +37,19 @@
     <symbol id="phone" viewBox="0 0 24 24"><rect x="5.5" y="2" width="13" height="20" rx="2.5"/><path d="M11 18.5h2"/></symbol>
     <symbol id="grid" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14h18M10 4v16"/></symbol>
     <symbol id="sort" viewBox="0 0 24 24"><path d="m7 9 5-5 5 5m-10 6 5 5 5-5"/></symbol>
-    <symbol id="plug" viewBox="0 0 24 24"><path d="M17.25 19.31A9 9 0 1 1 21 12a3.75 3.75 0 0 1-6.35 2.65M9.35 14.65l-1-1a.75 .75 0 0 1 0-1.06l4.24-4.24a.75 .75 0 0 1 1.06 0l1 1a3.75 3.75 0 0 1-5.3 5.3ZM7.5 10.5 9 12m1.5-4.5L12 9"/></symbol>
+    <symbol id="book" viewBox="0 0 24 24"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></symbol>
   </svg>
-  <a class="skip" href="#start">跳到快速开始</a>
+  <a class="skip" href="#preview">跳到产品演示</a>
   <header id="head">
     <div class="bar wrap">
       <a class="brand" href="#top"><img src="assets/soybean.png" width="34" height="34" alt="">SoyBuddy</a>
       <nav id="links" aria-label="页面导航">
         <a href="#preview">产品演示</a>
-        <a href="#plugins">插件</a>
-        <a href="#architecture">运行原理</a>
+        <a href="#trial">高油大豆</a>
+        <a href="#research">研究热点</a>
         <a href="#tools">常见问题</a>
       </nav>
       <a href="https://github.com/xiasheng32/Soybean-agent" class="repo" target="_blank" rel="noopener" aria-label="GitHub 仓库"><svg class="icon"><use href="#github"/></svg>GitHub</a>
-      <div class="launch">
-        <a href="#start">快速开始</a>
-        <details class="downloads">
-          <summary aria-label="更多获取方式"><svg class="icon"><use href="#left"/></svg></summary>
-          <div class="popover">
-            <a href="#start">本机安装指南<svg class="icon"><use href="#down"/></svg></a>
-            <a href="https://codeload.github.com/xiasheng32/Soybean-agent/zip/refs/tags/v0.4.0">下载 v0.4.0 源码 ZIP<svg class="icon"><use href="#down"/></svg></a>
-          </div>
-        </details>
-      </div>
       <button class="menu round" aria-label="展开导航" aria-controls="links" aria-expanded="false">
         <svg class="icon" viewBox="0 0 24 24"><path d="M4 8h16M4 16h16"/></svg>
       </button>
@@ -70,14 +59,28 @@
     <section id="preview" aria-labelledby="title">
       <div class="cover">
         <div class="wrap">
-          <div class="intro">
-            <h1 id="title">SoyBuddy</h1>
-            <a href="#release" class="release">v0.4.0 <svg class="icon"><use href="#arrow"/></svg></a>
+          <h1 id="title">SoyBuddy</h1>
+          <p class="tagline">豆伴，专为大豆种植与科研设计的 AI 助手</p>
+          <div class="examples">
+            <a href="#illustration"><svg class="icon"><use href="#laptop"/></svg>病虫害图谱</a>
+            <a href="#movie"><svg class="icon"><use href="#phone"/></svg>出苗短片</a>
+            <a href="#trial"><svg class="icon"><use href="#grid"/></svg>高油测算</a>
+            <a href="#research"><svg class="icon"><use href="#book"/></svg>研究热点</a>
           </div>
-          <p class="sentence">面向大豆种植与科研的 AI 助手。<br>在电脑上<a href="#illustration">绘制病虫害图谱</a>，用手机<a href="#movie">生成出苗视频</a>，或<a href="#trial">对比田间试验数据</a>。</p>
-          <div class="origin">
-            <a class="desk" href="media/field-guide.png" target="_blank" rel="noopener" aria-label="查看大豆常见病虫害图谱原图">
-              <img src="shots/desktop.webp?v=0.4.0" width="2080" height="1740" alt="桌面端对话呈现水彩大豆图谱，中央是植株，周围标出五种常见病虫害" fetchpriority="high">
+          <div class="device-switch" role="radiogroup" aria-label="切换主界面预览">
+            <label><input type="radio" name="device" value="mobile" checked>手机端</label>
+            <label><input type="radio" name="device" value="desktop">电脑端</label>
+          </div>
+          <div class="devices">
+            <a class="desk" href="shots/home@2x.webp?v=0.4.0" target="_blank" rel="noopener" aria-label="放大查看 SoyBuddy 电脑端主界面">
+              <img src="shots/home.webp?v=0.4.0" srcset="shots/home@2x.webp?v=0.4.0 2x" width="1140" height="800" alt="SoyBuddy 电脑端新对话首页，左侧是资料空间、插件和最近对话，中间是提问输入框" fetchpriority="high">
+            </a>
+            <a class="phone-home" href="shots/home-mobile.webp?v=0.4.0" target="_blank" rel="noopener" aria-label="放大查看 SoyBuddy 手机端主界面">
+              <picture>
+                <source media="(min-width: 560px) and (max-width: 900px) and (max-height: 500px)" srcset="shots/home-landscape.webp?v=0.4.0" width="756" height="352">
+                <source media="(max-width: 680px)" srcset="shots/home-compact.webp?v=0.4.0" width="402" height="460">
+                <img src="shots/home-mobile.webp?v=0.4.0" width="402" height="874" alt="SoyBuddy 手机端新对话首页，提供侧栏、新建对话、添加附件和消息输入框" fetchpriority="high">
+              </picture>
             </a>
           </div>
         </div>
@@ -85,38 +88,43 @@
       <section class="scene" id="illustration" aria-labelledby="art-title">
         <div class="spread">
           <div class="words">
-            <div class="kicker"><svg class="icon"><use href="#laptop"/></svg>桌面端 · Kling Image 4</div>
-            <h2 id="art-title">把田间观察<br>画成图谱</h2>
-            <p>描述植株形态和需要标注的特征，生成一张用于课堂或田间交流的插图。画幅由模型选择，原图可在「资料空间」里找到。</p>
+            <div class="kicker"><svg class="icon"><use href="#laptop"/></svg>病虫害图谱 · AI 绘图</div>
+            <h2 id="art-title">一图对照五种<br>大豆病虫害</h2>
+            <p>给农技培训做一张大豆病虫害图谱。豆伴把锈病和灰斑病的叶部特征并排放大，再剖开豆荚展示食心虫，方便对照受害部位。</p>
             <div class="actions">
               <a href="media/field-guide.png" target="_blank" rel="noopener">查看原图<svg class="icon"><use href="#out"/></svg></a>
               <button data-prompt="画一张大豆常见病虫害图谱，水彩手绘风格，标注识别特征。">复制提示词</button>
             </div>
-            <small>AI 生成示例，病虫害识别请以专业鉴定为准。</small>
+            <small>Kling Image 4 生成。图谱仅作示意，病虫害识别请以专业鉴定为准。</small>
           </div>
-          <div class="destination" aria-hidden="true"></div>
+          <a class="atlas" href="media/field-guide.png" target="_blank" rel="noopener" aria-label="查看大豆常见病虫害图谱原图">
+            <img src="shots/desktop.webp?v=0.4.0" width="1040" height="870" alt="豆伴生成的水彩大豆图谱，中央是植株，周围标出五种常见病虫害" loading="lazy">
+          </a>
         </div>
       </section>
       <section class="scene" id="movie" aria-labelledby="movie-title">
         <div class="spread reverse">
           <div class="words">
-            <div class="kicker"><svg class="icon"><use href="#phone"/></svg>移动端 · Kling 4.5 Preview</div>
-            <h2 id="movie-title">五秒看完<br>一粒大豆出苗</h2>
-            <p>电脑启动服务后，用同一局域网的手机打开专属链接。写下镜头、动作和声音，生成一段有声视频，直接在手机上预览或下载。</p>
+            <div class="kicker"><svg class="icon"><use href="#phone"/></svg>出苗短片 · AI 视频</div>
+            <h2 id="movie-title">大豆出苗的五秒微距特写</h2>
+            <p>给课堂上的出苗示意图加一段动态演示。在手机上描述幼苗顶开土层、子叶展开的过程，豆伴会生成带有环境声的短片。</p>
             <div class="actions">
               <a href="media/emergence.mp4" download="大豆出苗.mp4">下载视频<svg class="icon"><use href="#down"/></svg></a>
               <button data-prompt="生成一段 5 秒的大豆出苗视频，微距特写，农业纪录片风格。">复制提示词</button>
             </div>
-            <small>AI 生成示例，打开声音可以听到鸟鸣和土粒松动的声音。</small>
+            <small>Kling 4.5 Preview 生成，画面与声音均为模拟。</small>
           </div>
           <div class="film">
             <div class="handset">
-              <img src="shots/mobile.webp?v=0.4.0" width="780" height="1476" loading="lazy" alt="手机端对话中生成并下载大豆出苗视频">
+              <img src="shots/mobile.webp?v=0.4.0" width="390" height="738" loading="lazy" alt="手机端对话中生成并下载大豆出苗视频">
             </div>
             <div class="player">
-              <video aria-label="大豆种子破土，绿色幼芽向上长出，两片子叶展开" controls playsinline preload="none" muted width="1920" height="1080" src="media/emergence.mp4?v=0.4.0#t=0.02">
+              <video aria-label="大豆种子破土，绿色幼芽向上长出，两片子叶展开" controls playsinline preload="none" muted width="1920" height="1080" poster="shots/emergence.webp?v=0.4.0" src="media/emergence.mp4?v=0.4.0">
                 <track kind="captions" srclang="zh" label="中文" src="media/emergence.vtt?v=0.4.0">
               </video>
+              <button class="play-clip" aria-label="播放大豆出苗短片" hidden>
+                <span><svg class="icon"><use href="#play"/></svg>0:05</span>
+              </button>
             </div>
           </div>
         </div>
@@ -124,49 +132,115 @@
       <section class="scene" id="trial" aria-labelledby="trial-title">
         <div class="spread">
           <div class="words">
-            <div class="kicker"><svg class="icon"><use href="#grid"/></svg>文件分析 · Excel</div>
-            <h2 id="trial-title">哪一组增产最多？</h2>
-            <p>把试验表放进电脑的 <code>workspace/</code> 目录，用 <code>@</code> 引用它。点击示例表头，按年份或增减量排序，也可以把结果复制回电子表格。</p>
+            <div class="kicker"><svg class="icon"><use href="#grid"/></svg>高油大豆 · 试验数据分析</div>
+            <h2 id="trial-title">亩产少了，<br>油量能反超吗？</h2>
+            <p>2025 年的模拟试验中，乙组每亩少收了 12 公斤大豆。把乙组含油率从 21.2% 调到 21.3%，看它能否超过甲组。</p>
             <div class="actions">
-              <a href="media/品种试验.xlsx" download>下载示例表<svg class="icon"><use href="#down"/></svg></a>
-              <button data-prompt="对比 @品种试验.xlsx 中三个试验组两年的亩产，用表格展示每组的变化，哪一组增产最多？">复制问题</button>
+              <a href="media/品种试验.xlsx" download>下载亩产数据<svg class="icon"><use href="#down"/></svg></a>
+              <button id="copy-trial">复制问题</button>
             </div>
           </div>
           <div class="report">
-            <div class="ask">对比 <span>@品种试验.xlsx</span> 中三个试验组两年的亩产，哪一组增产最多？</div>
-            <p><strong>甲组增产最多。</strong>每亩增加了 23 公斤，增幅约 12.4%。</p>
-            <div class="t-caption">亩产对比 · 公斤/亩 <button id="copy-table">复制表格</button></div>
-            <table aria-label="品种试验亩产对比，单位为公斤每亩">
-              <thead><tr><th>试验组</th><th>2024 年</th><th>2025 年</th><th>增减</th></tr></thead>
+            <div class="ask">按 <span>@品种试验.xlsx</span> 的亩产和假设的含油率，比较每亩含油量。</div>
+            <div class="t-caption">
+              <select id="season" aria-label="试验年份"><option>2024 年</option><option selected>2025 年</option></select>
+              <button id="copy-table">复制表格</button>
+            </div>
+            <table aria-label="大豆试验组对比，亩产和亩含油量单位为公斤">
+              <thead><tr><th>组别</th><th>亩产</th><th>含油率</th><th>亩含油量</th></tr></thead>
               <tbody>
-                <tr><th scope="row">甲组</th><td>185</td><td>208</td><td>+23</td></tr>
-                <tr><th scope="row">乙组</th><td>192</td><td>196</td><td>+4</td></tr>
-                <tr><th scope="row">丙组</th><td>201</td><td>187</td><td>−14</td></tr>
+                <tr data-previous="185"><th scope="row">甲组</th><td>208</td><td>20%</td><td>41.60</td></tr>
+                <tr data-previous="192"><th scope="row">乙组</th><td>196</td><td>21.2%</td><td>41.55</td></tr>
+                <tr data-previous="201"><th scope="row">丙组</th><td>187</td><td>23%</td><td>43.01</td></tr>
               </tbody>
             </table>
-            <small>试验数据仅用于演示。</small>
+            <div class="oil-control">
+              <label for="oil">乙组含油率</label>
+              <button id="oil-down" aria-label="乙组含油率降低 0.1 个百分点">−</button>
+              <input id="oil" type="range" min="18" max="25" step="0.1" value="21.2">
+              <button id="oil-up" aria-label="乙组含油率提高 0.1 个百分点">+</button>
+              <output for="oil">21.2%</output>
+            </div>
+            <p class="result" aria-live="polite"></p>
+            <small>模拟数据，单位为公斤/亩。亩含油量＝亩产 × 含油率，水分口径相同，未扣除加工损耗。</small>
           </div>
         </div>
       </section>
     </section>
-    <section id="plugins" aria-labelledby="plugins-title">
-      <div class="wrap">
-        <div class="kicker"><svg class="icon"><use href="#plug"/></svg>插件</div>
-        <h2 id="plugins-title">把常用资料和工具带进对话</h2>
-        <div class="connections">
-          <article>
-            <h3>MCP <span>连接资料</span></h3>
-            <p>用 Exa 搜索和读取网页，或授权 Notion，查找团队的试验方案。展开工具记录，核对这一轮查过的资料。</p>
-          </article>
-          <article>
-            <h3>Skills <span>工作步骤</span></h3>
-            <p>选择巡田记录、文献对比或科学插图技能，让助手按同一套步骤整理材料。也可以用本地的 <code>SKILL.md</code> 添加自己的方法。</p>
-          </article>
-          <article>
-            <h3>Tools <span>执行任务</span></h3>
-            <p>读取文档、整理表格、转换实况照片。在生成图片和视频前，还能调整清晰度、时长并查看预估费用。</p>
-          </article>
+    <section id="research" aria-labelledby="research-title">
+      <div class="wrap" id="plugins">
+        <div class="kicker"><svg class="icon"><use href="#book"/></svg>大豆研究热点 · 对话示例</div>
+        <h2 id="research-title">用豆伴核对研究数据</h2>
+        <div class="research-layout">
+          <div class="topics" role="group" aria-label="选择大豆研究话题">
+            <button aria-pressed="true" aria-controls="forecast">AI 估产</button>
+            <button aria-pressed="false" aria-controls="oilseed">高油育种</button>
+            <button aria-pressed="false" aria-controls="saline">盐碱地增产</button>
+            <button aria-pressed="false" aria-controls="north">大豆北移</button>
+          </div>
+          <div class="answers" aria-live="polite">
+            <article id="forecast">
+              <h3>AI 给大豆估产，换一年还准吗？</h3>
+              <p>一项研究把大豆冠层高光谱和气象数据交给模型。用 2022 年数据交叉验证，产量预测的 R² 为 <strong>0.71</strong>。换成独立的 2023 年数据，R² 降到 <strong>0.13</strong>。</p>
+              <p>两年的光谱采集次数和生育阶段都不同。仅凭这次对比，很难把精度下降归因于天气。评估模型能否用于下一季，应该单独看跨年测试结果。</p>
+              <a href="https://www.frontiersin.org/journals/agronomy/articles/10.3389/fagro.2026.1971898/full" target="_blank" rel="noopener">Frontiers in Agronomy · 表 1、表 4</a>
+            </article>
+            <article id="oilseed">
+              <h3>高油大豆也能高产吗？增产 19.6% 的对照是谁？</h3>
+              <p>在武汉新洲的示范田里，高油大豆 WRI1ox-1 实收亩产 <strong>251.62 公斤</strong>，比受体品种「天隆一号」高 <strong>19.6%</strong>。</p>
+              <p>报道还提到含油量可达 23%，但没有给出这批实收籽粒的检测值。要算出示范田每亩多产了多少油，还缺两组同批次的含油率。</p>
+              <a href="https://ocri.caas.cn/xwdt/dbcb7ae398574c6c8a94acad53393393.htm" target="_blank" rel="noopener">中国农科院油料所 · 武汉新洲测产</a>
+            </article>
+            <article id="saline">
+              <h3>盐碱地大豆亩产 287 公斤，能代表整片示范田吗？</h3>
+              <p>山东东营的「中黄357」示范田有 500 亩，现场实收 <strong>20.25 亩</strong>。按 13% 标准含水量折算，这部分地块平均亩产 <strong>287.13 公斤</strong>。</p>
+              <p>评估其他地块时，还要对照土壤盐分和栽培条件。该品种两年区域试验平均亩产 237.1 公斤，比对照「齐黄34」高 9.7%。</p>
+              <a href="https://caas.cn/xwzx/tpxw/6d39b882aa454356af39396085728b9b.htm" target="_blank" rel="noopener">中国农科院 · 东营示范田与区域试验</a>
+            </article>
+            <article id="north">
+              <h3>大豆种到北纬 53°，早熟几天能避开初霜吗？</h3>
+              <p>在黑龙江塔河的示范中，「中黄940」比超早熟组对照品种早熟 <strong>3 至 5 天</strong>。这几天给成熟期留出了余量。</p>
+              <p>要判断一块地能否避开早霜，可以把当地历年初霜日期和该品系各年的成熟日期逐年对照。只看早熟天数，还算不出避霜的概率。</p>
+              <a href="https://ics.caas.cn/xwdt/yw1/fc0214230fd64dd0b067d366136c17cd.htm" target="_blank" rel="noopener">中国农科院作科所 · 塔河超早熟大豆示范</a>
+            </article>
+          </div>
         </div>
+      </div>
+    </section>
+    <section id="tools" aria-labelledby="tools-title">
+      <div class="wrap split">
+        <div>
+          <div class="kicker">关于豆伴</div>
+          <h2 id="tools-title">常见问题</h2>
+        </div>
+        <div class="details">
+          <details open>
+            <summary>能用自己的大豆试验数据做分析吗？</summary>
+            <p>可以。豆伴能读取本机的 Excel 试验表、田间记录和论文。比如把多地品种试验放在一起，按年份和试验点对齐，找出哪些品种连续高于当地对照。</p>
+          </details>
+          <details>
+            <summary>如何核对文献和测产数据？</summary>
+            <p>豆伴可以用 Exa 查找公开资料，也能读取已授权的 Notion 页面。用「文献对读」比较多篇研究时，可以要求豆伴列出试验地点、对照品种和原文出处，再点开来源核对。</p>
+          </details>
+          <details>
+            <summary>手机在田间能用哪些功能？</summary>
+            <p>手机和电脑接入同一可信局域网后，可以用手机拍照提问、整理巡田笔记、生成图像和短片。iPhone 实况照片只取静态主图。手机无法直接读取电脑里的试验文件。</p>
+          </details>
+          <details>
+            <summary>分析过程中能补充问题吗？</summary>
+            <p>可以。例如豆伴正在比较亩产时，你可以追加「再按含油率排序」。问题可以排队、插队或移除，也可以打断当前回答。</p>
+          </details>
+          <details>
+            <summary>示例会调用模型或产生费用吗？</summary>
+            <p>官网展示的是预先整理的案例，表格在浏览器中计算。实际使用豆伴时，对话、检索和生成图片或视频可能产生第三方费用。提交的内容可能发送给模型服务，请勿上传敏感资料。</p>
+          </details>
+          <details id="feedback">
+            <summary>怎样反馈问题？</summary>
+            <p>可在页面顶部的 GitHub 仓库中提交 Issue。请附上版本号、浏览器和复现步骤，并遮住访问链接、密钥及个人信息。</p>
+          </details>
+        </div>
+      </div>
+      <div class="wrap resources">
         <details id="architecture">
           <summary>运行原理<span>从一次提问到收到回答</span><svg class="icon"><use href="#left"/></svg></summary>
           <div class="walkthrough">
@@ -175,13 +249,13 @@
                 <button aria-pressed="true" aria-controls="step-1">接收请求</button>
                 <button aria-pressed="false" aria-controls="step-2">加载工具</button>
                 <button aria-pressed="false" aria-controls="step-3">连接 MCP</button>
-                <button aria-pressed="false" aria-controls="step-4">编排任务</button>
+                <button aria-pressed="false" aria-controls="step-4">批量读取</button>
                 <button aria-pressed="false" aria-controls="step-5">返回结果</button>
               </div>
               <div class="source-panels">
                 <figure>
                   <div class="pathway"><span>浏览器</span><span>Starlette</span><span>Agents SDK</span></div>
-                  <figcaption>bot02-web.py · L457–461</figcaption>
+                  <figcaption>bot02-web.py · L455–459</figcaption>
                   <pre><code>result = Runner.run_streamed(
     agent, history, context=DEFAULT_WORKSPACE, hooks=self,
     run_config=config, max_turns=None,
@@ -190,7 +264,7 @@ await consume_stream(result, self.write, self.phase, self.wait_until_active)</co
                 </figure>
                 <figure inert>
                   <div class="pathway"><span>load_tools</span><span>表格展示</span><span>show_table</span></div>
-                  <figcaption>tool_loader.py · L171–178</figcaption>
+                  <figcaption>tool_loader.py · L154–161</figcaption>
                   <pre><code>for tool in selected:
     active.pop(tool.name, None)
     active[tool.name] = tool
@@ -202,22 +276,24 @@ assistant.tools = [load_tools, *direct.values(), *active.values()]</code></pre>
                 </figure>
                 <figure inert>
                   <div class="pathway"><span>MCPPool</span><span>允许的工具</span><span>函数调用</span></div>
-                  <figcaption>tool_loader.py · L161–164</figcaption>
+                  <figcaption>tool_loader.py · L144–147</figcaption>
                   <pre><code>selected = [
     MCPUtil.to_function_tool(tool, server, convert_schemas_to_strict=False, agent=assistant)
     for tool in await server.list_tools() if tool.name in names
 ]</code></pre>
                 </figure>
                 <figure inert>
-                  <div class="pathway"><span>QuickJS</span><span>权限检查</span><span>工具执行</span></div>
-                  <figcaption>codemode.py · L76–82</figcaption>
-                  <pre><code>if any(name in MUTATIONS for name, _ in batch):
-    results = []
-    for index, (name, args) in enumerate(batch, count):
-        result = await invoke(index, name, args)
-        results.append(result)
-        if &quot;error&quot; in result:
-            return &quot;操作失败：&quot; + result[&quot;error&quot;]</code></pre>
+                  <div class="pathway"><span>read</span><span>并行读取</span><span>按序返回</span></div>
+                  <figcaption>core_tools.py · L163–171</figcaption>
+                  <pre><code>def read_one(name):
+    try:
+        text = _read_file(ctx.context, name, offset, limit, batch_size=len(path))
+        return {"path": name, "content": text}
+    except (OSError, ValueError, RuntimeError) as exc:
+        return {"path": name, "error": _tool_error(ctx, exc)}
+
+results = await asyncio.gather(*(asyncio.to_thread(read_one, name) for name in path))
+return json.dumps(results, ensure_ascii=False)</code></pre>
                 </figure>
                 <figure inert>
                   <div class="pathway"><span>SDK 事件</span><span>NDJSON</span><span>网页与历史</span></div>
@@ -261,8 +337,8 @@ elif kind == &quot;response.output_text.delta&quot; and data.delta:
               <article id="step-4">
                 <span>04 / 05</span>
                 <h3>多份记录如何一起读？</h3>
-                <p>本机可以用 <code>codemode</code> 在独立的 QuickJS 进程中编排工具。Python 主进程逐项检查名称与参数，脚本只能访问本轮允许的本地工具、已加载的表格工具和只读 MCP 工具。</p>
-                <p>独立读取最多 4 项并发。批次里只要包含写入、编辑或命令，就按顺序执行。每次脚本最多调用 24 次工具，限时 90 秒。付费生成、追问和 Notion 写入需单独调用。</p>
+                <p>比如对比东区和西区的两份田间记录，助手可以把两个路径一起交给 <code>read</code>。本机并行读取，按传入顺序返回结果。即使一份文件打不开，另一份仍然可用。</p>
+                <p>每次最多读取 4 份文本或文档，平分本次可返回的内容长度。长文档会提示下一次读取的起始行，图片需逐张读取。局域网会话无法调用主机文件工具。</p>
               </article>
               <article id="step-5">
                 <span>05 / 05</span>
@@ -272,85 +348,6 @@ elif kind == &quot;response.output_text.delta&quot; and data.delta:
               </article>
             </div>
           </div>
-        </details>
-      </div>
-    </section>
-    <section id="tools" aria-labelledby="tools-title">
-      <div class="wrap split">
-        <div>
-          <div class="kicker">使用指南</div>
-          <h2 id="tools-title">常见问题</h2>
-        </div>
-        <div class="details">
-          <details open>
-            <summary>我可以在这里直接提问吗？</summary>
-            <p>本页展示案例和源码，不会调用模型。请先在电脑上启动服务，在自动打开的网页中输入问题。</p>
-          </details>
-          <details>
-            <summary>回答还没结束，可以继续提问吗？</summary>
-            <p>可以。按 Enter 或点击「排队」会依次发送。在「＋」中选择「打断并立即发送」会打断当前回答，优先处理新问题。排队中的问题也可以插队或移除。长对话在后台自动压缩，网页保留原始消息。</p>
-          </details>
-          <details>
-            <summary>照片和文件怎样交给助手？</summary>
-            <p>在网页中选择或拖入照片。iPhone 实况照片会提取静态主图，支持 HEIC、HEIF 和多图层 JPEG。把示例表格放进 <code>workspace/</code>，在本机输入 <code>@</code> 选择文件。对话、图片和引用内容可能发送给模型服务，请避开敏感信息。</p>
-          </details>
-          <details>
-            <summary>怎样查网页或 Notion 资料？</summary>
-            <p>网页检索按需连接 Exa。要使用 Notion，请在本机网页打开「插件 → MCP」，选择 Notion 并点击「授权 Notion」。回答附有来源时，可点击链接核对原文。</p>
-          </details>
-          <details>
-            <summary>生成作品需要设置参数吗？</summary>
-            <p>模型按内容选择画幅，提示词指定的参数优先。Kling Image 4 默认 4K，Kling 4.5 Preview 默认 480P、5 秒、固定有声。打开「插件 → Tools」或输入框「＋」可修改预设和查看价格。生成图片和视频前，DeepSeek 会补充构图、光线或运镜等细节，缺少关键信息时会追问。可在生成记录中查看实际提示词。提示词增强和媒体生成会使用千问平台额度。提交后停止等待，云端任务仍可能继续计费。</p>
-          </details>
-          <details>
-            <summary>同一网络里的手机能用吗？</summary>
-            <p>电脑和手机接入可信局域网后，在手机打开启动时显示的完整局域网链接。只发给可信设备，使用者会共享服务端账号额度和已授权的 Notion 读取权限。手机上的 <code>/quit</code> 只退出当前标签页。</p>
-          </details>
-          <details>
-            <summary>如何使用代码和本地工具？</summary>
-            <p>回答中代码块的复制按钮会保留缩进，支持 Python、R、SQL 等语言的语法高亮。本机助手可通过 Code Mode 并行读取并筛选文件。问答模式下本地操作只读。完全控制模式会直接执行写入文件、命令和已授权的 Notion 编辑，仅用于可信任务。</p>
-          </details>
-          <details id="feedback">
-            <summary>如何反馈问题？</summary>
-            <p>点击页顶的 GitHub 按钮，在仓库的 Issues 中提交问题。请附上版本号、浏览器和复现步骤，截图前遮住访问链接、密钥及个人信息。</p>
-          </details>
-        </div>
-      </div>
-    </section>
-    <section id="start" aria-labelledby="install-title">
-      <div class="wrap split">
-        <div>
-          <div class="kicker">快速开始</div>
-          <h2 id="install-title">在本机运行</h2>
-          <p>适用于 macOS 和 Linux。准备好 Git、Python 3.13 或更高版本，以及千问平台的 API 密钥。</p>
-          <p>项目按 MIT 许可证开源。对话、联网搜索和媒体生成可能产生第三方服务费用。</p>
-        </div>
-        <div class="guide">
-        <section>
-          <h3>下载项目并安装依赖</h3>
-          <pre><code>git clone --branch v0.4.0 https://github.com/xiasheng32/Soybean-agent.git SoyBuddy
-cd SoyBuddy
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt</code></pre>
-        </section>
-        <section>
-          <h3>配置模型密钥</h3>
-          <p>运行下方命令复制配置模板。在本地打开 <code>.env</code>，把密钥填在 <code>DASHSCOPE_API_KEY=</code> 后面并保存。</p>
-          <pre><code>cp -n .env.example .env</code></pre>
-        </section>
-        <section>
-          <h3>启动网页服务</h3>
-          <pre><code>python bot02-web.py</code></pre>
-          <p>浏览器会自动打开。在输入框中打字，点「＋」添加图片或引用本机文件。回答过程中也可以继续提问。</p>
-        </section>
-        </div>
-      </div>
-      <div class="wrap">
-        <details id="release">
-          <summary>v0.4.0 更新说明</summary>
-          <p>本版统一使用浏览器界面，支持追问排队、工具进度折叠和长对话自动压缩。新增插件面板、技能和可排序表格。图像和有声视频分别改用 Kling Image 4 和 Kling 4.5 Preview。</p>
-          <p>升级前请保留本机配置与数据目录。原终端入口、语音输入和 3D 生成已移除。升级不会主动删除本机的历史对话。</p>
         </details>
       </div>
       <div class="skate-rail"><button type="button" class="pet" id="skater" aria-label="让小豆芽表演滑板招式" disabled></button></div>

@@ -296,7 +296,7 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(set(lan["mcp"]), {"exa", "notion"})
             self.assertEqual(set(lan["mcp"]["notion"]["tools"]), {"notion-search", "notion-fetch"})
             self.assertEqual(sum(len(service["tools"]) for service in local["mcp"].values()), 6)
-            self.assertEqual(len({t for names in local["tools"]["full"].values() for t in names}), 18)
+            self.assertEqual(len({t for names in local["tools"]["full"].values() for t in names}), 17)
             self.assertEqual(local["custom_tools"], ["generate_image", "generate_video", "convert_live_photo"])
             self.assertEqual(lan["custom_tools"], local["custom_tools"])
             lan_tools = {name for group in lan["tools"]["qa"].values() for name in group}
@@ -454,26 +454,25 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
             saved = (await self.local.post("/api/open", json=payload)).json()
             self.assertEqual(saved["messages"][-1]["blocks"], msg["blocks"])
 
-    async def test_nested_call_checkpoints_and_disconnected_stream(self):
+    async def test_overlapping_tool_checkpoints_and_disconnected_stream(self):
         chat = await self.new(self.local)
         db = self.server.stores["local"]
         job = web.Reply(db, db.begin(chat, "汇总文件"), web.bot.DEFAULT_MODEL, "high", "qa", True, True)
-        script = SimpleNamespace(name="codemode")
         read = SimpleNamespace(name="read")
-        root = SimpleNamespace(tool_call_id="batch", tool_arguments="{}")
-        await job.on_tool_start(root, None, script)
+        calls = [SimpleNamespace(tool_call_id=f"read_{i}", tool_arguments=json.dumps({"path": f"{i}.md"}))
+                 for i in range(5)]
+        await job.on_tool_start(calls[0], None, read)
         stream = job.events.stream()
-        self.assertEqual(json.loads(await anext(stream))["web"]["name"], "codemode")
+        self.assertEqual(json.loads(await anext(stream))["web"]["name"], "read")
         await stream.aclose()
         with patch.object(db, "checkpoint", wraps=db.checkpoint) as save:
             job.saved = web.time.monotonic()
-            for i in range(5):
-                ctx = SimpleNamespace(tool_call_id=f"batch.{i}", tool_arguments=json.dumps({"path": f"{i}.md"}))
+            for i, ctx in enumerate(calls[1:], 1):
                 await job.on_tool_start(ctx, None, read)
                 self.assertEqual(job.state["web"]["subject"], f"{i}.md")
-                if i < 4:
-                    await job.on_tool_end(ctx, None, read, "内容")
-            await job.on_tool_end(root, None, script, "操作失败：编排超时")
+            for ctx in calls[:-1]:
+                await job.on_tool_end(ctx, None, read, "内容")
+            await job.on_tool_end(calls[-1], None, read, "操作失败：文件不存在")
         self.assertEqual(save.call_count, 1)
         self.assertIsNone(job.state["web"])
         self.assertFalse(job.tools)
@@ -955,15 +954,15 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
         for url in (f"/media/{chat}/{name}", f"/library/{name}", f"/library/{name}?format=html"):
             self.assertEqual((await self.local.get(url)).status_code, 404)
 
-    async def test_on_demand_table_and_codemode(self):
+    async def test_on_demand_table_direct_retry(self):
         chat = await self.new(self.local)
         table = dict(title="记录", columns=["编号", "结果"], rows=[["甲", "1"], ["乙", "2"]])
         self.answers = [("load_tools", {"group": "表格展示"}), ("show_table", dict(table, rows=[["错列"]])),
-                        ("codemode", {"code": "return await tools.show_table(" + json.dumps(table) + ")"}),
+                        ("show_table", table),
                         "完成。", "收到"]
         events = await self.chat(self.local, chat, "请用表格展示")
         self.assertNotIn("show_table", {t["name"] for t in self.calls[0]["tools"]})
-        self.assertIn("codemode", {t["name"] for t in self.calls[0]["tools"]})
+        self.assertIn("show_table", {t["name"] for t in self.calls[1]["tools"]})
         self.assertEqual([e for e in events if e["type"] == "table"], [dict(type="table", **table)], events)
         await self.chat(self.local, chat, "上一张表有几条？")
         self.assertIn("已展示表格", str(self.calls[-1]["input"]))
@@ -1000,6 +999,24 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(web.summarize_result(text, name)[1])
         self.assertFalse(web.summarize_result("退出码 0\n完成", "bash")[1])
         self.assertFalse(web.summarize_result("退出码 7\n手册", "read")[1])
+
+    async def test_batch_read_one_tool_round(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        paths = [root / name for name in ("东区.txt", "西区.txt")]
+        for n, path in enumerate(paths):
+            path.write_text(f"产量{n}")
+        self.answers = [("read", {"path": list(map(str, paths))}), "汇总完成"]
+        events = await self.chat(self.local, await self.new(self.local), "比较两组记录")
+        self.assertEqual(events[-1]["type"], "done")
+        self.assertEqual(len(self.calls), 2)
+        results = [i["output"] for i in self.calls[1]["input"] if i.get("type") == "function_call_output"]
+        self.assertEqual(len(results), 1)
+        self.assertEqual([r["content"] for r in json.loads(results[0])], ["产量0", "产量1"])
+        tools = [e for e in events if e["type"] == "tool"]
+        self.assertEqual([(t["name"], t["subject"], t["failed"]) for t in tools],
+                         [("read", "东区.txt、西区.txt", False)])
+        self.assertIn("已读取 2/2 个文件", tools[0]["label"])
+        self.assertNotIn(str(root), tools[0]["label"])
 
     async def test_activity_subject_and_read_offset(self):
         chat = await self.new(self.local)
