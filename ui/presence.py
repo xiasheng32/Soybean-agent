@@ -8,11 +8,12 @@ class Presence:
     timeout = 60
 
     def __init__(self):
+        self.on_change = None
         self.numbers = {}
         self.pages = {}
 
     def summary(self):
-        return f"局域网在线  {len(self.pages)} 人"
+        return f"局域网在线：{len(self.pages)} 人"
 
     def join(self, user):
         page = secrets.token_hex(16)
@@ -26,6 +27,8 @@ class Presence:
         if user[0]:
             return
         pages = self.pages.setdefault(user, {})
+        if not pages and self.on_change:
+            self.on_change()
         if page in pages:
             pages[page].cancel()
         pages[page] = asyncio.get_running_loop().call_later(self.timeout, self.leave, user, page)
@@ -37,6 +40,8 @@ class Presence:
         pages.pop(page).cancel()
         if not pages:
             del self.pages[user]
+            if self.on_change:
+                self.on_change()
 
     def clear(self):
         if self.pages:
@@ -44,3 +49,5 @@ class Presence:
                 for timer in pages.values():
                     timer.cancel()
             self.pages.clear()
+            if self.on_change:
+                self.on_change()

@@ -15,8 +15,8 @@ import uvicorn
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 web = importlib.import_module("bot02-web")
-from media_options import prompt_selection, MODEL_NAMES, IMAGE, VIDEO
-image = Path(os.environ.get("SOY_TEST_PNG", web.ROOT / "docs/assets/soybean.png"))
+from media_options import prompt_selection, MODEL_NAMES, IMAGE
+image = Path(os.environ.get("SOY_TEST_PNG", web.ROOT / "tests/fixtures/pattern-0.png"))
 video = Path(os.environ.get("SOY_TEST_MP4", web.ROOT / "tests/fixtures/clip.mp4"))
 
 
@@ -25,6 +25,81 @@ async def generate(job):
         job.emit(dict(type="text", text="已收到照片。"))
         return
     prompt = job.user["blocks"][0]["text"]
+    if prompt in ("核对三块试验田的记录，整理复查建议。", "更新任务清单", "长清单"):
+        plan = [dict(content=name, status=status) for name, status in [
+            ("整理三块试验田的巡田记录", "completed"), ("核对各地块的出苗率和缺苗位置", "in_progress"),
+            ("汇总差异，列出优先复查地块", "pending")]]
+        if prompt == "长清单":
+            plan = [dict(content=f"第 {n} 份试验记录", status="completed") for n in range(1, 20)] + plan
+            plan[-1]["content"] = "<span>复查</span>" + "Calibrate" * 12
+        job.update_todos(plan)
+        job.phase("thinking")
+        if prompt != "更新任务清单":
+            await asyncio.Future()
+        await asyncio.sleep(.3)
+        job.update_todos([plan[0], dict(plan[1], status="completed"), dict(plan[2], status="in_progress")])
+        await asyncio.sleep(.55)
+        job.update_todos([dict(item, status="completed") for item in plan])
+        await asyncio.sleep(.4)
+        job.write("已复查三块试验田。")
+        return
+    if prompt == "那价格上，速度上呢":
+        job.state["context"] = dict(web.usage([]), used=262144, measured=True)
+        job.send("context", context=job.state["context"])
+        await asyncio.sleep(.7)
+        pages = [dict(id=i, title=f"性能测试报告 {i}", source=f"https://example.org/article/{i}") for i in range(1, 20)]
+        job.emit(dict(type="sources", items=pages))
+        job.write("[该条历史")
+        job.write("回答的来源]\n" + "".join(f"【{p['id']}】{p['source']}\n" for p in pages))
+        job.write("\n**价格和速度可以分开比较。**\n\n先看每百万 tokens 的价格，再看首字延迟和输出速度。")
+        return
+    if prompt == "查看多来源":
+        job.emit(dict(type="sources", items=[dict(id=i, title=f"资料 {i}", source=f"https://example.org/{i}")
+                                            for i in range(1, 4)]))
+        job.write("多份资料支持这一结论。【1，2，2，3】")
+        return
+    if prompt == "长操作列表":
+        for i in range(24):
+            job.emit(dict(type="tool", name="read", subject=f"资料{i}.md", label="已读取"))
+        job.emit(dict(type="tool", name="show_images", subject="第1张图源拒绝访问（403）", failed=True, label="操作失败"))
+        job.write("已核对图源。")
+        return
+    if prompt in ("网络配图", "混合图片"):
+        files = [web.ROOT / "tests/fixtures" / f"pattern-{n}.png" for n in (1, 2, 3, 0)]
+        ids = job.db.save_gallery(job.chat["id"], [
+            dict(name=f.name, mime="image/" + f.suffix[1:], data=f.read_bytes()) for f in files])
+        items = [dict(id=i, caption=c, link="https://example.org/" + f.name) for i, c, f in
+                 zip(ids, ["田野全景", "田间小路", "大豆幼苗", "挥手的小豆芽"], files)]
+        if prompt == "混合图片":
+            job.emit(dict(type="gallery", items=[items[1], dict(id=ids[0], caption="本机图", link="")]))
+        else:
+            job.emit(dict(type="gallery", items=items))
+            # 旧版历史可能分批返回重复的来源和第五张网络图片。
+            job.emit(dict(type="gallery", items=[items[0], dict(items[1], link="https://example.org/extra")]))
+        job.write("配图展示完毕。")
+        return
+    if prompt == "图文与公式":
+        job.write("广义遗传力的定义为：\n" + r"\[" + "\n" + r"H^2 = \frac{V_G}{V_P}")
+        await asyncio.sleep(.12)
+        job.write(r" = \frac{V_G}{V_G + V_E}" + "\n" + r"\]" + "\n\n")
+        job.write(r"- \(V_G\) 为遗传方差，$V_E$ 为环境方差。")
+        files = [dict(name="配图", mime="image/png", data=image.read_bytes()) for _ in range(2)]
+        ids = job.db.save_gallery(job.chat["id"], files)
+        job.emit(dict(type="gallery", items=[dict(id=i, caption=c, link="https://example.org/" + i)
+                                             for i, c in zip(ids, ["第一张配图", "第二张配图"])],
+                      unavailable=[dict(caption="第三张配图", link="https://example.org/file", reason="图源拒绝访问（403）")]))
+        job.emit(dict(type="tool", name="show_images", failed=False, label="已展示"))
+        job.write("换算示例\n$$\n" + r"\frac{3}{4}=0.75" + "\n$$\n\n")
+        job.write(r"价格 $8 和 $40，行内代码 `\(V_G\)`。" + "\n\n" + r"[$技能](https://example.org)" +
+                  "\n\n```tex\n" + r"\[x^2\]" + "\n```")
+        return
+    if prompt == "连续输出巡田记录":
+        job.write("## 田间调查记录\n\n" + "请按地块记录大豆的生育阶段和株高，复核缺苗情况。\n\n" * 35)
+        for i in range(1, 16):
+            await asyncio.sleep(.14)
+            job.write(f"第 {i} 组记录已整理。\n\n")
+        job.write("巡田记录已全部整理。")
+        return
     if prompt == "请整理试验进展":
         job.emit(dict(type="text", text="正在核对三块试验田的巡田记录。"))
         await asyncio.Future()
@@ -72,13 +147,23 @@ async def generate(job):
         job.emit(dict(type="table", title="对比", columns=["地块", "单产（kg）"],
                       rows=[["<北田>", "9.5"], ["南田", "5.2"], ["西田", "11"]]))
         return
-    if prompt.startswith(("画一张", "生成一段")):
+    if prompt.startswith("画一张") or prompt == "历史视频示例":
+        if prompt == "画一张黄豆插画":
+            job.state["web"] = dict(name="generate_image", phase="tool", subject=prompt)
+            job.send("control", **job.state)
+            job.emit(dict(type="progress", name="generate_image", text="百灵服务繁忙，自动重试 1 次。"))
+            await asyncio.sleep(.7)
+            job.state["web"] = None
+            job.send("control", **job.state)
         if prompt.startswith("画"):
-            source, tool, kind = image, "generate_image", IMAGE
+            source, tool = image, "generate_image"
+            model = MODEL_NAMES[IMAGE]
+            scale = prompt_selection(prompt, job.preset).resolve({"ratio": "3:4"}).summary
         else:
-            source, tool, kind = video, "generate_video", VIDEO
-        selection = prompt_selection(kind, prompt, job.preset)
-        model = MODEL_NAMES[selection.model]
+            # 回放旧版本已保存的工具记录和视频，验证历史资料兼容性。
+            source, tool = video, "generate_video"
+            model = "Kling 4.5 Preview"
+            scale = model + " · 480P · 自动比例 · 5 秒 · 有声"
         directory = job.db.media_dir(job.chat["id"])
         directory.mkdir(parents=True, exist_ok=True)
         file = uuid.uuid4().hex + source.suffix
@@ -88,7 +173,7 @@ async def generate(job):
         # 旧版在工具调用之前和生成结果之后都保存了计时块。
         job.emit(dict(type="thinking_time", ms=3494))
         job.emit(step)
-        block = dict(type="media", file=file, model=model, scale=selection.summary)
+        block = dict(type="media", file=file, model=model, scale=scale)
         job.emit(block)
         job.emit(dict(type="thinking_time", ms=129))
         job.write("已生成。")
@@ -133,9 +218,14 @@ async def generate(job):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as directory, patch.object(web.Reply, "generate", generate), \
-            patch.object(web, "configuration_status", side_effect={
-                "exa": "configured", "notion": "unauthorized",
-            }.__getitem__), \
+            patch.object(web.bot, "predict_message", return_value=""), \
+            patch.object(web.MediaDirector, "suggest", return_value=""), \
+            patch.dict(os.environ, TAVILY_API_KEY="", ANYSEARCH_API_KEY="", ANT_LING_API_KEY="test"), \
+            patch.object(web, "configuration_status", side_effect=lambda service: {
+                "tavily": "configured" if os.getenv("TAVILY_API_KEY") else "unconfigured",
+                "anysearch": "configured" if os.getenv("ANYSEARCH_API_KEY") else "optional",
+                "exa": "configured",
+            }[service]), \
             patch.object(web.bot.client, "api_key", "test"), \
             patch.object(web.skill_catalog, "ROOT", Path(directory) / "shared-skills"), \
             patch.object(web.bot, "SETTINGS_FILE", Path(directory) / "settings.json"), \
@@ -146,6 +236,7 @@ if __name__ == "__main__":
         (root / "binary_search.py").touch()
         (root / "bubble_sort.go").touch()
         (root / "苗期.png").touch()
+        shutil.copytree(web.ROOT / "skills" / "skill-creator", web.skill_catalog.ROOT / "skill-creator")
         skill = Path(directory) / "skills" / "notes"
         skill.mkdir(parents=True)
         (skill / "SKILL.md").write_text(
@@ -161,7 +252,9 @@ if __name__ == "__main__":
                 await super().startup(sockets)
                 port = self.servers[0].sockets[0].getsockname()[1]
                 print(f"http://127.0.0.1:{port}/#{app.local_key}", flush=True)
-                print(f"http://127.0.0.1:{port}/#{app.lan_key}", flush=True)
+                app.lan.origin = f"http://localhost:{port}"
+                print(app.lan.origin + "/", flush=True)
+                print(app.lan.code, flush=True)
 
         Server(uvicorn.Config(app.app, host="127.0.0.1", port=0, log_level="warning",
                               access_log=False, timeout_graceful_shutdown=1)).run()

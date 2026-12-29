@@ -4,23 +4,21 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <meta name="color-scheme" content="light" />
-    <meta name="theme-color" content="#fdfcf9" />
+    <meta name="theme-color" content="#f8fbf6" />
     <title>SoyBuddy</title>
-    <meta name="application-version" content="0.4.2" />
+    <meta name="application-version" content="0.5.0" />
     <link rel="icon" type="image/png" sizes="32x32" href="/assets/soybean-32.png" />
     <link rel="apple-touch-icon" href="/assets/soybean.png" />
-    <link rel="preload" as="font" type="font/woff2" href="/assets/JetBrainsMono.woff2" crossorigin />
-    <link rel="preload" as="font" type="font/woff2" href="/assets/NotoSansSC.woff2" crossorigin />
     <link rel="stylesheet" href="/assets/palette.css" />
     <link rel="stylesheet" href="/chat.css" />
     <style>
       #closed { margin: auto; text-align: center; padding: 2em; }
     </style>
     <script defer src="/markdown-it.js"></script>
-    <script defer src="/highlight.js"></script>
-    <script defer src="/katex.js"></script>
-    <script defer src="/auto-render.js"></script>
     <script type="module" src="/web.js"></script>
+    <link rel="modulepreload" href="/toolbox.js" fetchpriority="low" />
+    <script async fetchpriority="low" src="/highlight.js"></script>
+    <script async fetchpriority="low" src="/katex.js"></script>
   </head>
   <body>
     <div id="shade" hidden></div>
@@ -48,9 +46,20 @@
       <div class="caption">最近对话</div>
       <nav id="history" aria-label="对话历史"></nav>
       <div id="connection-notice" role="status"></div>
+      <button id="providers-toggle" type="button" aria-haspopup="dialog" aria-controls="providers" aria-expanded="false" hidden>
+        <span data-icon="account"></span><span class="providers-label">模型供应商</span><span data-icon="chevron"></span>
+      </button>
       <div id="sidebar-resize" role="separator" tabindex="0" aria-orientation="vertical"
         aria-label="调整侧栏宽度" aria-controls="sidebar" title="拖动调整侧栏宽度，双击恢复默认"></div>
     </aside>
+    <dialog id="providers" aria-labelledby="providers-heading">
+      <div class="library-head">
+        <h2 id="providers-heading">模型供应商</h2>
+        <button class="icon" id="providers-close" type="button" aria-label="关闭模型供应商" data-icon="close"></button>
+      </div>
+      <div id="provider-list"></div>
+      <p>密钥仅保存在本机 .env 文件中，保存后从下次请求起生效。</p>
+    </dialog>
     <dialog id="toolbox" aria-labelledby="tools-heading">
       <div class="library-head">
         <h2 id="tools-heading">插件</h2>
@@ -58,15 +67,15 @@
         <button class="icon" id="tools-close" type="button" aria-label="关闭插件" data-icon="close"></button>
       </div>
       <div class="plugin-filters" role="group" aria-label="插件类别">
-        <button data-tab="mcp" aria-controls="tools-mcp">MCP</button>
-        <button data-tab="skills" aria-controls="tools-skills" hidden>Skills</button>
-        <button data-tab="local" aria-controls="tools-local">Tools</button>
+        <button data-tab="mcp" aria-controls="tools-mcp">联网</button>
+        <button data-tab="skills" aria-controls="tools-skills">技能</button>
+        <button data-tab="local" aria-controls="tools-local">工具</button>
       </div>
       <div class="plugin-body">
         <div class="tools-menu tools-scroll">
           <div id="tools-mcp">
-            <div class="tools-services">连接服务
-              <button class="icon" id="tools-refresh" aria-label="刷新连接状态" data-icon="refresh"></button>
+            <div class="tools-services">联网服务
+              <button class="icon" id="tools-refresh" aria-label="刷新服务状态" data-icon="refresh"></button>
             </div>
           </div>
           <div id="tools-skills" hidden></div>
@@ -94,6 +103,7 @@
       </header>
       <div class="workspace">
         <div class="welcome">
+          <div id="season-field" aria-hidden="true" hidden></div>
           <h1>
             <button class="brand-logo" id="chat-pet" type="button" aria-label="逗逗小豆芽" disabled>
               <img src="/assets/soybean.png" alt="" />
@@ -104,6 +114,17 @@
         <section id="conversation" aria-label="对话内容"></section>
         <div class="input-area">
           <div id="pet-dock"></div>
+          <button id="jump-latest" type="button" data-icon="arrowDown" aria-controls="conversation"
+                  aria-label="跳到最新消息" title="跳到最新消息" hidden></button>
+          <section id="todo" aria-label="任务清单" hidden>
+            <button id="todo-toggle" type="button" aria-expanded="true" aria-controls="todo-list">
+              <span data-icon="checklist"></span>任务清单
+              <span id="todo-count" aria-live="polite"></span>
+              <span id="todo-track" aria-hidden="true"><span></span></span>
+              <span data-icon="chevron"></span>
+            </button>
+            <ol id="todo-list"></ol>
+          </section>
           <section id="clarify" aria-labelledby="clarify-question" inert>
             <div class="clarify-card">
               <div class="clarify-heading">
@@ -121,6 +142,7 @@
               <div class="completion-head">
                 <span id="completion-title"></span>
                 <span aria-hidden="true">↑↓ 选择 · Tab 补全</span>
+                <span class="suggestion-key"><kbd>Tab</kbd> 采纳</span>
               </div>
               <div id="completion-list" role="listbox" aria-labelledby="completion-title"></div>
               <div id="completion-note" role="status" hidden></div>
@@ -130,7 +152,9 @@
             <textarea
               id="prompt"
               rows="1"
-              placeholder="今天有什么可以帮您？"
+              readonly
+              placeholder="正在载入对话…"
+              data-welcome="今天有什么可以帮您？"
               aria-label="输入问题"
               aria-autocomplete="list"
               aria-controls="completion-list"
@@ -143,19 +167,28 @@
                         aria-expanded="false" aria-controls="more-panel" disabled></button>
                 <div id="more-panel" class="picker-panel" inert>
                   <button type="button" id="add-image" data-icon="image" disabled>添加图片</button>
-                  <button type="button" id="media-settings" data-icon="video" hidden>图片与视频预设</button>
                   <button type="button" id="mention" data-icon="folder" hidden>引用本地文件</button>
                   <button type="button" id="pause" data-icon="pause" hidden>暂停输出</button>
                   <button type="button" id="stop-extra" data-icon="stop" hidden>停止回答</button>
                   <button type="button" id="interrupt" data-icon="send" hidden>打断并立即发送</button>
                 </div>
               </div>
+              <div id="context-ring" role="meter" aria-label="上下文占用" aria-valuemin="0" aria-valuemax="100"
+                   aria-valuenow="0" tabindex="0" hidden>
+                <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true">
+                  <circle cx="10" cy="10" r="8" />
+                  <circle id="context-arc" cx="10" cy="10" r="8" pathLength="100" stroke-dasharray="0 100" />
+                </svg>
+                <strong id="context-percent"></strong>
+                <span id="context-tokens"></span>
+              </div>
               <div class="picker effort" id="effort-picker">
                 <button id="effort-toggle" type="button" aria-expanded="false" aria-controls="effort-panel" disabled>
-                  <span id="model"></span><span id="effort-value"></span>
+                  <span id="model"></span><span id="model-short"></span><span id="effort-value"></span>
                 </button>
                 <div id="effort-panel" class="picker-panel" inert>
-                  <span id="effort-preview" aria-hidden="true"></span>
+                  <div id="model-options" role="group" aria-label="选择模型"></div>
+                  <div class="effort-label">推理强度<span id="effort-preview" aria-hidden="true"></span></div>
                   <span class="effort-range">
                     <input id="effort" type="range" min="0" step="1" aria-label="推理强度" />
                     <span class="effort-track" aria-hidden="true">
@@ -179,6 +212,17 @@
               </div>
             </div>
           </form>
+          <section id="topics" aria-label="农业提问建议" hidden>
+            <div class="topic-tabs">
+              <button type="button" data-topic="breed" data-icon="dna" aria-expanded="false" aria-controls="topic-panel">育种</button>
+              <button type="button" data-topic="grow" data-icon="seedling" aria-expanded="false" aria-controls="topic-panel">栽培</button>
+              <button type="button" data-topic="protect" data-icon="shieldLeaf" aria-expanded="false" aria-controls="topic-panel">植保</button>
+            </div>
+            <div id="topic-panel" hidden>
+              <div id="topic-questions" aria-live="polite" aria-atomic="true"></div>
+              <button type="button" id="more-questions" data-icon="refresh">换一批</button>
+            </div>
+          </section>
         </div>
       </div>
     </main>
@@ -194,7 +238,6 @@
           <div id="library-filters" role="group" aria-label="资料类型">
             <button data-kind="all" aria-pressed="true">全部</button>
             <button data-kind="image" aria-pressed="false">图片</button>
-            <button data-kind="video" aria-pressed="false">视频</button>
           </div>
           <label class="library-search">
             <span data-icon="search"></span>
@@ -206,7 +249,7 @@
           <div id="library-empty" role="status" hidden></div>
           <button id="library-more" hidden>加载更多</button>
         </div>
-        <p class="library-note">自动保存生成的图片和视频。删除对话后仍可查看。</p>
+        <p class="library-note">自动保存生成的图片。删除对话后，已保存的资料仍可查看。</p>
       </section>
       <section id="library-detail" hidden>
         <div id="library-preview"></div>

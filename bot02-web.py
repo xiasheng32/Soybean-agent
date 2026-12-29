@@ -1,85 +1,157 @@
-"""运行 python bot02-web.py，其他设备可使用启动时提供的局域网链接。"""
+"""运行 python bot02-web.py，其他设备可通过局域网地址和服务器验证码访问。"""
 import argparse
 import asyncio
-import ipaddress
+import base64
+import gzip
 import json
+import os
 import re
 import secrets
 import socket
 import sys
 import time
 import webbrowser
+from contextlib import ExitStack
+from functools import lru_cache
 from pathlib import Path
 
 sys.dont_write_bytecode = True
 
-import psutil
 import uvicorn
-from agents import RunHooks, Runner, function_tool
+from agents import MaxTurnsExceeded, RunHooks, Runner, ToolOutputImage, function_tool
+from openai import APIConnectionError, APITimeoutError, AuthenticationError, RateLimitError
 from starlette.applications import Starlette
 from starlette.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
 import agent_runtime as bot
 from core_tools import DEFAULT_WORKSPACE
+from image_tool import image_links
 from media_prompts import MediaDirector
-from mentions import build_message
-from mcp_servers import ALLOWED_TOOLS, SERVICE_NAMES, MCPPool, configuration_status, open_mcp_servers
+from mentions import MAX_IMAGES as MAX_MENTION_IMAGES, MENTION, build_message, find_mentions
+from mcp_catalog import WEB_PHASES
+from mcp_servers import (ALLOWED_TOOLS, SEARCH_SERVICES, SERVICE_NAMES, MCPPool, MCPSettings,
+                         configuration_status)
+import provider_settings
 import skill_catalog
-from media_options import MODEL_NAMES, media_catalog, media_preset
+from media_options import IMAGE, MODEL_NAMES, media_catalog, media_preset, prompt_selection
 from answer_stream import consume_stream
-from context_budget import INPUT_LIMIT, cost, trim_tools, usage
-from tool_calls import primary, summarize_result
-from tool_loader import CUSTOM_TOOLS, INPUT_TOOLS, MODES, for_question, groups_for
-from vision import forward_tool_images
+from context_budget import CONTEXT_WINDOW, INPUT_LIMIT, cost, trim_tools, usage
+from task_tools import todo_tool
+from tool_calls import primary, repeated_results, summarize_result
+from tool_loader import CUSTOM_TOOLS, INPUT_TOOLS, MODES, WEB_GROUPS, for_question, groups_for, prepare_search
+from vision import IMAGE_TYPES, forward_tool_images, image_url
 
 from ui.resources import FILES, MAX_CHAT_BYTES, PAGE_CSP, decode_images
 from ui.chat_store import MAX_IMAGE_BYTES, MAX_IMAGE_EDGE, MAX_IMAGES, MEDIA_FILE, RequestError, Store, encode, field, media_prefix
-from ui.chat_store import clean_media_echo, context as chat_context
 from ui.presence import Presence
-from ui.sources import SourceIndex
+from ui.lan_access import LanAccess, lan_address, local_request
+from ui.sources import SourceIndex, clean_source_echo
 
 ROOT = Path(__file__).resolve().parent
 UI = ROOT / "ui"
 DATA = Path.home() / ".local/share/soyagent02"
-LAN_GROUPS = {"文生图", "文生视频", "表格展示", "Exa网页搜索与读取",
-              "Notion搜索与读取"}
-WEB_HINT = """
-网页端每轮初始工具以此为准：可直接调用已列出的工具，包括 load_tools 和 ask_clarification。先结合对话、附件判断用户意图。
-若指代不明、缺少必要条件或有多种会明显改变答案或操作的理解，且无法从上下文判断，
-务必先单独调用 ask_clarification，等待用户补充，再继续原任务。不要只在正文反问或先猜测执行。
-例如查天气缺城市时问城市，要求“帮我优化一下”却有多个可能目标时问具体目标。
-每次只问最影响结果的一件事。给出 2–4 个具体不同的简短选项，需填写地名等具体值时传空数组。
-问题明确、细节无关紧要或用户已让你自行选择时直接回答。不要把知识不确定或检索失败转给用户决定。
-ask_clarification 返回的是用户本人对本轮问题的补充。不要重复询问已知信息。
-调用媒体生成工具前，如果核心创作意图确实不明确，使用 ask_clarification 补充关键细节。
-用户已给出主体或授权发挥时调用对应工具，图片和视频按提示词直接生成。
-
-引用网页时，把来源紧跟在对应的结论或条目末尾。检索工具给出的本轮来源编号用【1】或【1，2】表示。
-提及文献、文章时将标题写为 [真实标题](#source-1)，后接作者、年份与简述，句末标【1】。
-只使用对应资料的真实编号，不沿用历史编号。无编号但有明确网址时用 [标题](完整网址)。
-不要编造链接、编号或题录，不要另列重复的参考链接，也不要手写站点标签。
-
-工具进度由界面自动展示，直接执行所需操作，不逐步播报或输出内部推理。普通解释使用 Markdown 段落和列表。
+MAX_MODEL_CALLS = 64
+MAX_QUEUE = 16
+MAX_QUEUE_BYTES = 64 * 1024 * 1024
+REMOTE_GROUPS = {"图片生成", "图片展示", "表格展示"} | WEB_GROUPS
+WEB_HINT = r"""
+结合上下文判断意图。缺少会改变答案或操作的关键信息时，先单独调用 ask_clarification，等待用户补充再继续。
+每次只问一件事，给出 2–4 个简短选项或用空数组让用户填写。不要重复询问，意图明确或用户允许自行选择时直接做。
+界面自动显示进度，不逐步播报，不输出内部推理。用 Markdown，行内公式用 \( ... \)，独立公式用 \[ ... \]。
 """
 
 
-def available(mode, local, web=True):
-    return {k: names for k, (service, names) in groups_for(mode).items()
-            if (local or k in LAN_GROUPS) and (web or service != "exa")}
+def available(mode, local, web=True, settings=None):
+    groups = groups_for(mode)
+    if settings is not None:
+        groups = settings.filter_groups(groups)
+    return {k: names for k, (service, names) in groups.items()
+            if (local or k in REMOTE_GROUPS) and (web or service not in SEARCH_SERVICES)} | {"任务清单": ("todo",)}
+
+
+def basic_question(prompt):
+    # 仅匹配完整的简短提问。带附件、追问细节或要求执行任务时仍交给模型。
+    question = prompt.strip().rstrip("？?！!。.").strip().removeprefix("请问").lstrip("，, ")
+    if question in ("你是谁", "你叫什么", "你叫什么名字", "介绍一下你自己"):
+        return "identity"
+    if question in ("你是什么模型", "你用的什么模型", "你用的是什么模型", "你使用的是什么模型",
+                    "你的模型是什么", "当前是什么模型", "你是什么大模型"):
+        return "model"
+    if question in ("生图用的什么模型", "生图用的是什么模型", "你用什么模型生图"):
+        return "image"
+    if question in ("你有哪些工具", "你有什么工具", "你能用哪些工具", "你能做什么", "你有哪些功能", "有哪些工具"):
+        return "tools"
+
+
+def basic_answer(topic, model, groups):
+    if topic == "identity":
+        return "我是 SoyBuddy（豆伴），你的 AI 助手。"
+    if topic == "model":
+        return f"我用的是 {bot.MODEL_LABELS[model]}。"
+    if topic == "image":
+        return f"生图使用百灵 {IMAGE}。"
+    names = [name for name in groups if name != "图片生成" or os.getenv("ANT_LING_API_KEY")]
+    return "本轮开放的工具有" + "、".join(names) + "。"
 
 
 def mcp_catalog(local):
     """只列出当前设备能看到的服务及工具。"""
     visible = {name for names in available("full" if local else "qa", local).values() for name in names}
     return {
-        key: dict(name=SERVICE_NAMES[key], tools={k: v for k, v in tools.items() if k in visible})
+        key: dict(name=SERVICE_NAMES[key], search=key in SEARCH_SERVICES,
+                  tools={k: v for k, v in tools.items() if k in visible})
         for key, tools in ALLOWED_TOOLS.items() if visible.intersection(tools)
     }
 
 
+def preview_inputs(prompt, uploads, local):
+    """草稿只读取本轮附图。本机图片引用先换成图号，保留原引用供采纳时还原。"""
+    images = decode_images(uploads)
+    if any("id" in image for image in images):
+        raise RequestError("提示词预览仅接受本次上传的图片。")
+    references = [f'data:{img["mime"]};base64,' + base64.b64encode(img["data"]).decode() for img in images]
+    mentions = {}
+
+    def replace(match):
+        name = match[1] or match[2]
+        if name not in mentions:
+            if (not local or len(mentions) >= MAX_MENTION_IMAGES or len(references) >= MAX_IMAGES
+                    or Path(name).suffix.lower() not in IMAGE_TYPES):
+                raise ValueError()
+            root = DEFAULT_WORKSPACE.resolve()
+            target = (root / name).resolve(strict=True)
+            if not target.is_relative_to(root):
+                raise ValueError()
+            references.append(image_url(target))
+            mentions[name] = (match[0], len(references))
+        return f"图{mentions[name][1]}"
+
+    brief = MENTION.sub(replace, prompt)
+    return brief, references, [token for token, _ in mentions.values()]
+
+
+async def preview_image_prompt(data, local):
+    if set(data) - {"prompt", "images", "preset"}:
+        raise RequestError("提示词预览参数无效。")
+    prompt = field(data, "prompt", 4000)
+    if bot.client.api_key == bot.MISSING_KEY or prompt.startswith(("/", "$")):
+        return ""
+    try:
+        brief, references, tokens = await asyncio.to_thread(preview_inputs, prompt, data.get("images", []), local)
+        canvas = prompt_selection(brief, data.get("preset"))
+    except (ValueError, OSError, RuntimeError):
+        # 附图不完整或规格尚未输入完整时，不用残缺的上下文生成建议。
+        return ""
+    suggestion = await MediaDirector(bot.client, bot.DEFAULT_MODEL).suggest(brief, canvas, references)
+    if not suggestion or find_mentions(suggestion):
+        return ""
+    # 把引用放在前面，光标落在正文末尾，避免再次唤起 @文件 补全。
+    return (" ".join(tokens) + "\n" if tokens else "") + suggestion
+
+
 def workspace_entries(prefix):
-    """补全只列当前工作目录中的名称，选中并发送后再由 build_message 读取内容。"""
+    """文件补全只列当前工作目录中的名称。"""
     if not isinstance(prefix, str) or len(prefix) > 4096:
         raise RequestError("文件名无效。")
     if prefix.startswith(("/", "~")) or ".." in prefix.split("/") or "\0" in prefix:
@@ -116,7 +188,7 @@ def tool_info(name, arguments, arg):
         return info
     try:
         args = json.loads(arguments or "{}")
-    except ValueError:
+    except (ValueError, TypeError, RecursionError):
         return info
     path = args.get("path") if isinstance(args, dict) else None
     if name == "read" and isinstance(path, list) and path and all(isinstance(p, str) for p in path):
@@ -176,17 +248,16 @@ class ReplyEvents:
 class Reply(RunHooks):
     """每轮有独立的模型、工具集和事件流。刷新页面后可以从数据库恢复。"""
 
-    def __init__(self, db, start, model, effort, mode, local, web, *, preset=None, skills=None, sdk_model=None):
+    def __init__(self, db, start, model, effort, mode, local, web, *, preset=None, skills=None, sdk_model=None, mcp_settings=None):
         super().__init__()
         self.db = db
         self.chat, self.user, self.msg, self.history = start
         self.model, self.effort, self.mode = model, effort, mode
-        self.sdk_model = sdk_model or bot.ResponsesModel(model=model, openai_client=bot.client)
+        self.sdk_model = sdk_model or bot.OpenAIResponsesModel(model=model, openai_client=bot.client)
         self.local, self.web = local, web
         self.events = ReplyEvents()
         self.waiting = []
-        self.compaction = None
-        self.after_compaction = []
+        self.source_prefix = ""
         self.ready = asyncio.Event()
         self.ready.set()
         self.state = dict(model=model, effort=effort, webEnabled=web, pausedAt=None, pausedMs=0,
@@ -194,17 +265,23 @@ class Reply(RunHooks):
         self.answer = None
         self.ask_tool = function_tool(self.ask_clarification)
         self.sources = SourceIndex()
+        self.image_links = set()
+        self.read_images = {}
         self.tools = {}
+        self.tool_ids = set()
+        self.model_calls = 0
         self.media_details = {}
         self.preset = media_preset(preset)
         self.skills = skills or {}
         self.echo = self.pending_text = ""
-        self.pool = MCPPool()
+        self.pool = MCPPool(mcp_settings)
         self.blocks = []
         self.saved = time.monotonic()
         self.task = None
         self.started = False
         self.stopped = False
+        # 诊断信息只在本机终端输出，不保存问题、工具参数、正文或会话标识。
+        self.timing = None
 
     def control(self, action):
         now = time.time_ns() // 1_000_000
@@ -278,6 +355,11 @@ class Reply(RunHooks):
     def send(self, kind, **data):
         self.events.send(dict(type=kind, **data))
 
+    def update_todos(self, items):
+        if items != self.state.get("todos"):
+            self.state["todos"] = items
+            self.send("todo", items=items)
+
     def queue_view(self):
         return [dict(id=item["id"], text=item["prompt"][:120], images=len(item["images"]))
                 for item in self.waiting]
@@ -290,20 +372,12 @@ class Reply(RunHooks):
         return JSONResponse(dict(waiting=waiting))
 
     def checkpoint(self, status="streaming", error=""):
-        compacted = None
-        if status == "done" and self.compaction:
-            # 保留最后一次 SDK 压缩后的公开内容，沿用普通历史的过滤规则。
-            tail = dict(role="assistant", status="done", blocks=list(clean_media_echo(self.after_compaction)))
-            compacted = [self.compaction, *chat_context([tail], after_compaction=True)]
-        saved = self.db.checkpoint(self.chat["id"], self.msg["id"], self.blocks, status, error,
-                                   compaction=compacted)
+        saved = self.db.checkpoint(self.chat["id"], self.msg["id"], self.blocks, status, error)
         self.saved = time.monotonic()
         return saved
 
     def emit(self, event):
         kind = event["type"]
-        if self.compaction and kind in ("clarified", "table", "media", "sources"):
-            self.after_compaction.append(event)
         if kind == "media":
             self.echo = media_prefix(event)
             self.pending_text = ""
@@ -325,6 +399,12 @@ class Reply(RunHooks):
             self.send("phase", phase=value)
 
     def write(self, text):
+        if self.source_prefix is not None:
+            self.source_prefix += text
+            text = clean_source_echo(self.source_prefix, partial=True)
+            if text is None:
+                return
+            self.source_prefix = None
         # 只在交付作品后的首段缓冲可能的元数据前缀，正文第一个不匹配的字立即发出。
         if self.echo:
             text = self.pending_text + text
@@ -338,6 +418,8 @@ class Reply(RunHooks):
                     self.pending_text = self.echo
                     return
             self.echo = self.pending_text = ""
+        if self.timing and text and self.timing["firstTextMs"] is None:
+            self.timing["firstTextMs"] = round((time.monotonic() - self.turn_start) * 1000)
         self.state["phase"] = "writing"
         self.emit(dict(type="text", text=text))
 
@@ -345,7 +427,7 @@ class Reply(RunHooks):
         web = None
         if self.tools:
             info, label, _ = next(reversed(self.tools.values()))
-            phase = {"web_search_exa": "web_search", "web_fetch_exa": "web_fetch"}.get(info["name"], "tool")
+            phase = WEB_PHASES.get(info["name"], "tool")
             web = dict(info, phase=phase, host=label)
         if self.state["web"] == web and self.state["phase"] == "waiting":
             return
@@ -357,56 +439,100 @@ class Reply(RunHooks):
         await self.wait_until_active()
         if tool.name == self.ask_tool.name:
             return
-        arg = primary(context.tool_arguments)
+        arg = primary(context.tool_arguments, tool.name)
         label = f"{tool.name}({arg})" if arg else tool.name
         info = tool_info(tool.name, context.tool_arguments, arg)
         self.tools[context.tool_call_id] = (info, label, time.monotonic())
         self.tool_status()
 
     async def on_tool_end(self, context, agent, tool, result):
-        # load_tools 会替换工具列表，保留网页专用的追问工具。
-        if tool.name == "load_tools" and self.ask_tool not in agent.tools:
-            agent.tools.append(self.ask_tool)
         if tool.name == self.ask_tool.name:
             return
         info, label, started = self.tools.pop(context.tool_call_id)
+        elapsed = time.monotonic() - started
+        if self.timing:
+            timing = self.timing["tools"].setdefault(tool.name, dict(calls=0, ms=0))
+            timing["calls"] += 1
+            timing["ms"] += round(elapsed * 1000)
         text, failed = summarize_result(result, tool.name)
-        media = (tool.name in ("generate_image", "generate_video")
+        media = (tool.name == "generate_image"
                  and isinstance(result, dict) and "file" in result)
         if media:
             text = result["scale"]
             info.update(self.media_details.pop(result["file"], {}))
-        if tool.name in ("web_search_exa", "web_fetch_exa") and not failed:
-            items = self.sources.register(context.tool_call_id, result,
-                                          context.tool_arguments if tool.name == "web_fetch_exa" else None)
-            if items:
-                self.emit(dict(type="sources", items=items))
-            if pages := self.sources.calls.get(context.tool_call_id):
-                info["sourceIds"] = [page["id"] for page in pages]
-                text = "已返回网页资料"
-        self.emit(dict(info, type="tool", label=f"{label} · {time.monotonic()-started:.1f}s  {text}", failed=failed))
+        if self.local and tool.name == "read" and isinstance(result, ToolOutputImage) and result.image_url:
+            path = json.loads(context.tool_arguments)["path"]
+            self.read_images[path] = result.image_url
+        if tool.name == "show_images" and failed:
+            info["subject"] = text.removeprefix("操作失败：").split("。")[0]
+        if tool.name == "bash" and failed and text.startswith("超时必须"):
+            info["subject"] = text
+        if not failed and (pages := self.register_sources(context, tool, result)):
+            info["sourceIds"] = [page["id"] for page in pages]
+            text = "已复用本轮检索资料" if context.tool_call_id in self.sources.reused else "已返回网页资料"
+        self.emit(dict(info, type="tool", label=f"{label} · {elapsed:.1f}s  {text}", failed=failed))
         self.tool_status()
         if media:
             self.emit(dict(type="media", file=result["file"], model=MODEL_NAMES[result["model"]], scale=text,
                            subject=info["subject"]))
 
+    def register_sources(self, context, tool, result):
+        # 只记录本轮实际返回的网址，不从命令参数、失败信息或历史消息中放行链接。
+        if context.tool_call_id in self.sources.reused:
+            return self.sources.calls[context.tool_call_id]
+        from_shell = self.local and self.mode == "full" and tool.name == "bash"
+        if self.web and (tool.name in WEB_PHASES or from_shell):
+            if isinstance(result, (str, list, dict)):
+                self.image_links.update(image_links(result if isinstance(result, str) else encode(result)))
+        if tool.name in WEB_PHASES:
+            fetch_args = context.tool_arguments if WEB_PHASES[tool.name] == "web_fetch" else None
+            items = self.sources.register(context.tool_call_id, result, fetch_args,
+                                          name=tool.name, arguments=context.tool_arguments)
+            if items:
+                self.emit(dict(type="sources", items=items))
+            return self.sources.calls.get(context.tool_call_id)
+
     def model_input(self, data):
-        model = forward_tool_images(data)
+        # 在压缩前比较真实结果，防止大文件的不同页因截断而被误判。
+        if repeated_results(data.model_data.input):
+            raise RequestError("工具反复返回相同结果，已停止本轮。请缩小范围或换一种方法。")
+        model = forward_tool_images(data, vision=self.model == bot.VISION_MODEL)
         trimmed = trim_tools(model)
-        model = self.sources.annotate(model)
-        self.state["context"] = usage(model.input, compacted=trimmed)
+        model = self.sources.annotate(model, trimmed=trimmed)
+        # 勿漏算系统提示和本次真正挂载的工具，未加载的目录和图片编码不计入。
+        schemas = [(tool.name, tool.description, tool.params_json_schema)
+                   for tool in getattr(getattr(data, "agent", None), "tools", ()) if hasattr(tool, "params_json_schema")]
+        overhead = cost(model.instructions) + (cost(encode(schemas)) if schemas else 0)
+        self.state["context"] = usage(model.input, compacted=trimmed, overhead=overhead)
+        if self.state["context"]["used"] > INPUT_LIMIT:
+            raise RequestError("本轮输入和工具资料过长，请缩小资料范围或分段发送。")
         self.send("context", context=self.state["context"])
         return model
 
+    async def on_llm_start(self, context, agent, system_prompt, input_items):
+        await self.wait_until_active()
+        # 工具审批后 SDK 可能恢复运行，本轮的总预算保持不变。
+        if self.model_calls >= MAX_MODEL_CALLS:
+            raise MaxTurnsExceeded()
+        self.model_calls += 1
+        if self.timing:
+            self.model_start = time.monotonic()
+            self.timing["modelCalls"] += 1
+
     async def on_llm_end(self, context, agent, response):
+        # 服务重复交付同一个调用时必须在执行前拒绝，避免再次写文件或扣费。
         for item in response.output:
-            if item.type == "compaction" and getattr(item, "encrypted_content", None):
-                self.compaction = item.model_dump(include={"type", "id", "encrypted_content"}, exclude_none=True)
-                self.after_compaction.clear()
-            elif self.compaction and item.type == "message":
-                text = "".join(p.text for p in item.content if p.type == "output_text")
-                if text:
-                    self.after_compaction.append(dict(type="text", text=text))
+            if item.type != "function_call":
+                continue
+            if not item.call_id or item.call_id in self.tool_ids:
+                raise RequestError("模型返回了无效或重复的工具调用编号，已停止执行。")
+            self.tool_ids.add(item.call_id)
+        if self.timing:
+            self.timing["modelMs"] += round((time.monotonic() - self.model_start) * 1000)
+            self.timing["inputTokens"] += response.usage.input_tokens or 0
+            self.timing["outputTokens"] += response.usage.output_tokens or 0
+            self.timing["cachedInputTokens"] += getattr(response.usage.input_tokens_details, "cached_tokens", 0) or 0
+            self.timing["reasoningTokens"] += getattr(response.usage.output_tokens_details, "reasoning_tokens", 0) or 0
         # 使用这一次模型请求的用量。累加多轮请求会重复计算相同的历史记录。
         if response.usage.input_tokens:
             stats = dict(self.state["context"], used=response.usage.input_tokens + response.usage.output_tokens,
@@ -414,48 +540,91 @@ class Reply(RunHooks):
             self.state["context"] = stats
             self.send("context", context=stats)
 
-    async def generate(self):
-        history = model_history(self.history)
-        current = history[-1]
-        prompt = next((b["text"] for b in self.user["blocks"] if b["type"] == "text"), "")
-        skill = skill_catalog.selected(self.skills, prompt)
-        if skill:
-            self.emit(dict(type="tool", name="load_skill", label="已加载技能", subject=skill.title))
-        if self.local and isinstance(current["content"], str):
-            history[-1], attached, warnings = await asyncio.to_thread(
-                build_message, current["content"], DEFAULT_WORKSPACE)
+    async def prepare_input(self, current, prompt):
+        """只选本轮上传和明确引用的图片，不使用历史图片或工具读取的图片。"""
+        content = current["content"]
+        uploads = [p for p in content if p["type"] == "input_image"] if isinstance(content, list) else []
+        names = find_mentions(prompt) if self.local else []
+        if self.local and (names or (not uploads and Path(prompt.strip("'\"")).suffix.lower() in IMAGE_TYPES)):
+            message, attached, warnings = await asyncio.to_thread(build_message, prompt, DEFAULT_WORKSPACE, names=names)
             if attached:
                 self.emit(dict(type="tool", label="已附加 " + "、".join(attached)))
             for warning in warnings:
                 self.emit(dict(type="tool", label=warning, failed=True))
+            # 混合提交时，先排列上传图片，再按正文中的 @ 引用顺序排列本机图片。
+            content = message["content"]
+            if uploads:
+                parts = content if isinstance(content, list) else [dict(type="input_text", text=content)]
+                content = uploads + parts
+            current["content"] = content
+        parts = content if isinstance(content, list) else []
+        references = tuple(p["image_url"] for p in parts if p["type"] == "input_image")
+        expected = len(uploads) + sum(Path(name).suffix.lower() in IMAGE_TYPES for name in names)
+        return references, len(references) < expected
+
+    async def generate(self):
+        prompt = next((b["text"] for b in self.user["blocks"] if b["type"] == "text"), "")
+        if (not self.pool.settings.enabled(self.pool.settings.search)
+                or re.search(r"(?:^|[，。！？；,;\s]|本轮|这次|本次|请|其实)(?:不(?:要|得|许|用|可以)?|禁止|勿|别|无需|避免|停止)"
+                             r"\s*(?:联网|上网)", prompt)):
+            self.web = self.state["webEnabled"] = False
+        groups = available(self.mode, self.local, self.web, self.pool.settings)
+        if len(self.user["blocks"]) == 1 and (topic := basic_question(prompt)):
+            self.write(basic_answer(topic, self.model, groups))
+            return
+        history = model_history(self.history)
+        skill = skill_catalog.selected(self.skills, prompt)
+        if skill:
+            self.emit(dict(type="tool", name="load_skill", label="已加载技能", subject=skill.title))
+        references, missing_image = await self.prepare_input(history[-1], prompt)
+        if references and self.model != bot.VISION_MODEL:
+            raise RequestError("Pro 仅支持文本，请切换到 Flash 后读取图片。")
+        if len(references) > MAX_IMAGES:
+            raise RequestError(f"上传和引用的图片合计不能超过 {MAX_IMAGES} 张。")
+        if missing_image:
+            groups.pop("图片生成", None)
 
         config = bot.make_run_config(self.model, self.effort)
         config.call_model_input_filter = self.model_input
         async with self.pool as pool:
             pool.callback(pool.servers.clear)
             director = MediaDirector(bot.client, self.model, ask=self.ask_creative_detail,
-                                     before_submit=self.wait_until_active)
-            agent = for_question(bot.agent, pool, self.mode,
-                                 allowed_groups=available(self.mode, self.local, self.web),
+                                     before_submit=self.wait_until_active,
+                                     progress=lambda text: self.emit(dict(type="progress", name="generate_image", text=text)))
+            await self.wait_until_active()
+            started = time.monotonic()
+            initial_search = await prepare_search(pool, groups, prompt)
+            if self.timing:
+                self.timing["searchSetupMs"] = round((time.monotonic() - started) * 1000)
+            agent = for_question(bot.agent, pool, self.mode, allowed_groups=groups,
                                  media_dir=self.db.media_dir(self.chat["id"]), director=director,
-                                 preset=self.preset, skills=self.skills, selected_skill=skill,
-                                 media_details=self.media_details, emit=self.emit)
+                                 preset=self.preset, references=references, skills=self.skills, selected_skill=skill,
+                                 media_details=self.media_details, emit=self.emit,
+                                 save_images=lambda items: self.db.save_gallery(self.chat["id"], items),
+                                 uploads=[b["id"] for b in self.user["blocks"] if b["type"] == "image"],
+                                 web=self.web, links=self.image_links, user_links=image_links(prompt),
+                                 read_images=self.read_images if self.local else None,
+                                 direct_table=bool(re.search(r"表格|制表|对比|比较表|列成表|汇总成表|\btable\b", prompt, re.I)),
+                                 initial_search=initial_search, reuse_search=self.sources.reuse_search,
+                                 extra_tools=[self.ask_tool, todo_tool(self.update_todos)])
             agent.model = self.sdk_model
-            agent.tools.append(self.ask_tool)
             agent.model_settings = agent.model_settings.resolve({"parallel_tool_calls": False})
             agent.instructions += WEB_HINT
+            agent.instructions += f"本轮对话模型是 {bot.MODEL_LABELS[self.model]}。工具信息按本轮开放的分类与权限回答。"
+            if self.model != bot.VISION_MODEL:
+                agent.instructions += "当前模型只接收文本。需要分析图片时提示用户切换到 Flash，不猜测图片内容。"
+            if missing_image:
+                agent.instructions += "本轮有引用的图片未能附加，无法生成图片。若要生图，请提示用户重新附图并说明要求。"
             if not self.local:
                 agent.instructions += (
-                    "局域网会话可使用已开放的查询工具、文生图和文生视频，不能访问主机文件或执行命令。"
-                    "仅在用户要求时搜索或读取 Notion，不能新建或编辑页面。"
+                    "局域网会话可使用已开放的查询工具和图片生成，不能访问主机文件或执行命令。"
                 )
-            if not self.web:
-                agent.instructions += "本轮禁用 Exa 搜索和网页读取。"
+            if WEB_GROUPS.isdisjoint(groups):
+                agent.instructions += "本轮没有可用的网页搜索与读取工具。"
             while True:
-                result = Runner.run_streamed(
-                    agent, history, context=DEFAULT_WORKSPACE, hooks=self,
-                    run_config=config, max_turns=None,
-                )
+                await self.wait_until_active()
+                result = Runner.run_streamed(agent, history, context=DEFAULT_WORKSPACE, hooks=self,
+                                             run_config=config, max_turns=MAX_MODEL_CALLS)
                 await consume_stream(result, self.write, self.phase, self.wait_until_active)
                 if not result.interruptions:
                     break
@@ -464,22 +633,43 @@ class Reply(RunHooks):
                 history = result.to_state()
                 for item in result.interruptions:
                     history.approve(item)
-            if not any(b["type"] in ("text", "media", "table") for b in self.blocks):
-                raise ValueError("empty response")
 
     async def run(self):
         status, error = "done", ""
+        if os.getenv("SOY_LOOP_TIMING") == "1":
+            self.turn_start = time.monotonic()
+            self.timing = dict(effort=self.effort, modelCalls=0, modelMs=0, inputTokens=0, outputTokens=0,
+                               cachedInputTokens=0, reasoningTokens=0, firstTextMs=None, tools={})
         try:
             self.started = True
             if self.stopped:
                 raise asyncio.CancelledError
             await self.generate()
+            if self.source_prefix:
+                tail = clean_source_echo(self.source_prefix)
+                self.source_prefix = None
+                if tail:
+                    self.write(tail)
             if self.pending_text and self.pending_text.strip() != self.echo:
                 self.echo = ""
                 self.write(self.pending_text)
+            if not any(b["type"] in ("text", "media", "table", "gallery") for b in self.blocks):
+                raise ValueError("empty response")
             await self.ready.wait()
         except asyncio.CancelledError:
             status = "stopped"
+        except RequestError as exc:
+            status, error = "error", str(exc)
+        except MaxTurnsExceeded:
+            status, error = "error", f"本轮已达到 {MAX_MODEL_CALLS} 次模型请求上限，请拆分任务后继续。"
+        except APITimeoutError:
+            status, error = "error", "模型响应超时，请检查网络后重试。"
+        except APIConnectionError:
+            status, error = "error", "未能连接模型服务，请检查网络后重试。"
+        except AuthenticationError:
+            status, error = "error", "模型服务验证失败，请在本机「模型供应商」中检查密钥。"
+        except RateLimitError:
+            status, error = "error", "模型服务已限流，请稍后重试或检查可用额度。"
         except Exception as exc:
             status, error = "error", f"请求失败（{type(exc).__name__}），请检查配置或重试。"
         info = None
@@ -489,6 +679,17 @@ class Reply(RunHooks):
         except Exception:
             status, error = "error", "对话保存失败，请检查磁盘空间和文件权限。"
         self.send(status, error=error, context=info, more=bool(self.waiting))
+        if self.timing:
+            self.timing.update(status=status, totalMs=round((time.monotonic() - self.turn_start) * 1000),
+                               pausedMs=self.state["pausedMs"], reusedSearches=len(self.sources.reused))
+            print("[loop]", encode(self.timing), file=sys.stderr)
+
+
+@lru_cache(maxsize=96)
+def static_content(file, modified_ns, size, compress):
+    """静态白名单内的文件按修改时间缓存，代码更新后无需重启。"""
+    content = file.read_bytes()
+    return gzip.compress(content, compresslevel=4, mtime=0) if compress else content
 
 
 def static_page(request):
@@ -502,24 +703,38 @@ def static_page(request):
         return Response(status_code=404)
     if not file.is_file():
         return Response(status_code=404)
-    return Response(file.read_bytes(), media_type=mime, headers={"Content-Security-Policy": PAGE_CSP})
+    stat = file.stat()
+    compress = False
+    headers = {"Content-Security-Policy": PAGE_CSP, "Cache-Control": "no-cache"}
+    if mime.startswith("text/") and stat.st_size > 1024:
+        headers["Vary"] = "Accept-Encoding"
+        compress = "gzip" in (value.strip() for value in request.headers.get("accept-encoding", "").split(","))
+        if compress:
+            headers["Content-Encoding"] = "gzip"
+    headers["ETag"] = f'"{stat.st_mtime_ns:x}-{stat.st_size:x}-{int(compress)}"'
+    if request.headers.get("if-none-match") == headers["ETag"]:
+        return Response(status_code=304, headers=headers)
+    return Response(static_content(file, stat.st_mtime_ns, stat.st_size, compress), media_type=mime, headers=headers)
 
 
 class Web:
     def __init__(self, data=DATA):
         self.data = data
+        self.env_path = (ROOT if data == DATA else data) / ".env"
         bundled = skill_catalog.discover(skill_catalog.ROOT)
-        self.skills = {False: bundled, True: skill_catalog.discover(data / "skills") | bundled}
+        private = skill_catalog.discover(data / "skills")
+        self.skills = {False: bundled, True: bundled | {k: v for k, v in private.items() if k not in bundled}}
         self.local_key = secrets.token_urlsafe(24)
-        self.lan_key = secrets.token_urlsafe(24)
+        self.lan = LanAccess()
         self.stores = {}
         self.browsers = {}
         self.jobs = {}
         self.sdk_models = {}
         self.presence = Presence()
-        self.notion_login = asyncio.Lock()
+        self.mcp_settings = MCPSettings(data / "mcp.json")
         self.closing = asyncio.Event()
         self.app = Starlette(routes=[
+            Route("/", self.home),
             Route("/api/{action}", self.post, methods=["POST"]),
             Route("/chat", self.post, methods=["POST"]),
             Route("/images/{chat}/{image}", self.image),
@@ -530,20 +745,32 @@ class Web:
 
     @staticmethod
     async def error(request, exc):
-        return JSONResponse({"error": str(exc)}, exc.status)
+        return JSONResponse({"error": str(exc)}, exc.status, headers={"Cache-Control": "no-store"})
 
     def close(self):
         self.closing.set()
         self.presence.clear()
+        self.presence.on_change = None
+        self.lan.origin = ""
+        self.lan.sessions.clear()
         for job in self.jobs.values():
             job.waiting.clear()
             job.control("stop")
 
+    async def home(self, request):
+        if not self.lan.accepts(request):
+            if not local_request(request):
+                return Response(status_code=403)
+        elif not self.lan.authenticated(request):
+            return Response((UI / "verify.html").read_bytes(), media_type="text/html",
+                            headers={"Content-Security-Policy": PAGE_CSP, "Cache-Control": "no-store"})
+        return static_page(request)
+
     def media_store(self, request):
-        # 只允许已经使用有效启动链接登录过的同源浏览器获取媒体。
+        # 图片请求没有自定义请求头，也必须检查入口和登录态。
         key = request.cookies.get("soy02")
         db = self.browsers.get(key)
-        if db and db.path.stem == "local" and request.client.host != "127.0.0.1":
+        if db and not (local_request(request) if db.path.stem == "local" else self.lan.authenticated(request)):
             raise RequestError("无权访问该文件。", 403)
         if db is None or request.headers.get("sec-fetch-site") not in (None, "same-origin", "none"):
             raise RequestError("无权访问该文件。", 403)
@@ -552,7 +779,8 @@ class Web:
     async def image(self, request):
         db = self.media_store(request)
         mime, data = db.image(request.path_params["chat"], request.path_params["image"])
-        return Response(data, media_type=mime, headers={"Cross-Origin-Resource-Policy": "same-origin"})
+        return Response(data, media_type=mime, headers={"Cross-Origin-Resource-Policy": "same-origin",
+                                                        "Cache-Control": "private, no-store"})
 
     async def media(self, request):
         db = self.media_store(request)
@@ -570,15 +798,28 @@ class Web:
         })
 
     async def post(self, request):
+        response = await self.dispatch(request)
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    async def dispatch(self, request):
+        action = request.path_params.get("action", "chat")
         token = request.headers.get("x-soybean", "").encode()
-        local = request.client.host == "127.0.0.1" and secrets.compare_digest(token, self.local_key.encode())
-        if not local and not secrets.compare_digest(token, self.lan_key.encode()):
-            raise RequestError("请使用本次启动时提供的完整链接访问。", 403)
-        if (request.headers.get("origin") not in (None, "http://" + request.headers["host"])
+        local = local_request(request) and secrets.compare_digest(token, self.local_key.encode())
+        if not local and not self.lan.accepts(request):
+            raise RequestError("请使用本次启动时自动打开的页面或局域网地址。", 403)
+        origin = "http://" + request.headers["host"] if local else self.lan.origin
+        if (request.headers.get("origin", origin) != origin
                 or request.headers.get("content-type", "").split(";")[0] != "application/json"):
             raise RequestError("请求来源或格式无效。", 403)
-        action = request.path_params.get("action", "chat")
-        limit = MAX_CHAT_BYTES if action in ("chat", "enqueue", "image-preview") else 100000
+        if action == "verify":
+            if local or request.headers.get("origin") != origin:
+                raise RequestError("请在局域网登录页面验证。", 403)
+            limit = 256
+        else:
+            if not local and not self.lan.authenticated(request):
+                raise RequestError("请输入服务器上的验证码。", 401)
+            limit = MAX_CHAT_BYTES if action in ("chat", "enqueue", "image-preview", "image-prompt") else 100000
         raw = bytearray()
         async for part in request.stream():
             if len(raw) + len(part) > limit:
@@ -591,6 +832,8 @@ class Web:
             encode({k: v for k, v in data.items() if k != "images"}).encode()
         except (ValueError, RecursionError):
             raise RequestError("请求内容无效。") from None
+        if action == "verify":
+            return self.lan.verify(request, data.get("code"))
         if action == "quit" or (action == "chat" and str(data.get("prompt")).strip().lower() == "/quit"):
             if not local:
                 raise RequestError("只有本机可以关闭服务。局域网用户可在页面输入 /quit 退出当前标签页。", 403)
@@ -611,7 +854,8 @@ class Web:
             if name not in self.stores:
                 self.stores[name] = Store(self.data / f"{name}.sqlite3")
             db = self.browsers[key] = self.stores[name]
-            models = [dict(id=m, label=bot.MODEL_LABELS[m], efforts=bot.EFFORT_LEVELS[m], effort=bot.load_effort(m))
+            models = [dict(id=m, label=bot.MODEL_LABELS[m], efforts=bot.EFFORT_LEVELS[m], effort=bot.load_effort(m),
+                           context_window=CONTEXT_WINDOW, vision=m == bot.VISION_MODEL)
                       for m in bot.MODELS]
             modes = MODES if local else {"qa": MODES["qa"]}
             automatic = {label: (tool.__name__,) for label, tool in INPUT_TOOLS.items()}
@@ -619,11 +863,11 @@ class Web:
             visible = {name for names in tools.get("full", tools["qa"]).values() for name in names}
             user_no, page = self.presence.join((local, key))
             response = JSONResponse(dict(
-                db.index(), models=models, model=bot.DEFAULT_MODEL,
+                db.index(), models=models, model=bot.load_choice("model", bot.MODELS, bot.DEFAULT_MODEL),
                 user_no=user_no, page=page,
                 context=usage([]),
                 efforts=bot.EFFORT_LEVELS, mode=bot.load_choice("mode", modes, "qa") if local else "qa",
-                modes=modes, local=local, tools=tools, mcp=mcp_catalog(local),
+                modes=modes, local=local, settings=local, tools=tools, mcp=mcp_catalog(local),
                 skills=[s.metadata() for s in self.skills[local].values()], media=media_catalog(),
                 custom_tools=[name for name in CUSTOM_TOOLS if name in visible],
                 web={"available": True},
@@ -648,6 +892,31 @@ class Web:
             except TimeoutError:
                 pass
             return JSONResponse({"closed": self.closing.is_set()})
+        if action in ("providers", "save-key", "import-skill"):
+            if not local:
+                raise RequestError("仅本机可管理供应商和插件。", 403)
+            if action == "providers":
+                return JSONResponse(dict(deepseek=bot.client.api_key != bot.MISSING_KEY,
+                                         ling=bool(os.getenv("ANT_LING_API_KEY"))))
+            if action == "save-key":
+                service = field(data, "service")
+                try:
+                    new_key = provider_settings.save_key(self.env_path, service, data.get("key"))
+                except (OSError, UnicodeError):
+                    raise RequestError("无法更新本机 .env 文件，请检查权限和编码。", 500) from None
+                except ValueError as error:
+                    raise RequestError(str(error)) from None
+                if service == "deepseek":
+                    bot.client.api_key = new_key
+                return JSONResponse({"ok": True})
+            try:
+                skill = skill_catalog.import_skill(self.data / "skills", data.get("source"), self.skills[True])
+            except OSError:
+                raise RequestError("无法写入本机技能目录，请检查权限。", 500) from None
+            except ValueError as error:
+                raise RequestError(str(error)) from None
+            self.skills[True] = self.skills[True] | {skill.name: skill}
+            return JSONResponse(skill.metadata())
         if action == "skill":
             skill = self.skills[local].get(field(data, "name"))
             if not skill:
@@ -669,29 +938,37 @@ class Web:
                 raise RequestError("文件补全仅限本机。", 403)
             entries = await asyncio.to_thread(workspace_entries, data.get("prefix", ""))
             return JSONResponse(entries)
-        if action == "notion-login":
+        if action == "image-prompt":
+            suggestion = await preview_image_prompt(data, local)
+            return JSONResponse(dict(prompt=suggestion), headers={"Cache-Control": "no-store"})
+        if action == "predict":
+            if set(data) != {"chat", "message"}:
+                raise RequestError("预测只接受对话和回答编号。")
+            history, generated_image = await asyncio.to_thread(
+                db.prediction_context, field(data, "chat"), field(data, "message"))
+            prediction = await bot.predict_message(history, generated_image=generated_image)
+            return JSONResponse(dict(message=prediction), headers={"Cache-Control": "no-store"})
+        if action == "mcp-select":
             if not local:
-                raise RequestError("仅本机可授权 Notion。", 403)
-            if self.notion_login.locked():
-                raise RequestError("Notion 授权正在进行中。", 409)
-            async with self.notion_login:
-                try:
-                    async with open_mcp_servers(login_notion=True, only="notion") as servers:
-                        connected = bool(servers)
-                except Exception:
-                    connected = False
-                if not connected:
-                    raise RequestError("Notion 授权未完成，请检查网络和浏览器后重试。", 502)
-            return JSONResponse({"ok": True})
-        if action == "mcp":
+                raise RequestError("仅本机可选择联网服务。", 403)
+            if set(data) != {"service"}:
+                raise RequestError("请只指定一个联网服务。")
+            try:
+                self.mcp_settings.select(data["service"])
+            except ValueError as error:
+                raise RequestError(str(error)) from None
+            except OSError:
+                raise RequestError("无法保存联网设置，请检查本机资料目录权限。", 500) from None
+        if action in ("mcp", "mcp-select"):
             services = mcp_catalog(local)
-            states = await asyncio.to_thread(lambda: {key: configuration_status(key) for key in services})
+            states = {key: configuration_status(key) for key in services}
+            enabled = {key: self.mcp_settings.enabled(key) for key in services}
+            states["enabled"] = enabled
             for job in self.jobs.values():
                 if job.db is db:
                     for key in job.pool.servers.keys() & services.keys():
-                        states[key] = "connected"
-            if local:
-                states["online"] = self.presence.summary()
+                        if enabled[key]:
+                            states[key] = "connected"
             return JSONResponse(states)
         if action == "new":
             return JSONResponse(db.create())
@@ -748,8 +1025,6 @@ class Web:
             return JSONResponse(job.state)
         if action not in ("chat", "enqueue"):
             raise RequestError("未知接口。", 404)
-        if bot.client.api_key == bot.MISSING_KEY:
-            raise RequestError(bot.KEY_HINT)
         model, effort = field(data, "model"), field(data, "effort")
         mode, web = data.get("mode", "qa"), data.get("web", True)
         if effort not in bot.EFFORT_LEVELS.get(model, ()):
@@ -763,9 +1038,15 @@ class Web:
         prompt = data.get("prompt", "")
         if not isinstance(prompt, str):
             raise RequestError("请输入文字。")
+        if bot.client.api_key == bot.MISSING_KEY and (data.get("images") or not basic_question(prompt)):
+            raise RequestError(bot.KEY_HINT)
+        if model != bot.VISION_MODEL and data.get("images"):
+            raise RequestError("Pro 仅支持文本，请切换到 Flash 后发送图片。")
         if cost(prompt) > INPUT_LIMIT:
             raise RequestError(f"本条文字估计超过平台的可用输入长度（约 {INPUT_LIMIT:,} tokens），请分段发送。")
-        images = await asyncio.to_thread(decode_images, data.get("images", []))
+        images = data.get("images", [])
+        if images != []:
+            images = await asyncio.to_thread(decode_images, images)
         if self.closing.is_set():
             raise RequestError("服务正在关闭。", 503)
         if not prompt.strip() and not images:
@@ -779,6 +1060,11 @@ class Web:
                 return JSONResponse(dict(idle=True))
             if any("id" in image for image in images):
                 raise RequestError("排队时请直接添加原图。")
+            # 避免多个标签页持续排入大附件耗尽进程内存。按解码后的实际大小计算。
+            queued_bytes = sum(len(q["prompt"].encode()) + sum(len(img["data"]) for img in q["images"])
+                               for q in [*job.waiting, turn])
+            if len(job.waiting) >= MAX_QUEUE or queued_bytes > MAX_QUEUE_BYTES:
+                raise RequestError("排队内容已达上限，请等待当前回答结束或移除排队问题。", 429)
             interrupt = data.get("interrupt") is True
             if interrupt:
                 job.waiting.insert(0, turn)
@@ -792,13 +1078,14 @@ class Web:
 
     def start_turn(self, db, chat, turn, previous=None):
         # 等上一轮落库后再取上下文。同一条流继续发送后续回答，刷新后也能从 /open 恢复。
-        # 模型适配器只保存接口能力。每轮的 Agent、历史、工具、权限仍相互独立。
+        # 每轮的 Agent、历史、工具、权限相互独立。
         model = turn["model"]
         if model not in self.sdk_models:
-            self.sdk_models[model] = bot.ResponsesModel(model=model, openai_client=bot.client)
-        start = db.begin(chat, turn["prompt"], turn["images"])
+            self.sdk_models[model] = bot.OpenAIResponsesModel(model=model, openai_client=bot.client)
+        start = db.begin(chat, turn["prompt"], turn["images"], vision=model == bot.VISION_MODEL)
         job = Reply(db, start, turn["model"], turn["effort"], turn["mode"], turn["local"], turn["web"],
-                    preset=turn.get("preset"), skills=self.skills[turn["local"]], sdk_model=self.sdk_models[model])
+                    preset=turn.get("preset"), skills=self.skills[turn["local"]], sdk_model=self.sdk_models[model],
+                    mcp_settings=self.mcp_settings)
         if previous:
             job.waiting = previous.waiting
             job.events = previous.events
@@ -829,31 +1116,35 @@ class Web:
                 job.events.send(None)
 
 
-LAN_NETWORKS = tuple(map(ipaddress.ip_network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
+def terminal_status(code, summary):
+    return f"验证码：{code}    {summary}"
 
 
-def lan_addresses():
-    for entries in psutil.net_if_addrs().values():
-        for addr in entries:
-            if addr.family == socket.AF_INET:
-                ip = ipaddress.ip_address(addr.address)
-                if any(ip in network for network in LAN_NETWORKS):
-                    yield addr.address
+def local_address(port):
+    return f"http://127.0.0.1:{port}"
 
 
-def startup_message(local_url, lan_urls):
-    lines = ["SoyBuddy", "", f"  本机    {local_url}"]
-    for url in dict.fromkeys(lan_urls):
-        lines.append(f"  局域网  {url}")
-    if lan_urls:
-        lines.append("  仅向可信设备分享链接，局域网用户可使用生成额度和 Notion 读取权限。")
-    return "\n".join(lines)
+def show_lan(web, address, port, *, local_url=None):
+    tty = sys.stdout.isatty()
+    web.lan.origin = f"http://{address}" + (f":{port}" if port != 80 else "")
+
+    def update():
+        status = terminal_status(web.lan.code, web.presence.summary())
+        if tty:
+            print("\r\033[2A\033[2K" + status, end="\n\n", flush=True)
+        else:
+            print(status, flush=True)
+
+    web.presence.on_change = update
+    print(f"SoyBuddy\n\n本机：  {local_url or local_address(port)}\n局域网：{web.lan.origin}\n"
+          + terminal_status(web.lan.code, web.presence.summary()), end="\n\n", flush=True)
 
 
 async def main():
     parser = argparse.ArgumentParser(description="SoyBuddy Web")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument("--local-only", action="store_true", help="仅允许本机访问")
     args = parser.parse_args()
     if not 0 <= args.port <= 65535:
         parser.error("端口应在 0 到 65535 之间。")
@@ -861,9 +1152,9 @@ async def main():
         parser.error("默认工作目录不能为符号链接。")
     DEFAULT_WORKSPACE.mkdir(exist_ok=True)
     web = Web()
-    config = uvicorn.Config(web.app, host="0.0.0.0", port=args.port, proxy_headers=False,
+    config = uvicorn.Config(web.app, host="127.0.0.1", port=args.port, proxy_headers=False,
                             log_level="warning", access_log=False, timeout_graceful_shutdown=3,
-                            headers=[("Cache-Control", "no-store"), ("Referrer-Policy", "no-referrer"),
+                            headers=[("Referrer-Policy", "no-referrer"),
                                      ("X-Content-Type-Options", "nosniff")])
 
     class Server(uvicorn.Server):
@@ -872,9 +1163,14 @@ async def main():
             if not self.started:
                 return
             port = self.servers[0].sockets[0].getsockname()[1]
-            url = f"http://127.0.0.1:{port}/#{web.local_key}"
-            lan_urls = [f"http://{ip}:{port}/#{web.lan_key}" for ip in lan_addresses()]
-            print(startup_message(url, lan_urls))
+            url = f"{local_address(port)}/#{web.local_key}"
+            # 手动启动时提供首次登录链接。正常启动只显示可收藏的地址。
+            local_url = url if args.no_browser else local_address(port)
+            if address:
+                show_lan(web, address, port, local_url=local_url)
+            else:
+                note = "" if args.local_only else "\n未找到局域网地址，仅本机可用。"
+                print(f"SoyBuddy\n\n本机：  {local_url}{note}", flush=True)
             if not args.no_browser:
                 asyncio.create_task(asyncio.to_thread(webbrowser.open_new_tab, url))
 
@@ -887,8 +1183,22 @@ async def main():
             if web.jobs:
                 await asyncio.gather(*(j.task for j in web.jobs.values()), return_exceptions=True)
 
-    async with bot.client:
-        await Server(config).serve()
+    # 两个入口共用端口，只绑定回环和选中的局域网网卡。
+    address = "" if args.local_only else lan_address()
+    with ExitStack() as stack:
+        try:
+            local = stack.enter_context(socket.create_server(("127.0.0.1", args.port)))
+        except OSError as error:
+            parser.error(f"本机端口不可用，请用 --port 指定其他端口（{error}）。")
+        listeners = [local]
+        if address:
+            try:
+                listeners.append(stack.enter_context(socket.create_server((address, local.getsockname()[1]))))
+            except OSError as error:
+                print(f"局域网监听失败（{error}）。", file=sys.stderr)
+                address = ""
+        async with bot.client:
+            await Server(config).serve(sockets=listeners)
 
 
 if __name__ == "__main__":

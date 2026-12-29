@@ -1,57 +1,108 @@
 """按需连接 MCP 服务。"""
 
 import asyncio
+import json
 import logging
 import os
-import time
+import tempfile
 from contextlib import AsyncExitStack, asynccontextmanager
 
 from agents.mcp import MCPServerManager, MCPServerStreamableHttp, create_static_tool_filter
 
 if __package__:
-    from .notion_oauth import NOTION_URL, NotionStore, notion_auth
+    from .mcp_catalog import ALLOWED_TOOLS
+    from .provider_settings import VARIABLES
 else:
-    from notion_oauth import NOTION_URL, NotionStore, notion_auth
+    from mcp_catalog import ALLOWED_TOOLS
+    from provider_settings import VARIABLES
 
-# 白名单同时提供工具面板显示的功能名称。
-ALLOWED_TOOLS = {
-    "exa": {
-        "web_search_exa": "网页搜索",
-        "web_fetch_exa": "读取网页",
-    },
-    "notion": {
-        "notion-search": "搜索页面",
-        "notion-fetch": "读取页面",
-        "notion-create-pages": "新建页面",
-        "notion-update-page": "编辑页面",
-    },
+SERVICE_NAMES = {"exa": "Exa", "tavily": "Tavily", "anysearch": "AnySearch"}
+# 固定远程 MCP 地址，不接受前端传入的密钥接收地址。
+SEARCH_SERVICES = {
+    "exa": "https://mcp.exa.ai/mcp",
+    "tavily": "https://mcp.tavily.com/mcp/",
+    "anysearch": "https://api.anysearch.com/mcp",
 }
-SERVICE_NAMES = {"exa": "Exa", "notion": "Notion"}
+
+
+def needs_key(service):
+    return service in SEARCH_SERVICES and service not in ("exa", "anysearch") and not os.getenv(VARIABLES[service])
+
+
+class MCPSettings:
+    """仅保存搜索服务名。None 表示不联网，局域网跟随本机选择。"""
+
+    def __init__(self, path=None):
+        self.path = path
+        self.search = "exa"
+        if path is None:
+            return
+        try:
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(saved, dict) or saved.get("search", "") not in (*SEARCH_SERVICES, None, "baidu"):
+                raise ValueError()
+            service = saved["search"]
+            legacy = saved.get("tools", {})
+            if not isinstance(legacy, dict):
+                raise ValueError()
+            # 升级不能静默重新开放被明确禁用的工具。重新选定服务后才采用新版权限。
+            self.search = service if service in ALLOWED_TOOLS and all(
+                legacy.get(name, True) is True for name in ALLOWED_TOOLS[service]) else None
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError, RecursionError):
+            self.search = None
+            logging.warning("无法读取联网设置，已暂停联网。请在插件中重新选择服务。")
+
+    def enabled(self, service):
+        return service in SEARCH_SERVICES and self.search == service and not needs_key(service)
+
+    def tool_enabled(self, service, name):
+        return self.enabled(service) and name in ALLOWED_TOOLS[service]
+
+    def filter_groups(self, groups):
+        return {group: (service, names) for group, (service, names) in groups.items()
+                if not service or self.enabled(service)}
+
+    def select(self, service):
+        if service is not None and (not isinstance(service, str) or service not in SEARCH_SERVICES):
+            raise ValueError("请选择有效的联网服务。")
+        if needs_key(service):
+            raise ValueError(f"请先保存 {SERVICE_NAMES[service]} API Key。")
+        if self.path is not None:
+            self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(mode="w", dir=self.path.parent, delete_on_close=False,
+                                             encoding="utf-8") as out:
+                json.dump(dict(search=service), out)
+                out.close()
+                os.replace(out.name, self.path)
+        self.search = service
 
 
 def configuration_status(service):
     """查看配置时不连接服务，不返回密钥、令牌或异常内容。"""
-    if service == "exa":
-        return "configured" if os.getenv("EXA_API_KEY") else "optional"
-    if service == "notion":
-        try:
-            store = NotionStore.load()
-            if not store.tokens:
-                return "unauthorized"
-            if store.expires_at is not None and store.expires_at <= time.time():
-                return "refresh" if store.tokens.refresh_token else "expired"
-            return "authorized"
-        except Exception:
-            return "unknown"
+    if service in SEARCH_SERVICES:
+        if os.getenv(VARIABLES[service]):
+            return "configured"
+        return "unconfigured" if needs_key(service) else "optional"
+
     return "unknown"
 
 
 def server_config(service):
-    if service == "exa":
-        key = os.getenv("EXA_API_KEY")
-        return "https://mcp.exa.ai/mcp", {"x-api-key": key} if key else {}
-    if service == "notion":
-        return NOTION_URL, {}
+    if service in SEARCH_SERVICES:
+        key = os.getenv(VARIABLES[service])
+        if service == "exa":
+            tools = ",".join(ALLOWED_TOOLS[service])
+            return SEARCH_SERVICES[service] + "?tools=" + tools, {"x-api-key": key} if key else {}
+        if service == "anysearch":
+            headers = {"X-Anysearch-Client": "mcp/1.0.0"}
+            if key:
+                headers["Authorization"] = "Bearer " + key
+            return SEARCH_SERVICES[service], headers
+        if not key:
+            raise ValueError("请先配置搜索服务的 API Key。")
+        return SEARCH_SERVICES[service], {"Authorization": "Bearer " + key}
     raise ValueError("未知服务")
 
 
@@ -61,36 +112,23 @@ def tool_error(context, error):
 
 
 @asynccontextmanager
-async def open_mcp_servers(*, login_notion=False, only=None):
+async def open_mcp_servers(*, only):
     logging.getLogger("mcp.client.streamable_http").setLevel(logging.CRITICAL)
-    timeout = 660 if login_notion else 30
+    timeout = 30
     servers = []
     async with AsyncExitStack() as stack:
         for service, allowed in ALLOWED_TOOLS.items():
-            if only is not None and service != only:
+            if service != only:
                 continue
-            if login_notion and service != "notion":
+            if needs_key(service):
                 continue
             url, headers = server_config(service)
-            auth = None
-            if service == "notion":
-                try:
-                    auth = await stack.enter_async_context(notion_auth(login_notion))
-                except Exception as error:
-                    print(f"[MCP] Notion 授权初始化失败（{type(error).__name__}）。")
-                if auth is None:
-                    continue
-
             servers.append(MCPServerStreamableHttp(
                 name=SERVICE_NAMES[service],
-                params={"url": url, "headers": headers, "auth": auth, "timeout": 15},
+                params={"url": url, "headers": headers, "timeout": 15},
                 client_session_timeout_seconds=timeout,
                 cache_tools_list=True,
                 tool_filter=create_static_tool_filter(allowed_tool_names=list(allowed)),
-                require_approval={
-                    name: True for name in allowed
-                    if service == "notion" and name not in {"notion-search", "notion-fetch"}
-                },
                 failure_error_function=tool_error,
             ))
 
@@ -115,16 +153,19 @@ async def open_mcp_servers(*, login_notion=False, only=None):
 class MCPPool(AsyncExitStack):
     """同一轮对话复用连接。首次请求某个服务时才读取配置并连接。"""
 
-    def __init__(self):
+    def __init__(self, settings=None):
         super().__init__()
+        self.settings = settings or MCPSettings()
         self.servers = {}
         self.lock = asyncio.Lock()
 
     async def get(self, service):
         async with self.lock:
+            if not self.settings.enabled(service):
+                return None
             if service not in self.servers:
                 servers = await self.enter_async_context(open_mcp_servers(only=service))
                 if not servers:
                     return None
                 self.servers[service] = servers[0]
-            return self.servers[service]
+            return self.servers[service] if self.settings.enabled(service) else None

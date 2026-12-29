@@ -15,294 +15,100 @@ assert.ok(license.startsWith('MIT License'));
 const readme = readFileSync(join(__dirname, '..', 'README.md'), 'utf8');
 assert.ok(readme.includes('/releases/tag/' + version + '">' + version + '</a>'));
 
-async function checkCover(page) {
-  await page.evaluate(() => document.fonts.ready);
-  const {width, height} = page.viewportSize();
-  async function checkFrame(selector) {
-    const frame = page.locator(selector);
-    const img = frame.locator('img');
-    await img.evaluate(el => el.decode());
-    const image = await img.boundingBox();
-    const box = await frame.boundingBox();
-    assert.ok(image.width > 0 && image.x >= 0 && image.x + image.width <= width);
-    assert.ok(image.y >= 0 && image.y + image.height <= height, '首屏应完整显示主界面');
-    assert.ok(Math.abs(image.height - box.height) < 1, '预览框不应裁掉输入框');
-    assert.match(await img.evaluate(el => el.currentSrc), /\/shots\/home/);
-    return box;
-  }
-  const mobile = await checkFrame('.phone-home');
-  if (await page.locator('.device-switch').isVisible()) {
-    assert.ok(await page.locator('.desk').isHidden());
-    await page.getByRole('radio', {name: '电脑端'}).check();
-    await checkFrame('.desk');
-    assert.ok(await page.locator('.phone-home').isHidden());
-    await page.getByRole('radio', {name: '手机端'}).check();
-    await checkFrame('.phone-home');
-  } else {
-    const desktop = await checkFrame('.desk');
-    assert.ok(desktop.x + desktop.width < mobile.x, '电脑和手机主界面不应重叠');
-  }
-}
-
-async function checkPetColors(page, pet, label) {
-  const screenshot = await pet.screenshot();
-  const colors = await page.evaluate(async encoded => {
-    const image = new Image();
-    image.src = 'data:image/png;base64,' + encoded;
-    await image.decode();
-    const canvas = document.createElement('canvas');
-    canvas.width = image.width;
-    canvas.height = image.height;
-    const ctx = canvas.getContext('2d');
-    ctx.drawImage(image, 0, 0);
-    const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
-    let green = false, yellow = false;
-    for (let i = 0; i < pixels.length; i += 4) {
-      const [r, g, b] = pixels.slice(i, i + 3);
-      green ||= g > r * 1.1 && g > b * 1.3;
-      yellow ||= r > 170 && g > 120 && b < 170;
-    }
-    return {green, yellow};
-  }, screenshot.toString('base64'));
-  assert.ok(colors.green && colors.yellow, label + '应显示小豆芽原有的绿色和黄色');
-}
-
-async function checkPhone(browser, url) {
-  // iPhone 17 的竖屏、横屏可视区域，以及浏览器工具栏收起时的完整尺寸。
-  const page = await browser.newPage({isMobile:true, hasTouch:true, deviceScaleFactor:3,
-    viewport:{width:402,height:681}, reducedMotion:'reduce', locale:'zh-CN'});
-  await page.goto(url);
-  for (const [width, height] of [[402,681], [756,352], [402,874], [874,402]]) {
-    await page.setViewportSize({width, height});
-    await page.evaluate(() => window.scrollTo(0,0));
-    await checkCover(page);
-    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
-    await page.locator('.examples a[href="#movie"]').tap();
-    const video = await page.locator('video').boundingBox();
-    assert.ok(video.y >= 0 && video.y + video.height <= height);
-    for (const selector of ['.phone-home', '.film']) {
-      assert.ok(await page.locator(selector).evaluate(el => getComputedStyle(el).borderWidth === '0px' &&
-        getComputedStyle(el).outlineStyle === 'none'));
-    }
-  }
-  await page.close();
-}
-
-async function check(browser, url, width, height) {
-  const page = await browser.newPage({
-    viewport: {width, height}, locale: 'zh-CN', reducedMotion: 'reduce',
-    permissions: ['clipboard-read', 'clipboard-write'],
-  });
-  page.setDefaultTimeout(7000);
+async function check(browser, url) {
+  const page = await browser.newPage({viewport: {width: 1440, height: 900}, reducedMotion: 'reduce',
+    permissions: ['clipboard-read', 'clipboard-write']});
+  page.setDefaultTimeout(6000);
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   page.on('response', r => { if (r.status() >= 400) errors.push(r.url()); });
-  await page.goto(url);
+  await page.goto(url, {waitUntil: 'networkidle'});
   const find = selector => page.locator(selector);
-  async function copy(button, source) {
+  assert.ok((await find('.release').getAttribute('href')).endsWith('/releases/tag/' + version));
+  assert.ok((await find('.versions summary').textContent()).includes(version));
+  assert.ok((await find('.actions .plain').getAttribute('href')).endsWith('/' + version + '.zip'));
+  assert.doesNotMatch(await page.content(), /移动端|手机端|手机演示|id="phone"|field-guide|emergence|v0\.4\.2|<video/);
+  assert.ok(await page.evaluate(() => Array.from(document.querySelectorAll('a[href^="#"]')).every(
+    a => document.getElementById(a.hash.slice(1)))));
+  assert.deepEqual(await find('tbody tr').allTextContents(), ['甲组22020.0%44.00', '乙组20021.5%43.00', '丙组19222.0%42.24']);
+  for (const width of [320, 375, 390, 600, 680, 681, 768, 850, 851, 960, 1040, 1041, 1280, 1440, 1920]) {
+    await page.setViewportSize({width, height: 900});
+    const overflow = await page.evaluate(() => ['html', 'header', '.intro', 'h1', '.segmented',
+      '.shot', '.board', 'table', '#install', 'footer'].flatMap(q => [...document.querySelectorAll(q)]
+      .filter(item => item.scrollWidth > item.clientWidth + 1 || item.getBoundingClientRect().right > innerWidth + 1)
+      .map(() => q)));
+    assert.deepEqual(overflow, [], 'overflow at ' + width + 'px ' + overflow.join(', '));
+    assert.equal(await find('.shot').count(), 1);
+    assert.ok(await find('.shot').evaluate(el => el.clientWidth > el.clientHeight));
+  }
+  await page.setViewportSize({width: 1440, height: 900});
+  for (const view of ['home', 'network', 'tools', 'picture', 'pro']) {
+    const button = find('[data-view="' + view + '"]');
     await button.click();
-    await page.waitForFunction(expected => navigator.clipboard.readText().then(text => text === expected),
-      typeof source === 'string' ? source : await source.textContent());
+    assert.equal(await button.getAttribute('aria-pressed'), 'true');
+    assert.equal(await find('.gallery [aria-pressed=true]').count(), 1);
+    assert.ok(await find('.shot img').evaluate(async img => {
+      await img.decode();
+      return img.naturalWidth === 1860 && img.naturalHeight === 1200 && img.alt.length > 6;
+    }));
+    assert.equal(await find('.shot img').getAttribute('src'), 'shots/' + view + '-050.webp');
+    await find('.shot').click();
+    assert.ok(await find('dialog').isVisible());
+    assert.equal(await find('dialog img').getAttribute('alt'), await find('.shot img').getAttribute('alt'));
+    if (view === 'home') await page.keyboard.press('Escape');
+    else await find('dialog button').click();
+    assert.ok(await find('dialog').isHidden());
   }
-  assert.equal(await page.title(), 'SoyBuddy');
-  assert.equal(await find('meta[property="og:title"]').getAttribute('content'), 'SoyBuddy');
-  assert.equal(await find('h1').innerText(), 'SoyBuddy');
-  const root = await find('link[rel="canonical"]').getAttribute('href');
-  async function checkShareImage() {
-    const image = await find('meta[property="og:image"]').getAttribute('content');
-    assert.ok(image.startsWith(root));
-    const response = await page.request.get(new URL(image.slice(root.length), url).href);
-    assert.ok(response.ok(), '官网分享图片应存在');
-    assert.match(response.headers()['content-type'], /^image\//);
+  await find('nav [href="#trial"]').click();
+  const download = page.waitForEvent('download');
+  await find('#trial [download]').click();
+  const saved = await download;
+  assert.equal(saved.suggestedFilename(), '豆田试验.csv');
+  const data = readFileSync(await saved.path(), 'utf8').trim().split(/\r?\n/);
+  assert.equal(data.length, 7);
+  for (const year of [2025, 2026]) {
+    await find('[data-year="' + year + '"]').click();
+    const actual = await find('tbody tr').evaluateAll(rows => rows.map(row =>
+      Array.from(row.cells, cell => Number.parseFloat(cell.textContent) || cell.textContent)));
+    const expected = data.slice(1).map(line => line.split(',')).filter(row => +row[0] === year)
+      .map(([,group, amount, rate]) => [group, +amount, +rate, Number((amount * rate / 100).toFixed(2))]);
+    assert.deepEqual(actual, expected);
+    await find('#oil').fill(year === 2025 ? '21.6' : '22');
+    assert.match(await find('#result').innerText(), /追平/);
+    await find('#oil').press('ArrowRight');
+    assert.match(await find('#result').innerText(), /多 0\.20/);
+    await find('.reset').click();
+    assert.equal(await find('#oil').inputValue(), '21.5');
   }
-  await checkShareImage();
-  assert.equal(await find('.versions summary').textContent(), version);
-  assert.equal(await find('.versions [aria-current="page"]').textContent(), version + ' 当前版本');
-  assert.equal(await find('#head .brand img').evaluate(img => getComputedStyle(img).filter), 'none');
-  await checkPetColors(page, find('#skater canvas'), '滑板动画');
-  if (await find('footer .brand img').isVisible()) {
-    await checkPetColors(page, find('footer .brand img'), '页脚标志');
+  for (const [dir, group] of [['ascending', '丙组'], ['descending', '甲组'], ['none', '甲组']]) {
+    await find('[data-sort="3"]').click();
+    assert.equal(await find('th').last().getAttribute('aria-sort'), dir);
+    assert.equal(await find('tbody td').first().textContent(), group);
   }
-  await page.evaluate(() => window.scrollTo({top: 0, behavior: 'instant'}));
-  for (const colorScheme of ['dark', 'light']) {
-    await page.emulateMedia({colorScheme});
-    const colors = await page.evaluate(() => {
-      const root = getComputedStyle(document.documentElement);
-      const samples = [{color: root.color}, {color: root.accentColor}, {color: root.backgroundColor, background: true}];
-      for (const el of document.querySelectorAll('#head, .tagline, .examples, .kicker, .actions, .device-switch label, .leading, #research, .topics button, .answers p, footer')) {
-        const style = getComputedStyle(el);
-        samples.push({color: style.color}, {color: style.backgroundColor, background: true});
-      }
-      return samples;
-    });
-    colors.forEach(({color, background}) => {
-      const [r, g, b] = color.match(/\d+/g)?.map(Number) || [];
-      assert.ok(r != null && r === g && g === b, '官网应使用中性色 ' + color);
-      if (background && color !== 'rgba(0, 0, 0, 0)') {
-        assert.ok(r >= 225, '系统使用 ' + colorScheme + ' 模式时，官网仍应保持浅色背景');
-      }
-    });
+  for (const [key, pattern] of [['table', /2026\t乙组\t200\t21\.5%\t43\.00/],
+    ['install', /python bot02-web.py --local-only/], ['question', /@豆田试验\.csv/]]) {
+    await find('[data-copy="' + key + '"]').click();
+    await page.waitForFunction(() => document.body.innerText.includes('已复制'));
+    await page.waitForFunction(key =>
+      document.querySelector('[data-copy="' + key + '"]').innerText.includes('已复制'), key);
+    assert.match(await page.evaluate(() => navigator.clipboard.readText()), pattern);
   }
-  assert.equal(await find('#head a[href="#start"], #head details').count(), 0);
-  assert.equal(await find('.specs, .approval').count(), 0);
-  assert.match(await find('#tools').textContent(), /排队.*插队/);
-  const assets = await find('meta[property="og:image"], #preview img, video track, link[rel="stylesheet"], script[src]')
-    .evaluateAll(nodes => nodes.map(el => new URL(el.content || el.src || el.href, document.baseURI).searchParams.get('v')));
-  assert.ok(assets.every(value => value === version.slice(1)), '官网资源版本应与本地网页同步');
-  assert.match(await find('#tools').textContent(), /实况照片.*静态主图/);
-  assert.match(await find('#tools').textContent(), /试验数据/);
-  assert.equal(await find('#release, .release, a[href="#release"]').count(), 0);
-  assert.doesNotMatch(await find('body').textContent(), /产品更新|更新说明/);
-  const repo = find('a[href^="https://github.com/"]');
-  assert.equal(await repo.count(), 1);
-  assert.equal(await repo.getAttribute('href'), 'https://github.com/xiasheng32/Soybean-agent');
-  assert.ok(await repo.isVisible());
-  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
-  await checkCover(page);
-  assert.equal(await find('.meadow, .shot, [src*="orbit."], [src*="sprout."], [poster*="sprout."]').count(), 0);
-  async function checkProductPage() {
-    assert.equal(await find('#start, a[href="#start"], .guide, a[href*="codeload.github.com/"]').count(), 0);
-    assert.doesNotMatch(await find('body').textContent(), /快速开始|安装指南|git clone|pip install|DASHSCOPE_API_KEY/);
-    assert.deepEqual(await find('a[href^="#"]').evaluateAll(links =>
-      links.filter(a => !document.getElementById(a.hash.slice(1))).map(a => a.hash)), []);
-  }
-  await checkProductPage();
-  if (width <= 860) {
-    await find('.menu').click();
-    assert.ok(await find('#links').isVisible());
-  }
-  await find('nav a[href="#preview"]').click();
-  assert.equal(await find('#preview .scene').count(), 3);
-  assert.equal(await find('.devices img').count(), 2);
-  assert.ok(await find('#illustration .atlas img[src*="shots/desktop.webp"]').isVisible());
-  assert.equal(await find('.license').getAttribute('href'), 'LICENSE.txt');
-  for (const img of await find('#preview img:visible').all()) {
-    await img.scrollIntoViewIfNeeded();
-    await img.evaluate(img => img.decode());
-  }
-  for (const item of await find('[data-prompt]').all()) await copy(item, await item.getAttribute('data-prompt'));
-  const video = find('#movie video');
-  await video.scrollIntoViewIfNeeded();
-  await video.evaluate(v => {
-    const poster = new Image();
-    poster.src = v.poster;
-    return poster.decode();
-  });
-  const player = await video.boundingBox();
-  const film = await find('.film').boundingBox();
-  assert.ok(Math.abs(player.width * 9 / 16 - player.height) < 1);
-  assert.ok(player.x >= film.x && player.x + player.width <= film.x + film.width);
-  if (width <= 900) {
-    assert.ok(await find('.handset').isHidden());
-    assert.equal(player.width, (await find('#movie .spread').boundingBox()).width);
-  }
-  assert.equal(await video.evaluate(v => v.paused), true);
-  await find('.play-clip').click();
-  await page.waitForFunction(() => document.querySelector('video').currentTime > 0);
-  assert.ok(await video.evaluate(v => v.controls));
-  assert.ok(await find('.play-clip').isHidden());
-  assert.ok(await video.evaluate(v => v.videoWidth > 0 && v.duration >= 5 && v.duration < 6));
-  await video.evaluate(v => v.pause());
-  const sort = find('#trial thead button').last();
-  const firstGroup = find('#trial tbody th').first();
-  await sort.click();
-  assert.equal(await firstGroup.textContent(), '乙组');
-  await sort.click();
-  assert.equal(await firstGroup.textContent(), '丙组');
-  assert.match(await find('.result').textContent(), /少 0.05/);
-  await find('#oil-up').click();
-  assert.match(await find('.result').textContent(), /多 0.15/);
-  await find('#oil-down').click();
-  assert.equal(await find('#oil').inputValue(), '21.2');
-  await find('#oil').press('End');
-  assert.ok(await find('#oil-up').isDisabled());
-  assert.equal(await firstGroup.textContent(), '乙组');
-  await find('#season').selectOption({label:'2024 年'});
-  assert.equal(await find('#trial .leading td').last().textContent(), '48.00');
-  await find('#copy-table').click();
-  await page.waitForFunction(() => navigator.clipboard.readText().then(text =>
-    text.startsWith('2024 年') && text.split('\n')[1] === '乙组\t192\t25%\t48.00'));
-  await find('#copy-trial').click();
-  await page.waitForFunction(() => navigator.clipboard.readText().then(text => text.includes('2024 年') && text.includes('25%')));
-  await sort.click();
-  assert.equal(await firstGroup.textContent(), '甲组');
-  assert.equal(await find('#trial [aria-sort]').count(), 0);
-  if (width <= 860) await find('.menu').click();
-  await find('nav a[href="#research"]').click();
-  const topics = find('.topics button');
-  assert.deepEqual(await topics.allTextContents(), ['AI 估产', '高油育种', '盐碱地增产', '大豆北移']);
-  for (const topic of await topics.all()) {
-    await topic.click();
-    const answer = find('.answers article:visible');
-    assert.equal(await answer.count(), 1);
-    assert.equal(await answer.getAttribute('id'), await topic.getAttribute('aria-controls'));
-    assert.match(await answer.locator('a').getAttribute('href'), /^https:\/\//);
-    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
-  }
-  assert.equal(await find('#architecture, .chapters, .source-panels').count(), 0);
-  for (const item of await find('.details details').all()) {
-    const open = await item.evaluate(node => node.open);
-    await item.locator('summary').click();
-    assert.equal(await item.evaluate(node => node.open), !open);
-  }
+  await find('.questions summary').last().click();
+  assert.ok(await find('.questions details').last().evaluate(node => node.open));
   await find('.versions summary').click();
-  await page.keyboard.press('Escape');
-  assert.ok(await find('.versions .popover').isHidden());
-  for (const pageVersion of ['v0.2.2', 'v0.1.0']) {
-    await find('.versions summary').click();
-    await find('.versions a[href="' + pageVersion + '/"]').click();
-    await page.waitForURL('**/' + pageVersion + '/');
-    assert.ok((await page.title()).startsWith('SoyBuddy ' + pageVersion));
-    await checkShareImage();
-    await checkProductPage();
-    assert.equal(await find('a[href^="https://github.com/"]').count(), 1);
-    assert.equal(await find('.shot, .viewer, [src*="shots/"], [href*="shots/"]').count(), 0);
-    if (pageVersion === 'v0.2.2') {
-      assert.equal(await find('footer .versions a[href="../"]').textContent(), version + ' 返回新版官网');
-      const choices = await find('.choice').all();
-      assert.equal(choices.length, 5);
-      for (const [index, choice] of choices.entries()) {
-        await choice.click();
-        assert.equal(await choice.getAttribute('aria-pressed'), 'true');
-        assert.equal(await find('.story article:visible').count(), 1);
-        assert.ok(await find('.story article').nth(index).isVisible());
-      }
-      await copy(find('.story .copy-prompt'), find('.story article:visible h3'));
-      await find('.versions summary').click();
-    } else {
-      assert.equal(await find('.features article:visible').count(), 3);
-    }
-    await find('footer a[href="../"]').click();
-    await page.waitForURL(url);
+  assert.ok(await find('.popover').isVisible());
+  for (const path of ['v0.2.2/', 'v0.1.0/']) {
+    assert.ok(await find('.popover [href="' + path + '"]').isVisible());
+    assert.ok((await page.request.get(url + path)).ok());
   }
+  await page.keyboard.press('Escape');
+  assert.ok(await find('.popover').isHidden());
+  await find('.motion').click();
+  await find('#skater canvas').waitFor({state:'attached'});
+  assert.equal(await find('.motion').getAttribute('aria-label'), '暂停小豆芽动画');
+  await find('.motion').click();
+  assert.equal(await find('.motion').getAttribute('aria-label'), '播放小豆芽动画');
   assert.deepEqual(errors, []);
-  await page.close();
-}
-async function checkMotion(browser, url) {
-  const page = await browser.newPage({viewport:{width:1470,height:835}, reducedMotion:'no-preference'});
-  await page.goto(url);
-  await page.locator('.moving .atlas').waitFor({state:'attached'});
-  await checkCover(page);
-  await page.setViewportSize({width:1440,height:900});
-  await checkCover(page);
-  await page.locator('.examples a[href="#illustration"]').click();
-  await page.waitForFunction(() => {
-    const atlas = document.querySelector('.atlas').getBoundingClientRect();
-    return atlas.top >= document.querySelector('#head').offsetHeight && atlas.bottom <= innerHeight &&
-      document.querySelector('#illustration').style.getPropertyValue('--entry') === '1.000';
-  }, null, {timeout:5000});
-  await page.evaluate(() => document.querySelector('#movie').scrollIntoView({behavior:'instant',block:'center'}));
-  await page.waitForFunction(() => document.querySelector('video').currentTime > 0, null, {timeout:5000});
-  await page.evaluate(() => scrollTo({top:0,behavior:'instant'}));
-  await page.waitForFunction(() => document.querySelector('video').paused);
-  await page.setViewportSize({width:390,height:844});
-  await page.waitForFunction(() => !document.querySelector('#preview').classList.contains('moving'));
-  assert.equal(await page.locator('.atlas').evaluate(el => getComputedStyle(el).transform), 'none');
-  await page.reload();
-  await page.locator('.examples a[href="#movie"]').click();
-  await page.waitForFunction(() => document.querySelector('video').getBoundingClientRect().bottom <= innerHeight);
-  assert.ok(await page.locator('video').evaluate(v => v.paused && v.preload === 'none'));
-  assert.ok(await page.locator('.play-clip').isVisible());
   await page.close();
 }
 async function run() {
@@ -316,12 +122,8 @@ async function run() {
     const port = value.match(/port (\d+)/)[1];
     browser = await chromium.launch(process.env.CHROME_PATH ?
       {executablePath: process.env.CHROME_PATH} : {channel: 'chrome'});
-    await checkPhone(browser, 'http://127.0.0.1:' + port + '/');
-    await checkMotion(browser, 'http://127.0.0.1:' + port + '/');
-    for (const [width, height] of [[1440, 900], [390, 844], [320, 568]]) {
-      await check(browser, 'http://127.0.0.1:' + port + '/', width, height);
-      console.log('Website checks passed at ' + width + 'px');
-    }
+    await check(browser, 'http://127.0.0.1:' + port + '/');
+    console.log('Website checks passed for 15 widths, five desktop views, CSV, calculations, sorting, clipboard, controls and versions.');
   } finally {
     await browser?.close();
     server.kill();

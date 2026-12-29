@@ -22,12 +22,7 @@ MAX_TOTAL = 60_000
 
 def find_mentions(text: str) -> list[str]:
     """按出现顺序返回去重后的 @引用。"""
-    names = []
-    for quoted, bare in MENTION.findall(text):
-        name = quoted or bare
-        if name not in names:
-            names.append(name)
-    return names
+    return list(dict.fromkeys(match[1] or match[2] for match in MENTION.finditer(text)))
 
 
 def _looks_like_path(name: str) -> bool:
@@ -35,9 +30,10 @@ def _looks_like_path(name: str) -> bool:
     return "/" in name or "\\" in name or name.startswith("~") or "." in name
 
 
-def build_message(question: str, root: Path) -> tuple[dict, list[str], list[str]]:
+def build_message(question: str, root: Path, *, names: list[str] | None = None) -> tuple[dict, list[str], list[str]]:
     """返回用户消息、已附文件说明和警告。没有 @引用 时仍支持直接粘贴图片路径。"""
-    names = find_mentions(question)
+    if names is None:
+        names = find_mentions(question)
     if not names:
         return user_message(question, root), [], []
 
@@ -46,10 +42,11 @@ def build_message(question: str, root: Path) -> tuple[dict, list[str], list[str]
     attached: list[str] = []
     warnings: list[str] = []
     budget = MAX_TOTAL
-    for name in names:
+    for index, name in enumerate(names):
+        # 已达到附件上限时不继续为余下每个引用查找文件或发送事件。
         if len(attached) >= MAX_FILES:
-            warnings.append(f"最多附加 {MAX_FILES} 个文件，已忽略 @{name}。")
-            continue
+            warnings.append(f"最多附加 {MAX_FILES} 个文件，已忽略余下 {len(names) - index} 个引用。")
+            break
         try:
             target = local_path(root, name)
         except (OSError, ValueError, RuntimeError) as error:

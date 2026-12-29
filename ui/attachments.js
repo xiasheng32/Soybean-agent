@@ -36,6 +36,66 @@ export function messageImages(chat, images) {
   return row;
 }
 
+function pictureSource(link, label) {
+  const source = el('a', 'picture-source', label);
+  source.href = link;
+  source.target = '_blank';
+  source.rel = 'noopener noreferrer';
+  return source;
+}
+
+export function imageGallery(chat, {items, unavailable = []}, onLoad, webLinks) {
+  const fragment = document.createDocumentFragment();
+  let gallery;
+  for (const {id, caption, link} of items) {
+    if (!/^[a-f0-9]{32}$/.test(id)) continue;
+    // 旧会话也有 link。按连续的图片类型分组，混排时保留原顺序和本机图的比例。
+    const web = !!link?.startsWith('https://');
+    if (web) {
+      if (webLinks.size >= 4 || webLinks.has(link)) continue;
+      webLinks.add(link);
+    }
+    if (!gallery || gallery.classList.contains('web-pictures') !== web) {
+      gallery = el('div', 'image-gallery ' + (web ? 'web-pictures' : 'local-pictures'));
+      fragment.append(gallery);
+    }
+    const card = el('figure');
+    const picture = thumbnail('/images/' + chat + '/' + id, caption, true);
+    const image = picture.querySelector('img');
+    image.onload = onLoad;
+    image.onerror = () => {
+      if (web) {
+        const row = card.parentElement;
+        card.remove();
+        if (!row.childElementCount) row.replaceWith(el('div', 'picture-unavailable', '图片暂时无法显示。'));
+        return;
+      }
+      picture.disabled = true;
+      picture.textContent = '图片暂时无法显示';
+    };
+    const note = el('figcaption');
+    if (web) {
+      const summary = el('span', 'picture-caption', caption);
+      summary.title = caption;
+      const source = pictureSource(link, '图片来源');
+      source.textContent = source.hostname.replace(/^www\./, '') || '图片来源';
+      source.title = '图片来源 · ' + link;
+      note.append(summary, source);
+    } else {
+      note.textContent = caption;
+    }
+    card.append(picture, note);
+    gallery.append(card);
+  }
+  for (const {caption, link, reason} of unavailable) {
+    if (!link?.startsWith('https://')) continue;
+    const note = el('div', 'picture-unavailable', caption + ' · ' + reason + ' ');
+    note.append(pictureSource(link, '打开来源'));
+    fragment.append(note);
+  }
+  return fragment;
+}
+
 export function generatedMedia(chat, block, onLoad = null) {
   const video = block.file.endsWith('.mp4');
   const base = chat ? '/media/' + chat + '/' : '/library/';

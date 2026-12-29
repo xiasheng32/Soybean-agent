@@ -7,6 +7,7 @@ import re
 import signal
 import sys
 from contextlib import suppress
+from itertools import islice
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -231,11 +232,10 @@ async def _run(root: Path, argv: list[str], timeout: int, *, tail=False) -> tupl
 @function_tool(failure_error_function=_tool_error)
 async def grep(ctx: RunContextWrapper[Path], pattern: str, path: str = ".", glob: str = "*") -> str:
     """用扩展正则表达式搜索文本，返回文件名、行号和匹配行。glob 可指定 *.py 等。"""
-    files = []
-    for file in _files(ctx.context, path, glob):
-        if len(files) == 500:
-            return "候选文件超过 500 个，请缩小 path 或 glob 范围。"
-        files.append(str(file))
+    # 遍历大目录期间仍允许其他会话暂停、停止和读取流。
+    files = await asyncio.to_thread(lambda: list(islice(map(str, _files(ctx.context, path, glob)), 501)))
+    if len(files) > 500:
+        return "候选文件超过 500 个，请缩小 path 或 glob 范围。"
     if not files:
         return "未找到文件。"
     code, output = await _run(ctx.context, ["/usr/bin/grep", "-nIHE", "-e", pattern, "--", *files], 10)
@@ -246,11 +246,11 @@ async def grep(ctx: RunContextWrapper[Path], pattern: str, path: str = ".", glob
 
 @function_tool(needs_approval=True, failure_error_function=_tool_error)
 async def bash(ctx: RunContextWrapper[Path], command: str, timeout: int = 30) -> str:
-    """以当前账号运行非交互 Bash 命令，可使用绝对路径和网络。超时 1 到 60 秒。"""
-    if not 1 <= timeout <= 60:
+    """以当前账号运行非交互 Bash 命令，可使用绝对路径和网络。超时单位为秒，超过 60 秒按 60 秒执行。"""
+    if timeout < 1:
         return "超时必须在 1 到 60 秒之间。"
     argv = ["/bin/bash", "--noprofile", "--norc", "-c", command]
-    code, output = await _run(ctx.context, argv, timeout, tail=True)
+    code, output = await _run(ctx.context, argv, min(timeout, 60), tail=True)
     return f"退出码 {code}\n{output}"
 
 

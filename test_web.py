@@ -8,6 +8,8 @@ import struct
 import sys
 import tempfile
 import unittest
+from email import policy
+from email.parser import BytesParser
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -23,6 +25,8 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 try:
     web = importlib.import_module("bot02-web")
+    import mcp_servers
+    import image_tool
 finally:
     sys.path.pop(0)
 
@@ -47,44 +51,49 @@ def iphone_photo(fmt="MPO", *, live=True):
 class WebTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.dict(os.environ, TAVILY_API_KEY="", ANYSEARCH_API_KEY=""))
         self.enterContext(patch.object(web.skill_catalog, "ROOT", root / "shared-skills"))
         self.enterContext(patch.object(web.bot, "SETTINGS_FILE", root / "settings.json"))
         self.server = web.Web(root)
         self.local = await self.browser(True)
         self.lan = await self.browser(False)
         self.calls = []
+        self.authorization = []
         self.usage = []
         self.plans = []
         self.director_calls = []
         self.answers = []
+        self.transport = httpx.MockTransport(self.respond)
         model = await self.enterAsyncContext(web.bot.AsyncOpenAI(
-            api_key="test", max_retries=0,
-            http_client=httpx.AsyncClient(transport=httpx.MockTransport(self.respond)),
+            api_key="test", base_url="https://api.deepseek.com", max_retries=0,
+            http_client=httpx.AsyncClient(transport=self.transport),
         ))
         self.enterContext(patch.object(web.bot, "client", model))
 
-    async def browser(self, local):
-        host = "127.0.0.1" if local else "192.168.1.2"
-        client = httpx.AsyncClient(
-            base_url="http://127.0.0.1:8765",
-            transport=httpx.ASGITransport(app=self.server.app, client=(host, 3000)),
-            headers={"X-Soybean": self.server.local_key if local else self.server.lan_key},
-        )
-        return await self.enterAsyncContext(client)
+    async def browser(self, local, *, login=True):
+        self.server.lan.origin = "http://192.168.10.15:8765"
+        # 访客从同一局域网连接，本机管理页面走回环接口。
+        client = await self.enterAsyncContext(httpx.AsyncClient(
+            base_url="http://127.0.0.1:8765" if local else self.server.lan.origin,
+            transport=httpx.ASGITransport(app=self.server.app, client=("127.0.0.1" if local else "192.168.10.16", 3000)),
+            headers={"X-Soybean": self.server.local_key} if local else {"Origin": self.server.lan.origin},
+        ))
+        if not local and login:
+            (await client.post("/api/verify", json={"code": self.server.lan.code})).raise_for_status()
+        return client
 
     async def respond(self, request):
-        self.assertEqual(request.url.path, "/v1/responses")
+        self.assertEqual(str(request.url), "https://api.deepseek.com/responses")
+        self.authorization.append(request.headers.get("authorization"))
         body = json.loads(request.content)
         self.assertIs(body["store"], False)
         self.assertNotIn("messages", body)
         director = body.get("text", {}).get("format") == {"type": "json_object"}
         if director:
             self.director_calls.append(body)
-            answer = json.dumps(self.plans.pop(0) if self.plans else {"as_is": True})
+            answer = json.dumps(self.plans.pop(0) if self.plans else {"as_is": True, "ratio": "1:1"})
         else:
             self.calls.append(body)
-            if getattr(self, "reject_compaction", False) and "context_management" in body:
-                return httpx.Response(400, json={"error": {"message": "Unsupported parameter: context_management"}})
             answer = self.answers.pop(0)
         n = len(self.calls)
         if isinstance(answer, tuple):
@@ -95,9 +104,6 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
             item = dict(type="message", role="assistant", status="completed", id=f"msg_{n}",
                         content=[dict(type="output_text", text=answer, annotations=[])])
         output = [item]
-        if getattr(self, "native_compaction", False):
-            output.insert(0, dict(type="compaction", id="cmp_example", encrypted_content="opaque-state"))
-            self.native_compaction = False
         prompt, completion = self.usage.pop(0) if self.usage else (0, 0)
         response = dict(id=f"resp_{n}", object="response", created_at=1, model=body["model"], status="completed",
                         output=output, parallel_tool_calls=False, tool_choice="auto", tools=[],
@@ -123,7 +129,7 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
         (await client.post("/api/index", json={})).raise_for_status()
         return (await client.post("/api/new", json={})).json()["id"]
 
-    async def chat(self, client, chat, prompt, *, model="deepseek-v4.1-flash-1214", effort="high", **kwargs):
+    async def chat(self, client, chat, prompt, *, model="deepseek-flash", effort="high", **kwargs):
         response = await client.post("/chat", json=dict(
             chat=chat, prompt=prompt, model=model, effort=effort, **kwargs))
         response.raise_for_status()
@@ -159,7 +165,7 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
         self.answers = ["保留这条回答", "待清空的回答", "全新上下文"]
         await self.chat(self.local, other, "其他对话")
         chat = await self.new(self.local)
-        image = (web.ROOT / "docs/assets/soybean.png").read_bytes()
+        image = (web.ROOT / "tests/fixtures/pattern-0.png").read_bytes()
         events = await self.chat(self.local, chat, "先前的问题", images=[
             dict(name="soy.png", data=base64.b64encode(image).decode())])
         image_id = events[0]["user"]["blocks"][1]["id"]
@@ -198,39 +204,29 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([item["id"] for item in index["chats"]], [remote])
         self.assertEqual((await self.lan.post("/api/open", json={"chat": chat})).status_code, 404)
         self.assertEqual((await self.lan.post("/chat", json=dict(
-            chat=remote, model="deepseek-v4.1-flash-1214", effort="high", mode="full", prompt="test"))).status_code, 403)
+            chat=remote, model="deepseek-flash", effort="high", mode="full", prompt="test"))).status_code, 403)
         self.answers = ["收到"]
         with patch.object(web, "build_message", side_effect=AssertionError):
             result = await self.chat(self.lan, remote, "@settings.json", web=False)
         self.assertEqual(result[-1]["type"], "done")
         groups = self.calls[0]["tools"][0]["parameters"]["properties"]["group"]["enum"]
-        self.assertEqual(set(groups), web.LAN_GROUPS - {"Exa网页搜索与读取"})
+        self.assertEqual(set(groups), web.REMOTE_GROUPS - {"Exa网页搜索与读取", "Tavily网页搜索与提取", "AnySearch网页搜索与提取"})
         self.assertEqual(self.calls[0]["input"][-1]["content"], "@settings.json")
 
-    async def test_lan_notion_only_loads_search_and_fetch(self):
+    async def test_lan_cannot_load_notion(self):
         chat = await self.new(self.lan)
-        server = MCPServerStreamableHttp(params={"url": "https://example.invalid"})
-        server.list_tools = AsyncMock(return_value=[
-            Tool(name=name, inputSchema={"type": "object", "properties": {}})
-            for name in web.ALLOWED_TOOLS["notion"]
-        ])
-        server.call_tool = AsyncMock(return_value=CallToolResult(content=[TextContent(type="text", text="试验记录")]))
-        self.answers = [
-            ("load_tools", {"group": "Notion新建与编辑"}),
-            ("load_tools", {"group": "Notion搜索与读取"}),
-            ("notion-search", {}), ("notion-fetch", {}), "已读取。",
-        ]
-        with patch.object(web.MCPPool, "get", AsyncMock(return_value=server)) as connect:
+        self.assertNotIn("notion", web.ALLOWED_TOOLS)
+        self.answers = [("load_tools", {"group": group}) for group in
+                        ("Notion新建与编辑", "Notion搜索与读取", "Notion评论与历史")] + ["无权访问。"]
+        with patch.object(web.MCPPool, "get", AsyncMock()) as connect:
             events = await self.chat(self.lan, chat, "请搜索并读取 Notion 试验记录")
         self.assertEqual(events[-1]["type"], "done", events)
-        connect.assert_awaited_once_with("notion")
-        self.assertIn("未知工具分类", str(self.calls[1]["input"][-1]["output"]))
-        for call in self.calls[2:]:
-            self.assertEqual({t["name"] for t in call["tools"]},
-                             {"load_tools", "ask_clarification", "notion-search", "notion-fetch"})
-        self.assertEqual(server.call_tool.await_count, 2)
+        connect.assert_not_awaited()
+        for call in self.calls[1:]:
+            self.assertIn("未知工具分类", str(call["input"][-1]["output"]))
+            self.assertNotIn("Notion", str(call["tools"]))
 
-    async def test_homepage_greeting_is_fixed(self):
+    async def test_homepage_greeting_has_anonymous_fallback(self):
         with patch.dict(os.environ, {"SOY_GREETING_NAME": "小林"}):
             for client in (self.local, self.lan):
                 self.assertIn("今天想聊点什么？", (await client.get("/")).text)
@@ -238,8 +234,8 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_access_and_static_files(self):
         for path in ("/", "/web.js", "/pet.js", "/assets/soybean.png", "/assets/palette.css", "/chat.css", "/markdown-it.js",
-                     "/citations.js", "/clarification.js", "/activity.js", "/toolbox.js", "/completions.js",
-                     "/library.js"):
+                     "/citations.js", "/clarification.js", "/activity.js", "/tasks.js", "/toolbox.js", "/settings.js", "/completions.js",
+                     "/library.js", "/home.js", "/solar.js"):
             self.assertEqual((await self.local.get(path)).status_code, 200)
         for path in ("/agent_runtime.py", "/settings.json", "/chat_store.py", "/starters.js", "/model-viewer.min.js", "/scene.min.js"):
             self.assertEqual((await self.local.get(path)).status_code, 404)
@@ -247,6 +243,22 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
                         {"x-soybean": self.server.local_key, "x-forwarded-for": "127.0.0.1"}):
             self.assertEqual((await self.lan.post("/api/quit", headers=headers, json={})).status_code, 403)
         self.assertFalse(self.server.closing.is_set())
+
+    async def test_only_static_assets_revalidate_by_encoding(self):
+        first = (await self.local.get("/web.js", headers={"accept-encoding": "gzip"})).raise_for_status()
+        tag = first.headers["etag"]
+        self.assertEqual(first.headers["content-encoding"], "gzip")
+        self.assertEqual(first.headers["vary"], "Accept-Encoding")
+        self.assertEqual(first.headers["cache-control"], "no-cache")
+        again = await self.local.get("/web.js", headers={"accept-encoding": "gzip", "if-none-match": tag})
+        self.assertEqual((again.status_code, again.content), (304, b""))
+        plain = await self.local.get("/web.js", headers={"accept-encoding": "identity", "if-none-match": tag})
+        self.assertNotEqual(plain.headers["etag"], tag)
+        self.assertEqual(plain.content, first.content)
+        self.assertNotIn("etag", (await self.local.post("/api/index", json={})).headers)
+        art = (await self.local.get("/assets/field-050.webp")).raise_for_status()
+        self.assertEqual(art.headers["content-type"], "image/webp")
+        self.assertNotIn("content-encoding", art.headers)
 
     async def test_local_and_lan_share_web_fonts(self):
         for name in ("JetBrainsMono", "NotoSansSC", "NotoSansSC-Latin"):
@@ -288,43 +300,176 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
             await self.chat(self.local, chat, '分析 @"田间 数据/记录 1.txt"')
             self.assertIn("试验田观测数据", self.calls[0]["input"][-1]["content"])
 
+    async def test_next_message_is_scoped_read_only_and_text_only(self):
+        chat = await self.new(self.lan)
+        await self.new(self.local)
+        store = self.server.browsers[self.lan.cookies["soy02"]]
+        for decision in ("deny", "allow"):
+            _, _, reply, _ = store.begin(chat, decision + "问题", [dict(name="附件", mime="image/png", data=b"secret")])
+            store.set_scope(chat, reply["id"], decision)
+            store.checkpoint(chat, reply["id"], [dict(type="text", text=decision + "回答" + "甲" * 900 + "结尾"),
+                                                dict(type="tool", label="工具日志")], "done")
+        before = store.open(chat, select=False)
+        data = dict(chat=chat, message=reply["id"])
+        self.assertEqual((await self.local.post("/api/predict", json=data)).status_code, 404)
+        for bad in (dict(draft="未发送的草稿"), dict(images=[]), dict(message=None)):
+            self.assertEqual((await self.lan.post("/api/predict", json=data | bad)).status_code, 400)
+        self.assertEqual(self.director_calls, [])
+        suggestion = "请把刚才的过程整理成一份检查清单。"
+        self.plans = [dict(message=suggestion)]
+        result = await self.lan.post("/api/predict", json=data)
+        self.assertEqual(result.json(), dict(message=suggestion))
+        call, = self.director_calls
+        self.assertNotIn("tools", call)
+        self.assertEqual(json.loads(call["input"]), [dict(role="user", content="allow问题"),
+                         dict(role="assistant", content="allow回答" + "甲" * 393 + "…" + "甲" * 398 + "结尾")])
+        self.assertEqual(store.open(chat, select=False), before)
+        self.assertFalse(self.calls or self.server.jobs)
+
+    async def test_image_prompt_preview_uses_only_draft_and_reference_images(self):
+        await self.lan.post("/api/index", json={})
+        original = "生成一张黄豆幼苗的盆栽"
+        improved = "画一张窗边的黄豆幼苗盆栽，陶盆放在木桌上。\n保留图1中两片初生叶的形态。"
+        image = (web.ROOT / "tests/fixtures/pattern-0.png").read_bytes()
+        upload = dict(name="private.png", data=base64.b64encode(image).decode())
+        self.plans = [dict(prompt=improved)]
+        with patch("media_tools._generate") as generate:
+            result = await self.lan.post("/api/image-prompt", json=dict(
+                prompt=original, images=[upload], preset=dict(image="1K", ratio="3:4")))
+            self.assertEqual(result.json(), dict(prompt=improved))
+            self.assertEqual(result.headers["cache-control"], "no-store")
+            generate.assert_not_called()
+        call, = self.director_calls
+        self.assertEqual(call["model"], web.bot.DEFAULT_MODEL)
+        self.assertIn("完整用户请求", call["instructions"])
+        self.assertNotIn("tools", call)
+        self.assertNotIn("private.png", str(call))
+        text, picture = call["input"][0]["content"]
+        data = json.loads(text["text"])
+        self.assertEqual(data["brief"], original)
+        self.assertEqual(data["parameters"], dict(resolution="1K", ratio="3:4"))
+        self.assertEqual(picture["image_url"], "data:image/png;base64," + upload["data"])
+        self.assertFalse(self.calls or self.server.jobs)
+        self.assertEqual(self.server.browsers[self.lan.cookies["soy02"]].index()["chats"], [])
+
+    async def test_image_prompt_preview_preserves_local_mentions_without_exposing_paths(self):
+        for client in (self.local, self.lan):
+            await client.post("/api/index", json={})
+        root = self.server.data
+        file = root / "参考 样图.png"
+        Image.new("RGB", (32, 24), "blue").save(file, "PNG")
+        upload = base64.b64encode((web.ROOT / "tests/fixtures/pattern-0.png").read_bytes()).decode()
+        improved = "把图1的背景换成图2的蓝色，保留主体轮廓。"
+        self.plans = [dict(prompt=improved)]
+        data = dict(prompt='把图1的背景换成 @"参考 样图.png" 的蓝色', images=[dict(data=upload)])
+        with patch.object(web, "DEFAULT_WORKSPACE", root):
+            for client, prompt in ((self.lan, data["prompt"]), (self.local, "画一张 @missing.png 的插画"),
+                                   (self.local, "画一张 @notes.txt 的插画")):
+                result = await client.post("/api/image-prompt", json=dict(prompt=prompt))
+                self.assertEqual(result.json(), dict(prompt=""))
+            self.assertFalse(self.director_calls)
+            result = await self.local.post("/api/image-prompt", json=data)
+        self.assertEqual(result.json()["prompt"], '@"参考 样图.png"\n' + improved)
+        call, = self.director_calls
+        self.assertNotIn(file.name, str(call))
+        text, first, second = call["input"][0]["content"]
+        self.assertIn("换成 图2 的蓝色", json.loads(text["text"])["brief"])
+        self.assertEqual(first["image_url"], "data:image/png;base64," + upload)
+        self.assertEqual(second["image_url"], web.image_url(file))
+
+    async def test_image_prompt_preview_skips_invalid_or_unsafe_results(self):
+        await self.local.post("/api/index", json={})
+        original = "画一张豆田海报"
+        endpoint = "/api/image-prompt"
+        for data in (dict(prompt=original, images=[dict(id="0"*32)]), dict(prompt=original, images=[dict(data="!!")]),
+                     dict(prompt=original, chat="irrelevant"), dict(prompt="")):
+            self.assertEqual((await self.local.post(endpoint, json=data)).status_code, 400)
+        self.assertFalse(self.director_calls)
+        for invalid in (original, "/quit", "$notes", "画一张 @private.png", [], None, "甲"*4001):
+            self.plans = [dict(prompt=invalid)]
+            result = await self.local.post(endpoint, json=dict(prompt=original))
+            self.assertEqual(result.json(), dict(prompt=""))
+            self.assertEqual(json.loads(self.director_calls[-1]["input"])["brief"], original)
+        with patch.object(web.bot.client, "api_key", web.bot.MISSING_KEY), patch.object(web.MediaDirector, "suggest") as mock:
+            result = await self.local.post(endpoint, json=dict(prompt=original))
+            self.assertEqual(result.json(), dict(prompt=""))
+            mock.assert_not_called()
+
+    async def test_prediction_requires_latest_success_and_valid_message(self):
+        chat = await self.new(self.local)
+        store = self.server.stores["local"]
+        for status in ("done", "stopped", "error", "streaming"):
+            _, _, reply, _ = store.begin(chat, "绘制水彩插画")
+            store.set_scope(chat, reply["id"], "allow")
+            data = dict(chat=chat, message=reply["id"])
+            if status != "streaming":
+                store.checkpoint(chat, reply["id"], [dict(type="media", file="a" * 32 + ".png",
+                                 subject="豆田", model="Ming-Image-0.2-Design")], status)
+            if status == "done":
+                previous = data
+                for invalid in (None, [], "甲" * 101, "绘制水彩插画", "读 @file.txt", "/quit", "内容\n更多内容"):
+                    self.plans = [dict(message=invalid)]
+                    result = await self.local.post("/api/predict", json=data)
+                    self.assertEqual(result.json(), dict(message=""))
+                self.assertIn("图片优化", self.director_calls[-1]["instructions"])
+                self.assertIn("豆田", self.director_calls[-1]["input"])
+                self.director_calls.clear()
+            else:
+                for item in (data, previous):
+                    result = await self.local.post("/api/predict", json=item)
+                    self.assertEqual(result.json(), dict(message=""))
+                self.assertFalse(self.director_calls)
+
     async def test_tool_catalog_is_scoped_and_does_not_connect(self):
-        with patch.object(web.MCPPool, "get", side_effect=AssertionError), \
-                patch("mcp_servers.NotionStore.load") as load:
+        with patch.object(web.MCPPool, "get", side_effect=AssertionError):
             local = (await self.local.post("/api/index", json={})).json()
             lan = (await self.lan.post("/api/index", json={})).json()
             self.assertEqual(local["modes"], {"qa": "问答模式", "full": "完全控制"})
             self.assertEqual(lan["modes"], {"qa": "问答模式"})
-            self.assertEqual(set(local["mcp"]), {"exa", "notion"})
-            self.assertEqual(set(lan["mcp"]), {"exa", "notion"})
-            self.assertEqual(set(lan["mcp"]["notion"]["tools"]), {"notion-search", "notion-fetch"})
+            self.assertEqual(list(local["mcp"]), ["exa", "tavily", "anysearch"])
+            self.assertEqual(list(lan["mcp"]), ["exa", "tavily", "anysearch"])
+            self.assertNotIn("notion", str(lan["mcp"]))
+            for service in local["mcp"].values():
+                self.assertEqual(list(service["tools"].values()), ["网页搜索", "读取网页"])
             self.assertEqual(sum(len(service["tools"]) for service in local["mcp"].values()), 6)
-            self.assertEqual(len({t for names in local["tools"]["full"].values() for t in names}), 17)
-            self.assertEqual(local["custom_tools"], ["generate_image", "generate_video", "convert_live_photo"])
+            self.assertEqual(len({t for names in local["tools"]["full"].values() for t in names}), 18)
+            self.assertNotIn("online", local)
+            self.assertEqual(local["tools"]["qa"]["图片展示"], ["show_images"])
+            self.assertEqual(local["custom_tools"], ["generate_image", "show_images", "show_table", "convert_live_photo",
+                                                      "todo"])
             self.assertEqual(lan["custom_tools"], local["custom_tools"])
             lan_tools = {name for group in lan["tools"]["qa"].values() for name in group}
-            self.assertEqual(lan_tools, set(lan["custom_tools"]) | {"show_table"} |
+            self.assertEqual(lan_tools, set(lan["custom_tools"]) |
                              {name for service in lan["mcp"].values() for name in service["tools"]})
             for config in (local, lan):
+                self.assertEqual(set(config["media"]), {"defaults", "image", "imageName", "ratios"})
+                self.assertEqual(config["media"]["defaults"], {"image": "2K", "ratio": "auto"})
                 for groups in config["tools"].values():
+                    self.assertEqual(groups["图片生成"], ["generate_image"])
+                    self.assertNotIn("文生图", groups)
+                    self.assertNotIn("文生视频", groups)
                     names = {name for group in groups.values() for name in group}
                     self.assertFalse({"get_weather", "calculate", "get_current_time"} & names)
                     self.assertNotIn("generate_3d", names)
+                    self.assertNotIn("generate_video", names)
                     self.assertIn("show_table", names)
                     self.assertFalse(any(name.startswith("maps_") for name in names))
             self.assertNotIn("bash", str(lan["tools"]))
             with patch.dict(os.environ, {"AMAP_MAPS_API_KEY": "fake-private-key", "EXA_API_KEY": ""}):
-                load.assert_not_called()
-                load.return_value = SimpleNamespace(tokens=None)
                 remote = await self.lan.post("/api/mcp", json={})
-                self.assertEqual(remote.json(), {"exa": "optional", "notion": "unauthorized"})
+                enabled = {"exa": True, "tavily": False, "anysearch": False}
+                self.assertNotIn("notion", remote.text)
+                self.assertEqual(remote.json()["enabled"], {k: enabled[k] for k in web.SEARCH_SERVICES})
+                self.assertNotIn("tools", remote.json())
+                self.assertEqual(remote.json()["exa"], "optional")
                 status = await self.local.post("/api/mcp", json={})
-                self.assertEqual(status.json(), dict(remote.json(), online="局域网在线  1 人"))
+                self.assertNotIn("online", status.json())
+                self.assertEqual(status.json()["enabled"], enabled)
+                self.assertNotIn("notion", status.text)
                 self.assertNotIn("fake-private-key", status.text)
-            load.side_effect = RuntimeError("secret error")
             with patch.dict(os.environ, {"EXA_API_KEY": "secret"}):
                 status = await self.local.post("/api/mcp", json={})
-                self.assertEqual(status.json(), {"exa": "configured", "notion": "unknown", "online": "局域网在线  1 人"})
+                self.assertEqual(status.json(), {"exa": "configured", "tavily": "unconfigured", "anysearch": "optional", "enabled": enabled})
                 self.assertNotIn("secret", status.text)
             self.server.jobs["test"] = SimpleNamespace(db=self.server.stores["local"],
                                                        pool=SimpleNamespace(servers={"exa": object()}))
@@ -333,19 +478,22 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
             self.server.jobs.clear()
 
     async def test_removed_model_falls_back_and_cannot_be_requested(self):
-        old, qwen, deepseek = "qwen4-max", "qwen4-35b-a3b", "deepseek-v4.1-flash-1214"
-        settings = {"model": qwen, "reasoning_effort": {qwen: "xhigh", deepseek: "default"}}
-        with patch.object(web.bot, "_read_settings", return_value=settings), \
-                patch("sys.stderr"):
+        flash, pro = "deepseek-flash", "deepseek-v4-pro"
+        settings = {"model": "qwen4-35b-a3b", "reasoning_effort": {flash: "max", pro: "low"}}
+        with patch.object(web.bot, "_read_settings", return_value=settings):
             index = (await self.local.post("/api/index", json={})).json()
+        levels = ["off", "low", "high", "max"]
         self.assertEqual(index["models"], [
-            dict(id=deepseek, label="DeepSeek-V4.1-Flash", efforts=["off", "low", "high", "max"], effort="high"),
+            dict(id=flash, label="DeepSeek-V4.1-Flash-1214", efforts=levels, effort="max",
+                 context_window=1_048_576, vision=True),
+            dict(id=pro, label="DeepSeek-V4-Pro-0813", efforts=levels, effort="low",
+                 context_window=1_048_576, vision=False),
         ])
-        self.assertEqual(list(index["efforts"]), [deepseek])
-        self.assertEqual(index["model"], deepseek)
+        self.assertEqual(list(index["efforts"]), [flash, pro])
+        self.assertEqual(index["model"], flash)
         chat = (await self.local.post("/api/new", json={})).json()["id"]
-        for model, effort in ((old, "high"), ("kimi-k3.1-pro", "high"), (qwen, "default"),
-                              (qwen, "high"), (deepseek, "xhigh"), (deepseek, "default")):
+        for model, effort in (("qwen4-35b-a3b", "high"), ("kimi-k3.1-pro", "high"), (pro, "default"),
+                              ("deepseek-v4.1-flash-1214", "high"), (flash, "xhigh")):
             response = await self.local.post("/chat", json=dict(
                 chat=chat, prompt="你好", model=model, effort=effort))
             self.assertEqual(response.status_code, 400)
@@ -365,24 +513,450 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
         chat = await self.new(self.local)
         with patch.object(web.bot.client, "api_key", web.bot.MISSING_KEY):
             result = await self.local.post("/chat", json=dict(
-                chat=chat, prompt="你好", model="deepseek-v4.1-flash-1214", effort="high"))
+                chat=chat, prompt="你好", model="deepseek-flash", effort="high"))
         self.assertEqual(result.status_code, 400)
         self.assertEqual(result.json()["error"], web.bot.KEY_HINT)
         self.assertEqual(self.calls, [])
         for path in ("/.env", "/.git/config", "/docs/index.html"):
             self.assertEqual((await self.local.get(path)).status_code, 404)
 
-    async def test_notion_login_is_local_only(self):
-        await self.new(self.local)
+    async def test_basic_questions_are_short_and_permission_aware(self):
+        async def answer(client, prompt, **options):
+            events = await self.chat(client, await self.new(client), prompt, **options)
+            self.assertEqual(events[-1]["type"], "done")
+            return "".join(e["text"] for e in events if e["type"] == "text")
+
+        with patch.object(web.bot.client, "api_key", web.bot.MISSING_KEY), patch.dict(os.environ, ANT_LING_API_KEY=""):
+            self.assertEqual(await answer(self.lan, "你是谁？"), "我是 SoyBuddy（豆伴），你的 AI 助手。")
+            self.assertIn(web.bot.MODEL_LABELS[web.bot.DEFAULT_MODEL], await answer(self.lan, "请问，你是什么模型？"))
+            self.assertIn(web.IMAGE, await answer(self.local, "你用什么模型生图"))
+            remote = await answer(self.lan, "你有哪些工具")
+            self.assertIn("Exa", remote)
+            self.assertNotRegex(remote, "文件|执行命令|图片生成|Notion")
+            local = await answer(self.local, "你能做什么", mode="full", web=False)
+            self.assertIn("执行命令", local)
+            self.assertNotRegex(local, "Exa|Notion")
+        self.assertFalse(self.calls)
+        self.answers = ["这是复合问题。"]
+        await answer(self.local, "你是谁？再介绍一下你使用的模型。")
+        self.assertIn(web.bot.MODEL_LABELS[web.bot.DEFAULT_MODEL], self.calls[-1]["instructions"])
+
+    async def test_key_settings_update_existing_client_and_private_env(self):
+        chat = await self.new(self.local)
         await self.new(self.lan)
-        with patch.object(web, "open_mcp_servers") as connect:
-            self.assertEqual((await self.lan.post("/api/notion-login", json={})).status_code, 403)
-            connect.assert_not_called()
-            connect.return_value.__aenter__.return_value = [object()]
-            self.assertEqual((await self.local.post("/api/notion-login", json={})).json(), {"ok": True})
-            connect.assert_called_once_with(login_notion=True, only="notion")
-            connect.return_value.__aenter__.return_value = []
-            self.assertEqual((await self.local.post("/api/notion-login", json={})).status_code, 502)
+        self.answers = ["旧", "新", "禁用"]
+        await self.chat(self.local, chat, "测试")
+        self.assertNotIn("Tavily网页搜索与提取", str(self.calls[-1]["tools"]))
+        env = self.server.env_path
+        self.assertEqual(env, self.server.data / ".env")
+        env.write_text("# 保留注释\nOTHER=100\nEXA_API_KEY=old")
+        for path in ("providers", "save-key", "import-skill"):
+            resp = await self.lan.post("/api/" + path, json={"service": "deepseek", "key": "sk-test-secret"})
+            self.assertEqual(resp.status_code, 403)
+        for service, value in [("unknown", "arg-secret"), ("qwen", "sk-ws-old-secret"), ("deepseek", "arg-secret\nNAME=value"),
+                               ("deepseek", "sk-sp-unsupported"), ("deepseek", "sk-studio-test"), ("tavily", "wrong-prefix"), ("ling", None), ("exa", "")]:
+            resp = await self.local.post("/api/save-key", json={"service": service, "key": value})
+            self.assertEqual(resp.status_code, 400)
+            self.assertNotIn("arg-secret", resp.text)
+        self.assertEqual(env.read_text(), "# 保留注释\nOTHER=100\nEXA_API_KEY=old")
+        for service, variable in web.provider_settings.VARIABLES.items():
+            key = {"deepseek": "sk-", "ling": "sk-studio-", "tavily": "tvly-"}.get(service, "") + "test-secret-" + service
+            resp = await self.local.post("/api/save-key", json={"service": service, "key": key})
+            self.assertEqual(resp.json(), {"ok": True})
+            self.assertEqual(os.environ[variable], key)
+            self.assertIn(variable + "=" + key, env.read_text())
+        self.assertEqual(env.stat().st_mode & 0o777, 0o600)
+        self.assertIn("# 保留注释\nOTHER=100\n", env.read_text())
+        self.assertNotIn("=old", env.read_text())
+        self.assertEqual(mcp_servers.server_config("exa")[1], {"x-api-key": "test-secret-exa"})
+        self.assertEqual(mcp_servers.server_config("tavily"),
+                         ("https://mcp.tavily.com/mcp/", {"Authorization": "Bearer tvly-test-secret-tavily"}))
+        self.assertEqual((await self.local.post("/api/providers", json={})).json(), {"deepseek": True, "ling": True})
+        for client in self.local, self.lan:
+            index = await client.post("/api/index", json={})
+            self.assertEqual(index.json()["settings"], client is self.local)
+            self.assertNotIn("test-secret", index.text)
+            states = await client.post("/api/mcp", json={})
+            self.assertEqual(states.json()["tavily"], "configured")
+            self.assertNotIn("baidu", states.json())
+            self.assertNotIn("test-secret", states.text)
+        await self.chat(self.local, chat, "测试")
+        self.assertEqual(self.authorization, ["Bearer test", "Bearer sk-test-secret-deepseek"])
+        self.assertNotIn("Tavily网页搜索与提取", str(self.calls[-1]["tools"]))
+        self.assertIn("Exa网页搜索与读取", str(self.calls[-1]["tools"]))
+        await self.chat(self.local, chat, "不联网", web=False)
+        self.assertNotIn("Tavily网页搜索与提取", str(self.calls[-1]["tools"]))
+        self.assertNotIn("Exa网页搜索与读取", str(self.calls[-1]["tools"]))
+
+    async def test_key_settings_reject_symlinks(self):
+        await self.new(self.local)
+        target = self.server.data / "other"
+        target.write_text("unrelated")
+        self.server.env_path.symlink_to(target)
+        result = await self.local.post("/api/save-key", json={"service": "deepseek", "key": "sk-test-secret"})
+        self.assertEqual(result.status_code, 500)
+        self.assertNotIn("test-secret", result.text)
+        self.assertEqual(target.read_text(), "unrelated")
+        self.assertEqual(web.bot.client.api_key, "test")
+
+    async def test_bundled_creator_and_its_example(self):
+        root = web.ROOT / "skills" / "skill-creator"
+        self.enterContext(patch.object(web.skill_catalog, "ROOT", root.parent))
+        self.server = web.Web(self.server.data)
+        local = await self.browser(True)
+        lan = await self.browser(False)
+        guide = self.server.skills[True]["skill-creator"]
+        self.assertEqual(guide.title, "创建技能")
+        for client in (local, lan):
+            chat = await self.new(client)
+            self.answers = ["请描述要复用的工作。"]
+            events = await self.chat(client, chat, "$skill-creator")
+            self.assertEqual(events[-1]["type"], "done")
+            self.assertIn(guide.body, self.calls[-1]["instructions"])
+            self.assertIn(guide.metadata(), (await client.post("/api/index", json={})).json()["skills"])
+        draft = guide.body.split("```skill\n", 1)[1].split("```", 1)[0]
+        result = await local.post("/api/import-skill", json={"source": draft})
+        self.assertEqual(result.json()["name"], "field-rounds")
+        self.assertNotIn("field-rounds", self.server.skills[False])
+        shadow = await local.post("/api/import-skill", json={"source": (root / "SKILL.md").read_text()})
+        self.assertEqual(shadow.status_code, 400)
+
+    async def test_import_skill_local_persistent_no_overwrite(self):
+        chat = await self.new(self.local)
+        await self.new(self.lan)
+        source = "\ufeff---\r\nname: notes\r\ndescription: 调查记录\r\n---\r\n按日期排列记录。"
+        for bad in (None, "", "x" * 32769, source.replace("notes", "../outside"),
+                    source.replace("notes", "[oops"), source.replace("description", "missing")):
+            self.assertEqual((await self.local.post("/api/import-skill", json={"source": bad})).status_code, 400)
+        result = await self.local.post("/api/import-skill", json={"source": source})
+        self.assertEqual(result.json(), dict(name="notes", title="notes", description="调查记录"))
+        result = await self.local.post("/api/import-skill", json={"source": source + "覆盖"})
+        self.assertEqual(result.status_code, 400)
+        self.assertEqual((await self.lan.post("/api/skill", json={"name": "notes"})).status_code, 404)
+        self.assertEqual((await self.lan.post("/api/index", json={})).json()["skills"], [])
+        self.assertEqual(web.Web(self.server.data).skills[True]["notes"].body, "按日期排列记录。")
+        self.answers = ["完成"]
+        await self.chat(self.local, chat, "$notes 整理")
+        self.assertIn("按日期排列记录。", self.calls[-1]["instructions"])
+
+    async def test_tavily_returns_sources(self):
+        chat = await self.new(self.local)
+        os.environ["TAVILY_API_KEY"] = "tvly-test"
+        self.server.mcp_settings.select("tavily")
+        server = MCPServerStreamableHttp(params={"url": "https://example.invalid"})
+        server.list_tools = AsyncMock(return_value=[
+            Tool(name=name, inputSchema={"type": "object", "properties": {}})
+            for name in mcp_servers.ALLOWED_TOOLS["tavily"]])
+        url = "https://example.org/article"
+        server.call_tool = AsyncMock(side_effect=[
+            CallToolResult(content=[TextContent(type="text", text=json.dumps({"results": [{"url": url}]}, ensure_ascii=False))]),
+            CallToolResult(content=[TextContent(type="text", text="正文")])])
+        self.answers = [("load_tools", {"group": "Tavily网页搜索与提取"}),
+                        ("tavily_search", {"query": "大豆"}), ("tavily_extract", {"urls": [url]}), "【1】"]
+        with patch.object(web.MCPPool, "get", AsyncMock(return_value=server)) as connect:
+            events = await self.chat(self.local, chat, "用 Tavily 查询大豆资料")
+        connect.assert_awaited_once_with("tavily")
+        self.assertEqual(events[-1]["type"], "done")
+        self.assertEqual([e["sourceIds"] for e in events if "sourceIds" in e], [[1], [1]])
+
+    async def test_anysearch_anonymous_and_numbered_sources(self):
+        chat = await self.new(self.lan)
+        headers = {"X-Anysearch-Client": "mcp/1.0.0"}
+        self.assertEqual(mcp_servers.server_config("anysearch"), ("https://api.anysearch.com/mcp", headers))
+        with patch.dict(os.environ, ANYSEARCH_API_KEY="test-anysearch"):
+            self.assertEqual(mcp_servers.server_config("anysearch")[1], headers | {"Authorization": "Bearer test-anysearch"})
+        self.server.mcp_settings.select("anysearch")
+        self.assertFalse(self.server.mcp_settings.enabled("exa"))
+        server = MCPServerStreamableHttp(params={"url": "https://example.invalid"})
+        server.list_tools = AsyncMock(return_value=[
+            Tool(name=name, inputSchema={"type": "object", "properties": {}})
+            for name in mcp_servers.ALLOWED_TOOLS["anysearch"]])
+        url = "https://example.org/article"
+        server.call_tool = AsyncMock(side_effect=[
+            CallToolResult(content=[TextContent(type="text", text=f"### 1. 大豆\n- **URL**: {url}\n- 摘要")]),
+            CallToolResult(content=[TextContent(type="text", text=json.dumps({"url": url, "content": "正文"}))])])
+        self.answers = [("search", {"query": "大豆"}), ("extract", {"url": url}), "【1】"]
+        with patch.object(web.MCPPool, "get", AsyncMock(return_value=server)) as connect:
+            events = await self.chat(self.lan, chat, "联网查询大豆资料")
+        connect.assert_awaited_once_with("anysearch")
+        self.assertEqual(len(self.calls), 3)
+        for call in self.calls:
+            self.assertNotIn("batch_search", call["instructions"])
+            self.assertIn("search", {tool["name"] for tool in call["tools"]})
+            self.assertNotIn("score", {tool["name"] for tool in call["tools"]})
+        self.assertEqual(events[-1]["type"], "done")
+        self.assertEqual([e["sourceIds"] for e in events if "sourceIds" in e], [[1], [1]])
+        self.assertEqual([e["items"] for e in events if e["type"] == "sources"],
+                         [[dict(id=1, title="大豆", source=url)]])
+
+    async def test_explicit_search_only_prepares_permitted_tools(self):
+        chat = await self.new(self.local)
+        server = MCPServerStreamableHttp(params={"url": "https://example.invalid"})
+        server.list_tools = AsyncMock(return_value=[
+            Tool(name=name, inputSchema={"type": "object", "properties": {}})
+            for name in ("web_search_exa", "web_fetch_exa", "agent_run", "unknown")])
+        server.call_tool = AsyncMock()
+        self.answers = ["已了解。"] * 5
+        with patch.object(web.MCPPool, "get", AsyncMock(return_value=server)) as connect:
+            await self.chat(self.local, chat, "请介绍联网查询的原理")
+            await self.chat(self.local, chat, "不要联网查询")
+            await self.chat(self.local, chat, "联网查询年度降水，其实不要联网")
+            await self.chat(self.local, chat, "联网查询年度降水", web=False)
+            connect.assert_not_awaited()
+            await self.chat(self.local, chat, "请帮我联网查询年度降水并对比")
+        connect.assert_awaited_once_with("exa")
+        server.call_tool.assert_not_awaited()
+        names = [tool["name"] for tool in self.calls[-1]["tools"]]
+        self.assertIn("web_search_exa", names)
+        self.assertIn("show_table", names)
+        self.assertIn("web_fetch_exa", names)
+        self.assertFalse(set(names) & {"agent_run", "unknown"})
+        self.assertTrue(all("web_search_exa" not in str(body["tools"]) for body in self.calls[:-1]))
+
+    async def test_preparation_failure_falls_back_to_lazy_search(self):
+        chat = await self.new(self.lan)
+        server = MCPServerStreamableHttp(params={"url": "https://example.invalid"})
+        server.list_tools = AsyncMock(return_value=[
+            Tool(name="web_search_exa", inputSchema={"type": "object", "properties": {}})])
+        self.answers = [("load_tools", {"group": "Exa网页搜索与读取"}), "完成"]
+        with patch.object(web.MCPPool, "get", AsyncMock(side_effect=[TimeoutError(), server])):
+            events = await self.chat(self.lan, chat, "联网查询大豆资料")
+        self.assertEqual(events[-1]["type"], "done", events)
+        self.assertNotIn("web_search_exa", str(self.calls[0]["tools"]))
+        self.assertIn("web_search_exa", str(self.calls[1]["tools"]))
+
+    async def test_media_rules_follow_the_loaded_tool_once(self):
+        chat = await self.new(self.local)
+        generate = ("load_tools", {"group": "图片生成"})
+        display = ("load_tools", {"group": "图片展示"})
+        self.answers = [generate, generate, display, "已确认工具。", "下一轮"]
+        events = await self.chat(self.local, chat, "检查工具")
+        self.assertEqual(events[-1]["type"], "done", events)
+        await self.chat(self.local, chat, "下一轮")
+        rules = [call["instructions"] for call in self.calls]
+        self.assertIn("计费", rules[0])
+        self.assertNotIn("show_table", [tool["name"] for tool in self.calls[0]["tools"]])
+        self.assertEqual([s.count("本轮没有参考图") for s in rules], [0, 1, 1, 1, 0])
+        self.assertEqual([s.count("本轮附图共") for s in rules], [0, 0, 0, 1, 0])
+        self.assertIn("取消或失败后停止", rules[1])
+
+    async def test_repeat_search_reuses_only_successful_evidence_for_one_turn(self):
+        chat = await self.new(self.local)
+        server = MCPServerStreamableHttp(params={"url": "https://example.invalid"})
+        server.list_tools = AsyncMock(return_value=[
+            Tool(name="web_search_exa", inputSchema={"type": "object", "properties": {}})])
+        article = CallToolResult(content=[TextContent(type="text", text="Title: 试验站\nURL: https://example.org/a\nText: 原始数据")])
+        server.call_tool = AsyncMock(side_effect=[
+            CallToolResult(content=[TextContent(type="text", text="搜索失败")]),
+            CallToolResult(content=[TextContent(type="text", text="暂无资料")]), article, article, article])
+        load = ("load_tools", {"group": "Exa网页搜索与读取"})
+        search = ("web_search_exa", dict(query="地块", count=3))
+        self.answers = [load, search, search, search, ("web_search_exa", dict(count=3, query="地块")),
+                        ("web_search_exa", dict(query="地块", count=5)), "已核对【1】。", load, search, "新结果【1】。"]
+        with patch.object(web.MCPPool, "get", AsyncMock(return_value=server)):
+            events = await self.chat(self.local, chat, "核实产量")
+            self.assertEqual(events[-1]["type"], "done", events)
+            self.assertEqual(server.call_tool.await_count, 4)
+            self.assertEqual(sum(e["type"] == "sources" for e in events), 1)
+            self.assertEqual([e["sourceIds"] for e in events if "sourceIds" in e], [[1], [1], [1]])
+            self.assertEqual(sum("已复用" in e.get("label", "") for e in events), 1)
+            context = self.calls[5]["input"]
+            self.assertEqual(str(context).count("原始数据"), 1)
+            self.assertIn("本轮相同检索", str(context[-1]["output"]))
+            self.assertIn("【1】", str(context[-1]["output"]))
+            self.assertNotIn("https://example.org/a", str(context[-1]["output"]))
+            await self.chat(self.local, chat, "重新检索")
+            self.assertEqual(server.call_tool.await_count, 5)
+
+    def test_search_reuse_expires_and_stops_after_compaction(self):
+        index = web.SourceIndex()
+        args = json.dumps(dict(query="大豆"))
+        with patch("ui.sources.time.monotonic", return_value=1000):
+            index.register("a", dict(url="https://example.org"), name="search", arguments=args)
+            self.assertIsNotNone(index.reuse_search("search", args, "b"))
+            self.assertIsNone(index.reuse_search("search", "not-json", "c"))
+            for name in ("notion-search", "tavily_research", "agent_run", "extract", "score"):
+                index.register(name, dict(url="https://example.org"), name=name, arguments=args)
+                self.assertIsNone(index.reuse_search(name, args, name + "-2"))
+        with patch("ui.sources.time.monotonic", return_value=1090):
+            self.assertIsNone(index.reuse_search("search", args, "d"))
+            index.register("e", dict(url="https://example.org"), name="search", arguments=args)
+            index.annotate(SimpleNamespace(input=[]), trimmed=True)
+            self.assertIsNone(index.reuse_search("search", args, "f"))
+
+    async def test_disable_search_overrides_reuse(self):
+        chat = await self.new(self.lan)
+        server = MCPServerStreamableHttp(params={"url": "https://example.invalid"})
+        server.list_tools = AsyncMock(return_value=[
+            Tool(name="web_search_exa", inputSchema={"type": "object", "properties": {}})])
+        server.call_tool = AsyncMock(return_value=CallToolResult(content=[
+            TextContent(type="text", text="URL: https://example.org")]))
+        search = ("web_search_exa", dict(query="大豆"))
+        self.answers = [("load_tools", {"group": "Exa网页搜索与读取"}), search, search, "完成"]
+
+        async def disable(request):
+            if len(self.calls) == 2:
+                self.server.mcp_settings.select(None)
+            return await self.respond(request)
+
+        with patch.object(web.MCPPool, "get", AsyncMock(return_value=server)), patch.object(self.transport, "handler", disable):
+            events = await self.chat(self.lan, chat, "核对记录")
+        self.assertEqual(events[-1]["type"], "done", events)
+        server.call_tool.assert_awaited_once()
+        self.assertEqual([e["failed"] for e in events if e.get("name") == "web_search_exa"], [False, True])
+        self.assertIn("已关闭", str(self.calls[-1]["input"][-1]["output"]))
+
+    async def test_loop_timing_is_opt_in_local_and_has_no_content(self):
+        chat = await self.new(self.lan)
+        self.answers = [("show_table", dict(title="测试数据", columns=["序号"], rows=[["1"]])), "专用测试回答", "再次确认"]
+        self.usage = [(85, 7), (106, 10)]
+        with patch("builtins.print") as log:
+            with patch.dict(os.environ, SOY_LOOP_TIMING="1"):
+                events = await self.chat(self.lan, chat, "请用表格展示保密内容", effort="max")
+            with patch.dict(os.environ, SOY_LOOP_TIMING="0"):
+                await self.chat(self.lan, chat, "新问题")
+        self.assertEqual(events[-1]["type"], "done", events)
+        self.assertNotIn("modelMs", str(events))
+        lines = [entry.args[1] for entry in log.call_args_list if entry.args[0] == "[loop]"]
+        self.assertEqual(len(lines), 1)
+        self.assertNotRegex(lines[0], "保密内容|测试数据|专用测试回答|" + chat)
+        timing = json.loads(lines[0])
+        self.assertEqual((timing["modelCalls"], timing["inputTokens"], timing["outputTokens"]), (2, 191, 17))
+        self.assertLessEqual(timing["firstTextMs"], timing["totalMs"])
+        self.assertEqual(timing["tools"]["show_table"]["calls"], 1)
+        self.assertTrue(all(call["reasoning"]["effort"] == "max" for call in self.calls[:2]))
+
+    async def test_mcp_migration_does_not_reactivate_retired_tools(self):
+        await self.new(self.local)
+        path = self.server.mcp_settings.path
+        for saved in ({"search": "baidu"}, {"search": "exa", "tools": {"web_fetch_exa": False}},
+                      {"search": "exa", "tools": []}, {"search": None}):
+            path.write_text(json.dumps(saved))
+            self.assertIsNone(web.MCPSettings(path).search)
+        path.write_text('{"search":"anysearch","notion":true,"tools":{"notion-search":true,"score":true}}')
+        old = web.MCPSettings(path)
+        self.assertTrue(old.enabled("anysearch"))
+        self.assertFalse(old.tool_enabled("anysearch", "score"))
+        self.assertFalse(old.tool_enabled("anysearch", "batch_search"))
+        self.assertFalse(old.enabled("notion"))
+        self.assertEqual((await self.local.post("/api/mcp-select", json=dict(service="exa", tool="score"))).status_code, 400)
+        with patch.dict(os.environ, EXA_API_KEY="test"):
+            self.assertEqual(mcp_servers.server_config("exa")[0].split("?tools=")[1], "web_search_exa,web_fetch_exa")
+
+    async def test_mcp_selection_exclusive_persistent_and_local_only(self):
+        chat, remote = await self.new(self.local), await self.new(self.lan)
+
+        async def select(service, status=200, client=self.local):
+            response = await client.post("/api/mcp-select", json=dict(service=service))
+            self.assertEqual(response.status_code, status, response.text)
+            return response.json().get("enabled")
+
+        await select("exa", 403, self.lan)
+        for invalid in (False, "unknown", [], "tavily"):
+            await select(invalid, 400)
+        self.assertTrue(self.server.mcp_settings.enabled("exa"))
+        os.environ["TAVILY_API_KEY"] = "tvly-fake"
+        active = await select("tavily")
+        self.assertEqual(active, dict(exa=False, tavily=True, anysearch=False))
+        self.assertEqual((await self.lan.post("/api/mcp", json={})).json()["enabled"],
+                         {k: active[k] for k in web.SEARCH_SERVICES})
+        saved = web.Web(self.server.data).mcp_settings
+        self.assertFalse(saved.enabled("notion"))
+        self.assertTrue(saved.enabled("tavily"))
+        self.assertFalse(saved.enabled("exa"))
+        self.assertNotIn("tvly-fake", saved.path.read_text())
+        self.answers = ["完成"] * 4
+        for client, thread, mode in ((self.local, chat, "full"), (self.lan, remote, "qa")):
+            await self.chat(client, thread, "测试", mode=mode)
+            self.assertIn("Tavily网页搜索与提取", str(self.calls[-1]["tools"]))
+            self.assertNotIn("Exa", str(self.calls[-1]["tools"]))
+            self.assertNotIn("Notion", str(self.calls[-1]["tools"]))
+        await self.chat(self.local, chat, "仅用已有资料", web=False)
+        self.assertNotIn("Tavily", str(self.calls[-1]["tools"]))
+        self.assertEqual(await select("exa"), dict(exa=True, tavily=False, anysearch=False))
+        self.assertEqual(await select(None), dict(exa=False, tavily=False, anysearch=False))
+        await self.chat(self.local, chat, "测试")
+        self.assertNotIn("网页", str(self.calls[-1]["tools"]))
+        with patch("mcp_servers.os.replace", side_effect=OSError):
+            await select("anysearch", 500)
+        self.assertFalse(self.server.mcp_settings.enabled("anysearch"))
+        self.assertEqual(await select("anysearch"), dict(exa=False, tavily=False, anysearch=True))
+
+    async def test_turn_cannot_reuse_disabled_mcp(self):
+        chat = await self.new(self.local)
+        server = MCPServerStreamableHttp(params={"url": "https://example.invalid"})
+        server.list_tools = AsyncMock(return_value=[
+            Tool(name="web_search_exa", inputSchema={"type": "object", "properties": {}})])
+        server.call_tool = AsyncMock()
+        self.answers = [("load_tools", {"group": "Exa网页搜索与读取"}), ("web_search_exa", {}), "完成"]
+        original = self.respond
+
+        async def disable_before_call(request):
+            if len(self.calls) == 1:
+                self.server.mcp_settings.select("anysearch")
+            return await original(request)
+
+        with patch.object(web.MCPPool, "get", AsyncMock(return_value=server)), \
+                patch.object(self.transport, "handler", disable_before_call):
+            events = await self.chat(self.local, chat, "查找资料")
+        self.assertEqual(events[-1]["type"], "done")
+        self.assertTrue(any(e.get("failed") and e.get("name") == "web_search_exa" for e in events))
+        server.call_tool.assert_not_awaited()
+
+    async def test_mcp_required_fields_checked_before_request(self):
+        chat = await self.new(self.local)
+        server = MCPServerStreamableHttp(params={"url": "https://example.invalid"})
+        schema = dict(type="object", properties={"query": {"type": "string"}, "objective": {"type": "string"}},
+                      required=["query", "objective"])
+        server.list_tools = AsyncMock(return_value=[Tool(name="web_search_exa", inputSchema=schema)])
+        server.call_tool = AsyncMock(return_value=CallToolResult(content=[TextContent(type="text", text="无结果")]))
+        self.answers = [("load_tools", {"group": "Exa网页搜索与读取"}),
+                        ("web_search_exa", {"query": "大豆"}), ("web_search_exa", {"query": "大豆", "objective": " "}),
+                        ("web_search_exa", {"query": "大豆", "objective": "试验"}), "完成"]
+        with patch.object(web.MCPPool, "get", AsyncMock(return_value=server)):
+            events = await self.chat(self.local, chat, "查找资料")
+        self.assertEqual(events[-1]["type"], "done")
+        self.assertEqual([e["failed"] for e in events if e.get("name") == "web_search_exa"], [True, True, False])
+        server.call_tool.assert_awaited_once()
+
+    async def test_disable_network_also_stops_loaded_image_fetch(self):
+        chat = await self.new(self.local)
+        self.answers = [("load_tools", {"group": "图片展示"}),
+                        ("show_images", {"images": [dict(source="wiki:Soybean", caption="大豆")]}), "已暂停"]
+
+        async def offline(request):
+            if len(self.calls) == 1:
+                self.server.mcp_settings.select(None)
+            return await self.respond(request)
+
+        with patch.object(self.transport, "handler", offline), patch("image_tool.illustration") as fetch:
+            events = await self.chat(self.local, chat, "找张豆田配图")
+        self.assertEqual(events[-1]["type"], "done")
+        self.assertTrue(any(e.get("failed") and e.get("name") == "show_images" for e in events))
+        fetch.assert_not_awaited()
+
+    async def test_draft_and_send_share_combined_picture_budget(self):
+        chat = await self.new(self.local)
+        folder = web.ROOT / "tests/fixtures"
+        data = base64.b64encode((folder / "pattern-1.png").read_bytes()).decode()
+        images = [dict(name=f"图片{i}.png", data=data) for i in range(web.MAX_IMAGES)]
+        prompt = "参考 @pattern-0.png 重新画一张"
+        with patch.object(web, "DEFAULT_WORKSPACE", folder):
+            suggestion = await web.preview_image_prompt(dict(prompt=prompt, images=images), True)
+            events = await self.chat(self.local, chat, prompt, images=images)
+        self.assertEqual(suggestion, "")
+        self.assertFalse(self.calls or self.director_calls)
+        self.assertEqual(events[-1]["type"], "error")
+        self.assertIn("合计", events[-1]["error"])
+
+    async def test_notion_preset_and_login_removed(self):
+        for client in self.local, self.lan:
+            chat = await self.new(client)
+            self.assertNotIn("notion", (await client.post("/api/index", json={})).text.lower())
+            self.assertEqual((await client.post("/api/notion-login", json=dict(chat=chat))).status_code, 404)
+        self.assertFalse(web.MCPSettings().enabled("notion"))
+        with self.assertRaises(ValueError):
+            mcp_servers.server_config("notion")
 
     async def test_thinking_only_reports_live_phases_without_extra_calls(self):
         chat = await self.new(self.local)
@@ -401,6 +975,47 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
         self.answers = ["继续回答"]
         events = await self.chat(self.local, chat, "继续", effort="off")
         self.assertFalse(any(e.get("phase") == "thinking" for e in events))
+
+    async def test_todo_live_plan_and_hidden_details(self):
+        chat = await self.new(self.local)
+        plan = [dict(content="核对输入", status="completed"), dict(content="计算", status="in_progress")]
+        finished = [dict(t, status="completed") for t in plan]
+        self.answers = [("todo", dict(todos=plan)), ("load_tools", {"group": "表格展示"}),
+                        ("todo", dict(todos=[])), ("todo", dict(todos=finished)), "已完成。"]
+        events = await self.chat(self.local, chat, "分步计算")
+        self.assertEqual(events[-1]["type"], "done", events)
+        self.assertEqual([e["items"] for e in events if e["type"] == "todo"], [plan, finished])
+        self.assertEqual([e["failed"] for e in events if e.get("name") == "todo"], [False, True, False])
+        for call in self.calls:
+            names = {t["name"] for t in call["tools"]}
+            self.assertTrue({"todo", "ask_clarification"} <= names)
+            self.assertNotIn("subagent", names)
+            self.assertNotIn("子智能体", call["instructions"])
+        self.assertIn("1/2", self.calls[1]["input"][-1]["output"])
+        self.assertNotIn("核对输入", str((await self.local.post("/api/open", json=dict(chat=chat))).json()))
+
+    async def test_invalid_todo_arguments_stay_private(self):
+        chat = await self.new(self.local)
+        self.answers = [("todo", dict(todos=[dict(content="内部步骤", status="unknown")])), "请核对步骤。"]
+        events = await self.chat(self.local, chat, "检查参数")
+        self.assertEqual(events[-1]["type"], "done", events)
+        self.assertEqual(len(self.calls), 2)
+        self.assertEqual([e["failed"] for e in events if e["type"] == "tool"], [True])
+        self.assertNotIn("内部步骤", str(events))
+        self.assertFalse(any(e["type"] in ("agents", "pulse", "todo") for e in events))
+
+    async def test_obsolete_activity_hidden_without_rewriting_history(self):
+        chat = await self.new(self.local)
+        db = self.server.stores["local"]
+        _, _, reply, _ = db.begin(chat, "旧记录")
+        old = [dict(type="agents", items=[]), dict(type="pulse", text="仍在分析问题"),
+               dict(type="tool", name="subagent", label="此前的分工")]
+        keep = [dict(type="tool", name="read", label="已读取"), dict(type="text", text="已核对。")]
+        db.checkpoint(chat, reply["id"], old + keep, "done")
+        self.assertEqual(db.open(chat)["messages"][-1]["blocks"], keep)
+        with db.connection() as conn:
+            raw = conn.execute("SELECT blocks FROM messages WHERE id=?", (reply["id"],)).fetchone()[0]
+        self.assertEqual(json.loads(raw), old + keep)
 
     async def test_writing_boundary_and_partial_text_stream(self):
         message = SimpleNamespace(type="message", content=[
@@ -519,13 +1134,13 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
             stream = asyncio.create_task(self.chat(self.local, chat, "当前问题"))
             await asyncio.wait_for(started.wait(), 2)
             payload = dict(chat=chat, model=web.bot.DEFAULT_MODEL, effort="max", mode="full", prompt="排队一",
-                           preset=dict(image="8K", video="1080P", duration=10))
+                           preset=dict(image="1K", ratio="auto"))
             result = (await self.local.post("/api/enqueue", json=payload)).raise_for_status().json()
             first = result["waiting"][0]
             self.assertEqual((await self.lan.post("/api/enqueue", json=payload)).status_code, 403)
             self.assertEqual((await self.lan.post("/api/promote", json=dict(chat=chat, item=first["id"]))).status_code, 409)
-            image = base64.b64encode((web.ROOT / "docs/assets/soybean.png").read_bytes()).decode()
-            payload["preset"].update(image="2K", video="480P", duration=3)
+            image = base64.b64encode((web.ROOT / "tests/fixtures/pattern-0.png").read_bytes()).decode()
+            payload["preset"].update(image="2K", ratio="9:16")
             payload.update(prompt="排队二", effort="low", mode="qa", images=[dict(name="测试.png", data=image)])
             (await self.local.post("/api/enqueue", json=payload)).raise_for_status()
             opened = (await self.local.post("/api/open", json=dict(chat=chat))).json()
@@ -537,8 +1152,8 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([e["more"] for e in events if e["type"] == "done"], [True, True, False])
         self.assertEqual([(j.effort, j.mode) for j in seen], [("high", "qa"), ("max", "full"), ("low", "qa")])
         self.assertEqual([j.preset for j in seen], [
-            dict(image="4K", video="480P", duration=5), dict(image="8K", video="1080P", duration=10),
-            dict(image="2K", video="480P", duration=3)])
+            dict(image="2K", ratio="auto"), dict(image="1K", ratio="auto"),
+            dict(image="2K", ratio="9:16")])
         self.assertEqual([j.user["blocks"][0]["text"] for j in seen], ["当前问题", "排队一", "排队二"])
         self.assertEqual(seen[-1].user["blocks"][1]["type"], "image")
         self.assertIn("回答2", str(seen[-1].history))
@@ -559,6 +1174,97 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([e["user"]["blocks"][0]["text"] for e in events if e["type"] == "start"],
                          ["初始问题", "优先", "普通"])
         self.assertIn("优先回答", str(self.calls[-1]["input"]))
+
+    async def test_stalled_tools_stop_and_next_turn_starts_clean(self):
+        chat = await self.new(self.local)
+        for batch in ([("load_tools", {"group": "表格展示"})] * 4,
+                      [("load_tools", {"group": "表格展示"}), ("load_tools", {"group": "图片展示"})] * 4,
+                      [("unavailable", {})] * 4):
+            self.answers = list(batch) + ["不应到达"]
+            events = await asyncio.wait_for(self.chat(self.local, chat, "重复工具"), 5)
+            self.assertEqual(events[-1]["type"], "error", events[-1])
+            self.assertIn("相同结果", events[-1]["error"])
+            self.assertFalse(self.server.jobs)
+            self.answers = ["恢复正常"]
+            self.assertEqual((await self.chat(self.local, chat, "继续"))[-1]["type"], "done")
+            self.assertNotIn("重复工具", str(self.calls[-1]["input"]))
+
+    async def test_budget_bounds_changing_calls_even_with_approval(self):
+        chat = await self.new(self.local)
+        self.answers = [("bash", dict(command=f"printf {i}", timeout=1)) for i in range(8)] + ["不应到达"]
+        with patch.object(web, "MAX_MODEL_CALLS", 4), patch.object(web, "DEFAULT_WORKSPACE", self.server.data):
+            events = await asyncio.wait_for(self.chat(self.local, chat, "按顺序输出数字", mode="full"), 6)
+        self.assertEqual(events[-1]["type"], "error")
+        self.assertIn("上限", events[-1]["error"])
+        self.assertEqual(len(self.calls), 4)
+        self.assertFalse(self.server.jobs)
+
+    async def test_duplicate_tool_id_never_repeats_side_effect(self):
+        chat = await self.new(self.local)
+        target = self.server.data / "calls.txt"
+        self.answers = [("bash", dict(command="echo ok >> calls.txt", timeout=2))] * 2 + ["错误"]
+        async def duplicate(request):
+            response = await self.respond(request)
+            return httpx.Response(200, headers={"content-type": "text/event-stream"},
+                                  content=response.content.replace(b"call_2", b"call_1"))
+        with patch.object(self.transport, "handler", duplicate), patch.object(web, "DEFAULT_WORKSPACE", self.server.data):
+            events = await self.chat(self.local, chat, "执行一次测试", mode="full")
+        self.assertEqual(target.read_text(), "ok\n")
+        self.assertEqual(events[-1]["type"], "error")
+        self.assertIn("重复", events[-1]["error"])
+
+    async def test_queue_limit_rejects_without_stopping_current_job(self):
+        chat = await self.new(self.local)
+        self.answers = [("ask_clarification", dict(question="测试？", options=[])), "排队完成"]
+        stream = asyncio.create_task(self.chat(self.local, chat, "第一条"))
+        msg = await self.pending_question(self.local, chat)
+        payload = dict(chat=chat, model=web.bot.DEFAULT_MODEL, effort="high", prompt="第二条")
+        with patch.object(web, "MAX_QUEUE_BYTES", 1):
+            self.assertEqual((await self.local.post("/api/enqueue", json=payload)).status_code, 429)
+        (await self.local.post("/api/enqueue", json=payload)).raise_for_status()
+        with patch.object(web, "MAX_QUEUE", 1):
+            over = await self.local.post("/api/enqueue", json=dict(payload, interrupt=True))
+            self.assertEqual(over.status_code, 429)
+        self.assertFalse(stream.done())
+        (await self.local.post("/api/control", json=dict(chat=chat, message=msg["id"], action="stop"))).raise_for_status()
+        events = await asyncio.wait_for(stream, 4)
+        self.assertEqual([e["type"] for e in events if e["type"] in ("stopped", "done")], ["stopped", "done"])
+
+    async def test_model_failure_stays_private_and_next_request_recovers(self):
+        chat = await self.new(self.local)
+        for failure, expected in [(401, "验证失败"), (429, "限流"),
+                                  (httpx.ConnectError, "连接"), (httpx.ReadTimeout, "超时")]:
+            async def unavailable(request):
+                if isinstance(failure, int):
+                    return httpx.Response(failure, json={"error": {"message": "private diagnostic"}})
+                raise failure("private diagnostic", request=request)
+
+            with patch.object(self.transport, "handler", unavailable):
+                failed = await asyncio.wait_for(self.chat(self.local, chat, "模拟断线"), 5)
+            self.assertEqual(failed[-1]["type"], "error")
+            self.assertIn(expected, failed[-1]["error"])
+            self.assertNotIn("private diagnostic", str(failed))
+            self.assertFalse(self.server.jobs)
+            self.answers = ["正常"]
+            self.assertEqual((await self.chat(self.local, chat, "重连"))[-1]["type"], "done")
+            self.assertNotIn("模拟断线", str(self.calls[-1]["input"]))
+
+    async def test_mcp_structured_errors_and_malformed_results(self):
+        for value in ({"error": {"code": 403, "detail": "do-not-log"}}, [{"isError": True, "text": "do-not-log"}]):
+            message, failed = web.summarize_result(value, "search")
+            self.assertTrue(failed)
+            self.assertNotIn("do-not-log", message)
+        self.assertEqual(web.primary("[" * 2000 + "]" * 2000), "")
+
+    async def test_explicit_offline_excludes_web_even_when_model_tries_loading(self):
+        chat = await self.new(self.local)
+        self.answers = [("load_tools", {"group": "Exa网页搜索与读取"}), "仅用给定资料"]
+        with patch.object(web.MCPPool, "get", AsyncMock()) as connect:
+            events = await self.chat(self.local, chat, "请不要联网，整理这段材料")
+        connect.assert_not_awaited()
+        self.assertEqual(events[-1]["type"], "done")
+        self.assertNotIn("Exa", str(self.calls[0]["tools"]))
+        self.assertIn("不可获取网络图片", self.calls[0]["instructions"])
 
     async def test_tools_stay_available_beyond_32_calls(self):
         chat = await self.new(self.local)
@@ -621,9 +1327,21 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(events[-1]["type"], "done")
         self.assertNotIn(skill.body, self.calls[0]["instructions"])
         self.assertIn(skill.body, self.calls[1]["input"][-1]["output"])
+        skill_tool = next(t for t in self.calls[0]["tools"] if t["name"] == "load_skill")
+        self.assertEqual(skill_tool["parameters"]["properties"]["name"]["enum"], [skill.name])
         events = await self.chat(self.local, chat, f"${skill.name} 整理会议记录")
         self.assertIn(skill.body, self.calls[-1]["instructions"])
         self.assertEqual([e["subject"] for e in events if e.get("name") == "load_skill"], [skill.title])
+
+    async def test_tool_group_is_not_a_skill(self):
+        skill = web.skill_catalog.Skill("notes", "记录整理", "整理会议记录", "按议题提取负责人。")
+        self.server.skills[True][skill.name] = skill
+        chat = await self.new(self.local)
+        self.answers = [("load_skill", {"name": "图片生成"}), "收到"]
+        await self.chat(self.local, chat, "生成图片")
+        output = self.calls[1]["input"][-1]["output"]
+        self.assertIn("工具分类", output)
+        self.assertIn("load_tools", output)
 
     async def test_custom_skill_scope_and_invalid_files(self):
         root = self.server.data / "skills"
@@ -642,58 +1360,39 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(names & {"broken", "link"})
             self.assertEqual((await client.post("/api/skill", json={"name": "custom"})).status_code, expected)
 
-    async def test_compaction_preserves_later_table_across_turns(self):
+    async def test_public_history_preserves_table_across_turns(self):
         chat = await self.new(self.local)
-        self.native_compaction = True
         table = dict(title="产量", columns=["地块", "单产"], rows=[["东田", "518"]])
         self.answers = [("load_tools", {"group": "表格展示"}), ("show_table", table), "整理完毕。", "东田"]
         await self.chat(self.local, chat, "展示数据")
         await self.chat(self.local, chat, "哪个地块？")
         items = self.calls[-1]["input"]
-        self.assertEqual(items[0]["type"], "compaction")
+        self.assertEqual(items[0]["role"], "user")
         self.assertIn("518", items[1]["content"])
         self.assertIn("整理完毕", items[1]["content"])
 
-    async def test_server_compaction_carries_across_tools_and_persisted_turns(self):
+    async def test_old_provider_compaction_is_never_sent_to_deepseek(self):
         chat = await self.new(self.local)
         self.answers = [("load_tools", {"group": "表格展示"}), "第一轮结论", "已继续"]
-        self.native_compaction = True
-        events = await self.chat(self.local, chat, "需要压缩的历史")
-        self.assertEqual(events[-1]["type"], "done", events)
-        self.assertEqual(self.calls[0]["context_management"], [{"type": "compaction", "compact_threshold": 700000}])
-        self.assertNotIn("opaque-state", str(events))
-        saved = self.server.stores["local"].open(chat)
-        self.assertNotIn("opaque-state", str(saved))
-        self.assertEqual(len(saved["messages"]), 2)
-        await self.chat(self.local, chat, "继续")
-        for call in self.calls[1:]:
-            self.assertEqual(call["input"][0]["type"], "compaction")
-            self.assertEqual(call["input"][0]["encrypted_content"], "opaque-state")
-            self.assertNotIn("需要压缩的历史", str(call["input"]))
-        self.assertIn("第一轮结论", str(self.calls[-1]["input"]))
-        self.assertEqual((await self.local.post("/api/compact", json=dict(chat=chat))).status_code, 404)
+        events = await self.chat(self.local, chat, "需要保留的记录")
         store = self.server.stores["local"]
-        store.clear(chat)
-        with store.connection() as db:
-            self.assertFalse(db.execute("SELECT 1 FROM chat_compaction").fetchall())
-
-    async def test_unsupported_server_compaction_retries_only_responses_without_parameter(self):
-        chat = await self.new(self.local)
-        self.reject_compaction = True
-        self.answers = [("load_tools", {"group": "表格展示"}), "完成"]
-        events = await self.chat(self.local, chat, "准备展示表格")
-        self.assertEqual(events[-1]["type"], "done", events)
-        self.assertEqual(["context_management" in call for call in self.calls], [True, False, False])
-        self.assertEqual(self.calls[0]["input"], self.calls[1]["input"])
-        self.answers = ["第二轮回答"]
+        with store.connection(True) as db:
+            db.execute("CREATE TABLE chat_compaction (chat TEXT, through TEXT, items TEXT)")
+            db.execute("INSERT INTO chat_compaction VALUES(?,?,?)", (chat, events[0]["message"]["id"],
+                       json.dumps([dict(type="compaction", encrypted_content="opaque-state")])))
         await self.chat(self.local, chat, "继续")
-        self.assertNotIn("context_management", self.calls[-1])
+        for call in self.calls:
+            self.assertNotIn("context_management", call)
+            self.assertNotIn("opaque-state", str(call))
+            self.assertIn("需要保留的记录", str(call["input"]))
+        self.assertIn("第一轮结论", str(self.calls[-1]["input"]))
+        self.assertNotIn("opaque-state", str(store.open(chat)))
 
     async def test_context_uses_model_window_and_each_stream_usage(self):
         chat = await self.new(self.local)
         index = (await self.local.post("/api/index", json={})).json()
-        self.assertEqual(index["context"]["limit"], 1_000_000)
-        self.assertEqual(index["context"]["threshold"], 750_000)
+        self.assertEqual(index["context"]["limit"], 1_048_576)
+        self.assertEqual(index["context"]["threshold"], 786_432)
         self.answers = ["首轮回答", ("load_tools", {"group": "表格展示"}), "完成"]
         self.usage = [(19000, 4), (56212, 25), (56662, 9)]
         await self.chat(self.local, chat, "甲" * 17_000)
@@ -708,9 +1407,9 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_large_input_checks_responses_input_limit(self):
         chat = await self.new(self.local)
-        for effort, size in (("high", 800_000), ("off", 800_000)):
+        for effort, size in (("high", web.INPUT_LIMIT), ("off", web.INPUT_LIMIT)):
             response = await self.local.post("/chat", json=dict(
-                chat=chat, model=web.bot.DEFAULT_MODEL, effort=effort, prompt="豆" * (size + 1)))
+                chat=chat, model=web.bot.DEFAULT_MODEL, effort=effort, prompt="豆" * (size * 10 // 6 + 1)))
             self.assertEqual(response.status_code, 400)
             self.assertIn(f"{size:,}", response.text)
         self.assertFalse(self.calls)
@@ -722,7 +1421,7 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
             _, _, reply, _ = store.begin(chat, question)
             store.set_scope(chat, reply["id"], decision)
             store.checkpoint(chat, reply["id"], [dict(type="text", text="隐私内容")], status)
-        self.answers = ["答复" + "乙" * 736_000, "好的", "收到"]
+        self.answers = ["答复" + "乙" * 1_297_000, "好的", "收到"]
         await self.chat(self.local, chat, "最初要求" + "甲" * 11000)
         current = "请继续" + "新" * 4000
         events = await self.chat(self.local, chat, current)
@@ -738,8 +1437,8 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_long_answer_compacted_on_finish_and_image_omitted_only_from_summary(self):
         chat = await self.new(self.local)
-        photo = (web.ROOT / "docs/assets/soybean.png").read_bytes()
-        self.answers = ["说明" + "数" * 800_000 + "最终结论", "已知"]
+        photo = (web.ROOT / "tests/fixtures/pattern-0.png").read_bytes()
+        self.answers = ["说明" + "数" * 1_320_000 + "最终结论", "已知"]
         events = await self.chat(self.local, chat, "记录图片", images=[
             dict(name="soy.png", data=base64.b64encode(photo).decode())])
         self.assertEqual(events[-1]["type"], "done")
@@ -749,7 +1448,7 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("最终结论", str(self.calls[-1]["input"]))
         store = self.server.stores["local"]
         self.assertEqual(store.image(chat, events[0]["user"]["blocks"][1]["id"])[1], photo)
-        self.assertEqual(len(store.open(chat)["messages"][1]["blocks"][0]["text"]), 800006)
+        self.assertEqual(len(store.open(chat)["messages"][1]["blocks"][0]["text"]), 1320006)
         store.delete(chat)
         with store.connection() as db:
             self.assertFalse(db.execute("SELECT 1 FROM chat_memory").fetchall())
@@ -792,8 +1491,8 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_invalid_preset_rejected_before_model(self):
         chat = await self.new(self.local)
-        data = dict(chat=chat, prompt="生成视频", model=web.bot.DEFAULT_MODEL, effort="high",
-                    preset=dict(image="4K", video="720P", duration=40))
+        data = dict(chat=chat, prompt="画一张豆苗", model=web.bot.DEFAULT_MODEL, effort="high",
+                    preset=dict(image="4K", video="480P", duration=5))
         self.assertEqual((await self.local.post("/chat", json=data)).status_code, 400)
         self.assertFalse(self.calls)
 
@@ -804,86 +1503,145 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
         other_lan = await self.browser(False)
         await self.check_generated_media(self.lan, self.local, other_lan)
 
+    async def test_image_edit_uses_only_current_references_in_order(self):
+        chat = await self.new(self.lan)
+        files = []
+        for color in ("blue", "red", "green"):
+            buf = BytesIO()
+            Image.new("RGB", (20, 14), color).save(buf, "PNG")
+            files.append(dict(name=f"private-{color}.png", data=base64.b64encode(buf.getvalue()).decode()))
+        brief = "把图1的背景换成图2的颜色，保留「春分」\n统一视角、大小比例和光影方向，让交界处自然过渡。"
+        self.answers = ["蓝色", ("load_tools", {"group": "图片生成"}), ("generate_image", {"prompt": brief}),
+                        "已完成", ("load_tools", {"group": "图片生成"}), ("generate_image", {"prompt": "新画一朵花"}), "完成"]
+        self.plans = [dict(ratio="3:2", detail="保留主体轮廓"), dict(ratio="1:1", as_is=True)]
+        requests = []
+
+        def respond(request):
+            requests.append(request)
+            return httpx.Response(200, json={"data": [{"b64_json": files[0]["data"]}]})
+
+        with patch.dict(os.environ, ANT_LING_API_KEY="test"), patch(
+                "media_tools.AsyncClient", side_effect=lambda **kw: httpx.AsyncClient(transport=httpx.MockTransport(respond))):
+            await self.chat(self.lan, chat, "这是什么颜色？", images=files[:1])
+            self.assertFalse(requests or self.director_calls)
+            events = await self.chat(self.lan, chat, brief, images=files[1:])
+            self.assertEqual(events[-1]["type"], "done", events)
+            await self.chat(self.lan, chat, "新画一朵花")
+
+        edit, text_only = requests
+        self.assertEqual(str(edit.url), "https://api.ant-ling.com/v1/images/edits")
+        self.assertEqual(edit.headers["authorization"], "Bearer test")
+        form = BytesParser(policy=policy.default).parsebytes(
+            f'Content-Type: {edit.headers["content-type"]}\r\n\r\n'.encode() + edit.content)
+        fields, uploads = {}, []
+        for part in form.iter_parts():
+            name = part.get_param("name", header="content-disposition")
+            if part.get_filename():
+                self.assertEqual((name, part.get_content_type()), ("image[]", "image/png"))
+                uploads.append(part.get_payload(decode=True))
+            else:
+                fields[name] = part.get_payload(decode=True).decode()
+        self.assertEqual(uploads, [base64.b64decode(f["data"]) for f in files[1:]])
+        self.assertNotIn(b"private-", edit.content)
+        self.assertEqual(fields, dict(model="Ming-Image-0.2-Design", prompt=brief + "\n保留主体轮廓",
+                                      size="2496x1664", output_format="png", response_format="b64_json"))
+        direction, pure = self.director_calls
+        text, *pictures = direction["input"][0]["content"]
+        self.assertEqual(json.loads(text["text"])["brief"], brief)
+        self.assertEqual([p["image_url"] for p in pictures], ["data:image/png;base64," + f["data"] for f in files[1:]])
+        self.assertIn("2 张参考图", next(e["scale"] for e in events if e["type"] == "media"))
+        self.assertNotIn("base64", str(events))
+        self.assertIsInstance(pure["input"], str)
+        self.assertEqual(text_only.url.path, "/v1/images/generations")
+        self.assertEqual(json.loads(text_only.content)["prompt"], "新画一朵花")
+
+    async def test_image_edit_combines_upload_and_local_mention(self):
+        chat = await self.new(self.local)
+        root = self.server.data
+        Image.new("RGB", (12, 12), "blue").save(root / "样图.png")
+        data = base64.b64encode((web.ROOT / "tests/fixtures/pattern-0.png").read_bytes()).decode()
+        self.answers = [("load_tools", {"group": "图片生成"}), ("generate_image", {"prompt": "按图2风格转绘图1"}), "已完成"]
+        with patch.object(web, "DEFAULT_WORKSPACE", root), patch.dict(os.environ, ANT_LING_API_KEY="test"), \
+                patch("media_tools._generate", return_value=base64.b64decode(data)) as generate:
+            events = await self.chat(self.local, chat, "按 @样图.png 的风格转绘上传的图", images=[dict(data=data)])
+        self.assertEqual(events[-1]["type"], "done", events)
+        refs = generate.await_args.kwargs["references"]
+        self.assertEqual(len(refs), 2)
+        self.assertEqual(refs[0], "data:image/png;base64," + data)
+        self.assertNotEqual(refs[0], refs[1])
+        self.assertEqual(list(refs), [p["image_url"] for p in self.calls[0]["input"][-1]["content"]
+                                      if p["type"] == "input_image"])
+
+    async def test_missing_image_mention_cannot_silently_fall_back_to_text_generation(self):
+        chat = await self.new(self.local)
+        self.answers = [("load_tools", {"group": "图片生成"}), "请重新附图。"]
+        with patch.object(web, "DEFAULT_WORKSPACE", self.server.data), patch("media_tools.AsyncClient") as client:
+            events = await self.chat(self.local, chat, "把 @missing.png 转绘成水彩")
+        self.assertTrue(any(e.get("failed") and "missing.png" in e["label"] for e in events))
+        self.assertNotIn("图片生成", self.calls[0]["tools"][0]["parameters"]["properties"]["group"]["enum"])
+        self.assertNotIn("generate_image", [tool["name"] for tool in self.calls[-1]["tools"]])
+        client.assert_not_called()
+
     async def check_generated_media(self, client, *others):
         chat = await self.new(client)
         for other in others:
             await self.new(other)
-        resolution = "1080P" if client is self.lan else "480P"
-        brief = f"幼苗 {resolution} 9:16 11秒有声"
-        image = (web.ROOT / "docs/assets/soybean.png").read_bytes()
-        video = (web.ROOT / "tests/fixtures/clip.mp4").read_bytes()
+        image = (web.ROOT / "tests/fixtures/pattern-0.png").read_bytes()
         requests = []
-        results = {
-            "generation": {"submit_time": "2026-12-28 09:00:00.100", "scheduled_time": "2026-12-28 09:00:01.300",
-                           "end_time": "2026-12-28 09:00:56.667", "choices": [{"message": {"content": [
-                {"image": "https://p4-fdl.klingai.com/image?token=private"}]}}]},
-            "video-synthesis": {"video_url": "https://v4-fdl.kechuangai.com/clip?token=private"},
-        }
+        encoded = base64.b64encode(image).decode()
 
         def respond(request):
             requests.append(request)
-            name = request.url.path.split("/")[-1]
-            if request.method == "POST":
-                return httpx.Response(200, json={"output": {"task_id": name, "task_status": "PENDING"}})
-            if request.url.path.startswith("/api/v1/tasks/"):
-                return httpx.Response(200, json={"output": {"task_status": "SUCCEEDED", **results[name]}})
-            return httpx.Response(200, content={"image": image, "clip": video}[name])
+            return httpx.Response(200, json={"data": [{"b64_json": encoded}]})
 
-        self.plans = [dict(detail="逆光下的绒毛", shot="低机位构图"), dict(detail="叶片向右轻摆", shot="缓慢推近", sound="风声")]
+        self.plans = [dict(detail="逆光下的绒毛", shot="低机位构图")]
         self.answers = [
-            ("load_tools", {"group": "文生图"}), ("generate_image", {"prompt": "大豆插画 3:4"}),
-            ("load_tools", {"group": "文生视频"}),
-            ("generate_video", {"prompt": brief}),
+            ("load_tools", {"group": "图片生成"}), ("generate_image", {"prompt": "大豆插画 3:4"}),
             "生成完成。", "收到。",
         ]
-        with patch.dict(os.environ, DASHSCOPE_API_KEY="test-media-key"), \
-                patch("media_tools.POLL_SECONDS", {"kling/kling-v4-image-generation": 0, "kling/kling-v4.5-preview-video-generation": 0}), \
+        with patch.dict(os.environ, ANT_LING_API_KEY="test-media-key"), \
                 patch("media_tools.AsyncClient", side_effect=lambda **kw: httpx.AsyncClient(transport=httpx.MockTransport(respond))):
-            stream = asyncio.create_task(self.chat(client, chat, "生成插画和视频", web=False))
+            stream = asyncio.create_task(self.chat(client, chat, "生成插画", web=False))
             events = await asyncio.wait_for(stream, 3)
         self.assertEqual(events[-1]["type"], "done", events)
         media = [e for e in events if e["type"] == "media"]
-        self.assertEqual([e["model"] for e in media], ["Kling Image 4", "Kling 4.5 Preview"], events)
-        self.assertEqual([r.method for r in requests], ["POST", "GET", "GET"] * 2)
-        submissions = [r for r in requests if r.method == "POST"]
-        self.assertEqual([r.url.path.removeprefix("/api/v1/services/aigc/") for r in submissions],
-                         ["image-generation/generation", "video-generation/video-synthesis"])
-        payloads = [json.loads(r.content) for r in submissions]
-        self.assertEqual([p["model"] for p in payloads], ["kling/kling-v4-image-generation", "kling/kling-v4.5-preview-video-generation"])
-        self.assertEqual(len(self.director_calls), 2)
-        for request, kind in zip(self.director_calls, ("Kling Image 4", "Kling 4.5 Preview")):
-            self.assertIn(kind, request["instructions"])
-            self.assertEqual(request["model"], web.bot.DEFAULT_MODEL)
-            self.assertEqual(request["reasoning"]["effort"], "none")
-            self.assertNotIn("tools", request)
-            self.assertEqual(set(json.loads(request["input"])), {"brief", "model", "parameters"})
+        self.assertEqual([e["model"] for e in media], ["Ming-Image-0.2-Design"], events)
+        self.assertEqual([r.method for r in requests], ["POST"])
+        self.assertEqual(str(requests[0].url), "https://api.ant-ling.com/v1/images/generations")
+        self.assertEqual(requests[0].headers["Authorization"], "Bearer test-media-key")
+        self.assertNotIn("X-DashScope-Async", requests[0].headers)
+        payload = json.loads(requests[0].content)
+        director, = self.director_calls
+        self.assertIn("Ming-Image-0.2-Design", director["instructions"])
+        self.assertEqual(director["model"], web.bot.DEFAULT_MODEL)
+        self.assertEqual(director["reasoning"]["effort"], "none")
+        self.assertNotIn("tools", director)
+        self.assertEqual(json.loads(director["input"]), dict(brief="大豆插画 3:4", model=payload["model"],
+                                                            parameters=dict(resolution="2K", ratio="3:4")))
         image_prompt = "大豆插画 3:4\n逆光下的绒毛\n低机位构图"
-        video_prompt = brief + "\n叶片向右轻摆\n缓慢推近" + "\n风声"
-        self.assertEqual(payloads[0]["input"], {"messages": [{"role": "user", "content": [{"text": image_prompt}]}]})
-        self.assertEqual(payloads[1]["input"], {"prompt": video_prompt})
-        self.assertEqual([event["prompt"] for event in events if "prompt" in event], [image_prompt, video_prompt])
-        self.assertEqual(payloads[0]["parameters"], dict(n=1, result_type="single", aspect_ratio="3:4", resolution="4k"))
-        self.assertEqual(payloads[1]["parameters"], dict(duration=11, resolution=resolution.lower(), aspect_ratio="9:16"))
-        for payload, director in zip(payloads, self.director_calls):
-            self.assertEqual(json.loads(director["input"])["parameters"],
-                             payload["parameters"])
-            self.assertEqual(json.loads(director["input"])["model"], payload["model"])
-        for request in requests:
-            if request.method == "POST":
-                self.assertEqual(request.headers["X-DashScope-Async"], "enable")
-            if request.url.host == "cn-beijing.maas.qianwenaiapi.com":
-                self.assertEqual(request.headers["Authorization"], "Bearer test-media-key")
-            else:
-                self.assertNotIn("Authorization", request.headers)
-        self.assertNotIn("token=private", str(events) + str(self.calls))
+        self.assertEqual(payload, dict(model="Ming-Image-0.2-Design", prompt=image_prompt, size="1824x2432",
+                                       output_format="png", response_format="b64_json"))
+        self.assertEqual([event["prompt"] for event in events if "prompt" in event], [image_prompt])
+        self.assertNotIn(encoded, str(events) + str(self.calls))
         self.assertNotIn("test-media-key", str(events) + str(self.calls))
         saved = (await client.post("/api/open", json=dict(chat=chat))).json()["messages"][-1]
         self.assertEqual([b for b in saved["blocks"] if b["type"] == "media"], media)
-        photo_times, clip_times = [b["timingsMs"] for b in saved["blocks"] if "timingsMs" in b]
-        self.assertEqual((photo_times["queue"], photo_times["render"]), (1200, 55367))
-        self.assertEqual(set(clip_times), {"prepare", "request", "save"})
-        self.assertNotRegex(str(self.calls), "timingsMs|逆光下的绒毛|低机位构图|叶片向右轻摆")
-        photo, clip = [f"/media/{chat}/{e['file']}" for e in media]
+        photo_times, = [b["timingsMs"] for b in saved["blocks"] if "timingsMs" in b]
+        self.assertEqual(set(photo_times), {"prepare", "request", "save"})
+        self.assertNotRegex(str(self.calls), "timingsMs|逆光下的绒毛|低机位构图")
+
+        # 模拟升级前已保存在对话中的视频，仍应支持拖动、下载及资料空间权限隔离。
+        store = self.server.browsers[client.cookies["soy02"]]
+        video = (web.ROOT / "tests/fixtures/clip.mp4").read_bytes()
+        name, brief = "a" * 32 + ".mp4", "历史幼苗视频"
+        (store.media_dir(chat) / name).write_bytes(video)
+        _, _, reply, _ = store.begin(chat, brief)
+        store.set_scope(chat, reply["id"], "allow")
+        block = dict(type="media", file=name, model="Kling 4.5 Preview", scale="480P · 9:16 · 11 秒 · 有声")
+        blocks = [dict(type="tool", name="generate_video", subject=brief, label=block["scale"]), block]
+        store.checkpoint(chat, reply["id"], blocks)
+        store.checkpoint(chat, reply["id"], blocks, "done")
+        photo, clip = [f"/media/{chat}/{e['file']}" for e in [*media, block]]
         self.assertEqual((await client.get(photo)).content, image)
         for path in (photo, clip):
             for other in others:
@@ -893,13 +1651,13 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(part.status_code, 206)
         self.assertEqual(part.content, video[4:12])
         await self.chat(client, chat, "谢谢")
-        history = self.calls[-1]["input"][-2]["content"]
+        history = str(self.calls[-1]["input"])
         self.assertNotRegex(str(events) + history, r"¥|估价|预估")
         self.assertNotRegex(history, r"\[已生成(图片|视频)\]")
-        for label in ("图片已交付", "视频已交付", "4K · 3:4", f"{resolution} · 9:16 · 11 秒 · 有声"):
+        for label in ("图片已交付", "视频已交付", "2K · 3:4", block["scale"]):
             self.assertIn(label, history)
         items = (await client.post("/api/library", json={})).json()
-        self.assertEqual([item["file"] for item in items], [e["file"] for e in reversed(media)])
+        self.assertEqual([item["file"] for item in items], [name, media[0]["file"]])
         self.assertEqual([item["title"] for item in items], [brief, "大豆插画 3:4"])
         for other in others:
             self.assertEqual((await other.post("/api/library", json={})).json(), [])
@@ -967,15 +1725,270 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
         for url in (f"/media/{chat}/{name}", f"/library/{name}", f"/library/{name}?format=html"):
             self.assertEqual((await self.local.get(url)).status_code, 404)
 
+    async def test_on_demand_images_with_text_and_history(self):
+        chat = await self.new(self.lan)
+        raw = (web.ROOT / "tests/fixtures/pattern-0.png").read_bytes()
+        upload = dict(name="参考.png", data=base64.b64encode(raw).decode())
+        self.answers = [("load_tools", {"group": "图片展示"}),
+                        ("show_images", {"images": [dict(source="1", caption="附图"),
+                                                     dict(source="wiki:Soybean", caption="大豆植株")]}),
+                        "图文说明。", "已对比"]
+        with patch("image_tool.illustration", return_value=(dict(name="资料图", mime="image/png", data=raw),
+                                                           "https://commons.wikimedia.org/wiki/File:Soybean.png")) as get:
+            events = await self.chat(self.lan, chat, "展示这张图和大豆植株的配图。", images=[upload])
+        self.assertEqual(events[-1]["type"], "done", events)
+        get.assert_awaited_once_with("wiki:Soybean")
+        self.assertNotIn("show_images", {t["name"] for t in self.calls[0]["tools"]})
+        self.assertIn("show_images", {t["name"] for t in self.calls[1]["tools"]})
+        self.assertNotIn("generate_image", {t["name"] for t in self.calls[1]["tools"]})
+        self.assertNotIn("base64", str(events))
+        gallery, = [item for item in events if item["type"] == "gallery"]
+        first, second = gallery["items"]
+        self.assertEqual(first["id"], events[0]["user"]["blocks"][1]["id"])
+        self.assertEqual(second["caption"], "大豆植株")
+        path = f"/images/{chat}/{second['id']}"
+        self.assertEqual((await self.lan.get(path)).content, raw)
+        guest = await self.browser(False, login=False)
+        guest.cookies["soy02"] = self.lan.cookies["soy02"]
+        self.assertEqual((await guest.get(path)).status_code, 403)
+        saved = (await self.lan.post("/api/open", json={"chat": chat})).json()
+        self.assertIn(gallery, saved["messages"][-1]["blocks"])
+        self.assertEqual((await self.lan.post("/api/library", json={})).json(), [])
+        await self.chat(self.lan, chat, "对比一下")
+        self.assertIn("[已展示图片]附图、大豆植株", str(self.calls[-1]["input"]))
+        self.assertNotIn("show_images", {t["name"] for t in self.calls[-1]["tools"]})
+        await self.lan.post("/api/clear", json={"chat": chat})
+        self.assertEqual((await self.lan.get(path)).status_code, 404)
+
+    async def test_image_display_local_mention_no_network_or_path_resolution(self):
+        chat = await self.new(self.local)
+        root = self.server.data
+        Image.new("RGB", (12, 12), "blue").save(root / "样图.png")
+        self.answers = [("load_tools", {"group": "图片展示"}),
+                        ("show_images", {"images": [dict(source="1", caption="本轮附图"),
+                                                    dict(source="wiki:Soybean", caption="禁止联网"),
+                                                    dict(source="/private.png", caption="其他本机路径")]}),
+                        "已展示。"]
+        with patch.object(web, "DEFAULT_WORKSPACE", root), patch("image_tool.illustration") as get:
+            events = await self.chat(self.local, chat, "展示 @样图.png 并配说明", web=False)
+        get.assert_not_called()
+        gallery, = [item for item in events if item["type"] == "gallery"]
+        item, = gallery["items"]
+        self.assertEqual(item["caption"], "本轮附图")
+        path = f"/images/{chat}/{item['id']}"
+        self.assertEqual((await self.local.get(path)).headers["content-type"], "image/png")
+        self.assertEqual((await self.lan.get(path)).status_code, 403)
+
+    async def test_show_images_uses_successful_command_results_in_current_turn(self):
+        chat = await self.new(self.local)
+        db = self.server.stores["local"]
+        job = web.Reply(db, db.begin(chat, "查找图片"), web.bot.DEFAULT_MODEL, "high", "full", True, True)
+        command = SimpleNamespace(name="bash")
+        url = "https://static.wikia.nocookie.net/gallery/Example_(A).png?cb=42&lang=en"
+        ctx = SimpleNamespace(tool_call_id="cmd", tool_arguments='{"command":"echo https://ignored.example/a"}')
+        for result in ("退出码 1\nhttps://failed.example/img", f"退出码 0\nFile:A.png\t{url}\t1440x1080"):
+            await job.on_tool_start(ctx, None, command)
+            await job.on_tool_end(ctx, None, command, result)
+        self.assertEqual(job.image_links, {url})
+        self.assertEqual(web.image_links(f"![图]({url.replace('&', '&amp;')})。"), {url})
+        self.assertEqual(web.image_links(url.replace("/", r"\/").replace("&", r"\u0026")), {url})
+
+    async def test_display_reuses_read_image_only_in_same_local_turn(self):
+        chat = await self.new(self.local)
+        name = str(self.server.data / "样图.png")
+        Image.new("RGB", (10, 20), "green").save(name)
+        display = [("load_tools", {"group": "图片展示"}),
+                   ("show_images", {"images": [dict(source=name, caption="样图")]})]
+        self.answers = [("read", {"path": name}), *display, "配图说明。", *display, "请重新读取。"]
+        events = await self.chat(self.local, chat, "读取并展示本地图片", web=False)
+        gallery, = [item for item in events if item["type"] == "gallery"]
+        item, = gallery["items"]
+        self.assertEqual(item["caption"], "样图")
+        self.assertNotIn(name, str(item))
+        events = await self.chat(self.local, chat, "只展示这轮的图", web=False)
+        self.assertFalse(any(e["type"] == "gallery" for e in events))
+
+    async def test_web_images_deduplicate_and_limit_only_network_pictures_per_reply(self):
+        chat = await self.new(self.lan)
+        def show(*names):
+            return ("show_images", dict(images=[dict(source=n if n == "1" else "wiki:" + n, caption=n)
+                                                for n in names]))
+
+        async def fetch(source):
+            name = source[5:]
+            buf = BytesIO()
+            color = "red" if name == "thumbnail" else name
+            size = (64, 32) if name == "thumbnail" else (256, 128)
+            Image.new("RGB", size, color).save(buf, "JPEG" if name == "thumbnail" else "PNG")
+            mime = "image/jpeg" if name == "thumbnail" else "image/png"
+            return dict(name=name, mime=mime, data=buf.getvalue()), "https://example.org/" + name
+
+        load = ("load_tools", {"group": "图片展示"})
+        self.answers = [load, show("red", "red", "thumbnail", "blue"),
+                        show("blue", "green", "yellow", "purple"), show("orange", "1"), "已展示。",
+                        load, show("red", "blue", "green", "yellow", "orange"), "新一轮。"]
+        upload = dict(name="附图.png", data=base64.b64encode((web.ROOT / "tests/fixtures/pattern-0.png").read_bytes()).decode())
+        with patch("image_tool.illustration", side_effect=fetch) as get:
+            events = await self.chat(self.lan, chat, "搜索图片，也展示附图。", images=[upload])
+            items = [i for e in events if e["type"] == "gallery" for i in e["items"]]
+            self.assertEqual([i["caption"] for i in items], ["red", "blue", "green", "yellow", "1"])
+            self.assertEqual(items[-1]["link"], "")
+            self.assertFalse(any(e.get("failed") for e in events))
+            calls = [c.args[0] for c in get.await_args_list]
+            self.assertEqual(calls.count("wiki:red"), 1)
+            self.assertEqual(calls.count("wiki:blue"), 1)
+            self.assertNotIn("wiki:orange", calls)
+            events = await self.chat(self.lan, chat, "再展示一次。")
+        self.assertEqual([i["caption"] for e in events if e["type"] == "gallery" for i in e["items"]],
+                         ["red", "blue", "green", "yellow"])
+        self.assertNotIn("wiki:orange", [c.args[0] for c in get.await_args_list])
+
+    async def test_exa_image_misses_are_not_tool_failures_or_empty_galleries(self):
+        chat = await self.new(self.lan)
+        server = MCPServerStreamableHttp(params={"url": "https://example.invalid"})
+        server.list_tools = AsyncMock(return_value=[
+            Tool(name="web_search_exa", inputSchema={"type": "object", "properties": {"query": {"type": "string"}}})
+        ])
+        blocked, bad, good = ["https://example.org/" + name for name in ("403", "bad", "photo.jpg")]
+        server.call_tool = AsyncMock(return_value=CallToolResult(content=[
+            TextContent(type="text", text=f"Title: 配图\nURL: {blocked}\nText: {bad} {good}")
+        ]))
+        async def fetch(source):
+            if source == blocked:
+                httpx.Response(403, request=httpx.Request("GET", source)).raise_for_status()
+            if source == bad:
+                raise image_tool.ImageUnavailable("图源未解析到可用的公网地址")
+            return dict(name="图", mime="image/png", data=(web.ROOT / "tests/fixtures/pattern-0.png").read_bytes()), source
+
+        search = [("load_tools", {"group": "Exa网页搜索与读取"}), ("web_search_exa", {"query": "大豆"}),
+                  ("load_tools", {"group": "图片展示"})]
+        missing = [dict(source=blocked, caption="受限"), dict(source=bad, caption="失效")]
+        call = ("show_images", dict(images=missing))
+        self.answers = [*search, call, call, ("show_images", dict(images=[])), "没有找到可展示的图片。", *search,
+                        ("show_images", dict(images=missing + [dict(source=good, caption="大豆幼苗")])), "已展示。"]
+        with patch.object(web.MCPPool, "get", AsyncMock(return_value=server)), \
+                patch("image_tool.illustration", side_effect=fetch) as get:
+            events = await self.chat(self.lan, chat, "找些大豆配图")
+            self.assertEqual(get.await_count, 2)
+            self.assertFalse(any(e["type"] == "gallery" or e.get("failed") for e in events), events)
+            self.assertIn("没有找到可展示的相关图片", self.calls[-1]["input"][-1]["output"])
+            self.assertNotIn("公网地址", str(events))
+            events = await self.chat(self.lan, chat, "再查一次")
+        gallery, = [e for e in events if e["type"] == "gallery"]
+        self.assertNotIn("unavailable", gallery)
+        self.assertEqual([i["caption"] for i in gallery["items"]], ["大豆幼苗"])
+
+    async def test_wikipedia_search_pages_use_mediawiki_before_validating_the_image(self):
+        viewer = "https://en.wikipedia.org/wiki/Soybean#/media/File:"
+        self.assertEqual(web.image_links(viewer + "Flower.jpg " + viewer + "Pods.jpg"),
+                         {"https://en.wikipedia.org/wiki/File:Flower.jpg", "https://en.wikipedia.org/wiki/File:Pods.jpg"})
+        self.assertEqual(web.image_links("https://example.org/article#/media/File:Pods.jpg"), {"https://example.org/article"})
+        direct = "https://upload.wikimedia.org/wikipedia/commons/a/ab/Soybean.jpg"
+        info = {"imageinfo": [{"thumburl": direct}], "thumbnail": {"source": direct}, "pageimage": "Soybean.jpg"}
+        response = httpx.Response(200, json={"query": {"pages": [info]}},
+                                  request=httpx.Request("GET", "https://en.wikipedia.org/w/api.php"))
+        for page, title, prop in [("https://en.wikipedia.org/wiki/File:Soybean.jpg", "File:Soybean.jpg", "imageinfo"),
+                                  ("https://zh.m.wikipedia.org/wiki/文件%3ASoybean.jpg", "File:Soybean.jpg", "imageinfo"),
+                                  ("https://en.wikipedia.org/wiki/Soybean", "Soybean", "pageimages")]:
+            with patch("httpx.AsyncClient.get", return_value=response) as lookup, \
+                    patch("image_tool.public_image", return_value=("image/jpeg", b"raw")) as fetch:
+                _, link = await image_tool.illustration(page)
+            self.assertTrue(lookup.await_args.args[0].endswith(".wikipedia.org/w/api.php"))
+            self.assertEqual(lookup.await_args.kwargs["params"]["titles"], title)
+            self.assertEqual(lookup.await_args.kwargs["params"]["prop"], prop)
+            self.assertEqual(fetch.await_args.args[-1], direct)
+            self.assertEqual(link, page if prop == "imageinfo" else "https://commons.wikimedia.org/wiki/File:Soybean.jpg")
+
+    async def test_display_partial_results_and_link_errors(self):
+        chat = await self.new(self.lan)
+        blocked, good = "https://example.org/403.png", "https://example.org/image.png?x=1&y=2"
+        self.answers = [("load_tools", {"group": "图片展示"}),
+                        ("show_images", {"images": [dict(source=blocked, caption="图一"), dict(source=good, caption="图二")]}),
+                        "说明。"]
+        raw = (web.ROOT / "tests/fixtures/pattern-0.png").read_bytes()
+        async def get(source):
+            if source == blocked:
+                httpx.Response(403, request=httpx.Request("GET", blocked)).raise_for_status()
+            return dict(name="图片", mime="image/png", data=raw), source
+        with patch("image_tool.illustration", side_effect=get):
+            events = await self.chat(self.lan, chat, f"展示 [第一张]({blocked})、[第二张]({good})")
+        gallery, = [item for item in events if item["type"] == "gallery"]
+        item, = gallery["items"]
+        self.assertEqual((item["caption"], item["link"]), ("图二", good))
+        self.assertEqual(gallery["unavailable"], [dict(caption="图一", link=blocked, reason="图源拒绝访问（403）")])
+        self.assertIn("图源拒绝访问（403）", str(self.calls[-1]["input"]))
+        self.assertFalse(any(b.get("failed") for b in events))
+
+    async def test_file_page_rejection_shows_one_link_and_no_repeated_fetch(self):
+        chat = await self.new(self.lan)
+        source = "https://example.fandom.com/wiki/File:Preview.png"
+        call = ("show_images", {"images": [dict(source=source, caption="配图")]})
+        self.answers = [("load_tools", {"group": "图片展示"}), call, call, "来源不可用。", "确认"]
+        target = "https://static.wikia.nocookie.net/example/images/Preview.png"
+        response = httpx.Response(200, json={"query": {"pages": [{"imageinfo": [{"thumburl": target}]}]}},
+                                  request=httpx.Request("GET", "https://example.fandom.com/api.php"))
+        denied = httpx.HTTPStatusError("403", request=httpx.Request("GET", target), response=httpx.Response(403))
+        with patch("httpx.AsyncClient.get", return_value=response) as lookup, \
+                patch("image_tool.public_image", side_effect=denied) as fetch:
+            events = await self.chat(self.lan, chat, "查看 " + source)
+        lookup.assert_awaited_once()
+        self.assertEqual(lookup.await_args.kwargs["params"]["titles"], "File:Preview.png")
+        fetch.assert_awaited_once()
+        self.assertEqual(fetch.await_args.args[-1], target)
+        gallery, = [e for e in events if e["type"] == "gallery"]
+        self.assertFalse(gallery["items"])
+        self.assertEqual(gallery["unavailable"][0]["link"], source)
+        self.assertTrue(any("403" in b.get("subject", "") for b in events))
+        await self.chat(self.lan, chat, "图片显示了吗")
+        self.assertIn("[图源拒绝访问，仅提供链接]配图", str(self.calls[-1]["input"]))
+        self.assertNotIn("[已展示图片]配图", str(self.calls[-1]["input"]))
+
+    async def test_display_redirects_are_checked_before_every_request(self):
+        raw = (web.ROOT / "tests/fixtures/pattern-0.png").read_bytes()
+        seen = []
+        def send(request):
+            seen.append(request.headers["host"])
+            if request.url.path == "/unsafe":
+                return httpx.Response(302, headers={"location": "https://127.0.0.1/internal"})
+            if request.url.path == "/next":
+                return httpx.Response(302, headers={"location": "/actual.png"})
+            return httpx.Response(200, headers={"content-type": "image/png"}, content=raw)
+        async def lookup(host, *args, **kwargs):
+            ip = "198.18.8.1" if host != "127.0.0.1" else host
+            return [(None, None, None, None, (ip, 443))]
+        async with httpx.AsyncClient(transport=httpx.MockTransport(send)) as client:
+            with patch.object(asyncio.get_running_loop(), "getaddrinfo", side_effect=lookup):
+                mime, data = await image_tool.public_image(client, "https://images.unsplash.com/next")
+                self.assertEqual(mime, "image/png")
+                self.assertTrue(data)
+                for url in ("https://images.unsplash.com/unsafe", "https://unknown.example/test",
+                            "https://198.18.8.1/test", "https://user@images.unsplash.com/next"):
+                    with self.assertRaises(image_tool.ImageUnavailable):
+                        await image_tool.public_image(client, url)
+        self.assertEqual(seen, ["images.unsplash.com"] * 3)
+
+    async def test_display_rejects_untrusted_or_private_images(self):
+        chat = await self.new(self.lan)
+        self.answers = [("load_tools", {"group": "图片展示"}),
+                        ("show_images", {"images": [dict(source="https://127.0.0.1/a", caption="回环地址"),
+                                                    dict(source="https://unknown.example/a", caption="未知网址"),
+                                                    dict(source="file:///private.png", caption="本机路径")]}),
+                        "图片不可用。"]
+        with patch("httpx.AsyncClient.stream", side_effect=AssertionError) as network:
+            events = await self.chat(self.lan, chat, "请展示 https://127.0.0.1/a")
+        network.assert_not_called()
+        self.assertTrue(any(b.get("failed") and b.get("name") == "show_images" for b in events), events)
+        self.assertFalse(any(b["type"] == "gallery" for b in events))
+
     async def test_on_demand_table_direct_retry(self):
         chat = await self.new(self.local)
         table = dict(title="记录", columns=["编号", "结果"], rows=[["甲", "1"], ["乙", "2"]])
-        self.answers = [("load_tools", {"group": "表格展示"}), ("show_table", dict(table, rows=[["错列"]])),
+        self.answers = [("show_table", dict(table, rows=[["错列"]])),
                         ("show_table", table),
                         "完成。", "收到"]
         events = await self.chat(self.local, chat, "请用表格展示")
-        self.assertNotIn("show_table", {t["name"] for t in self.calls[0]["tools"]})
-        self.assertIn("show_table", {t["name"] for t in self.calls[1]["tools"]})
+        self.assertIn("show_table", {t["name"] for t in self.calls[0]["tools"]})
+        self.assertEqual(len(self.calls), 3)
         self.assertEqual([e for e in events if e["type"] == "table"], [dict(type="table", **table)], events)
         await self.chat(self.local, chat, "上一张表有几条？")
         self.assertIn("已展示表格", str(self.calls[-1]["input"]))
@@ -983,10 +1996,10 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
     async def test_media_failure_does_not_publish_files_or_resubmit(self):
         chat = await self.new(self.local)
         self.answers = [
-            ("load_tools", {"group": "文生视频"}),
-            ("generate_video", {"prompt": "晨光"}),
-            ("generate_video", {"prompt": "晨光"}),
-            "视频生成失败。",
+            ("load_tools", {"group": "图片生成"}),
+            ("generate_image", {"prompt": "晨光"}),
+            ("generate_image", {"prompt": "晨光"}),
+            "图片生成失败。",
         ]
         calls = []
 
@@ -994,17 +2007,17 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
             calls.append(request)
             return httpx.Response(403, json={"code": "AccessDenied", "message": "private server details"})
 
-        with patch.dict(os.environ, DASHSCOPE_API_KEY="test-media-key"), \
+        with patch.dict(os.environ, ANT_LING_API_KEY="test-media-key"), \
                 patch("media_tools.AsyncClient", side_effect=lambda **kw: httpx.AsyncClient(transport=httpx.MockTransport(denied))):
-            stream = asyncio.create_task(self.chat(self.local, chat, "生成一段视频", mode="full"))
+            stream = asyncio.create_task(self.chat(self.local, chat, "生成一张图片", mode="full"))
             events = await asyncio.wait_for(stream, 3)
         self.assertEqual([r.method for r in calls], ["POST"])
-        self.assertEqual(json.loads(calls[0].content)["parameters"], dict(resolution="480p", duration=5))
+        self.assertEqual(json.loads(calls[0].content)["size"], "2048x2048")
         self.assertNotIn("private server details", str(events) + str(self.calls))
         self.assertFalse(any(e["type"] == "media" for e in events))
-        failure = next(e for e in events if e["type"] == "tool" and e["name"] == "generate_video")
+        failure = next(e for e in events if e["type"] == "tool" and e["name"] == "generate_image")
         self.assertTrue(failure["failed"])
-        self.assertIn("AccessDenied", failure["label"])
+        self.assertIn("HTTP 403", failure["label"])
 
     def test_activity_identifies_unsuccessful_operations(self):
         for name, text in [("bash", "退出码 124\n命令执行超时"), ("edit", "未修改。请读取原文。"),
@@ -1060,16 +2073,16 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
                     self.fail(messages[-1])
                 await asyncio.sleep(0.01)
 
-    async def test_kling_waits_for_missing_title_before_submission(self):
+    async def test_ming_waits_for_missing_title_before_submission(self):
         chat = await self.new(self.local)
         question, title = "海报的标题是什么？", "春耕 2026 · 一粒种子"
         brief = "豆田海报，使用指定标题，禁止其他文字"
-        self.answers = [("load_tools", {"group": "文生图"}), ("generate_image", {"prompt": brief}), "完成"]
-        self.plans = [dict(question=question, options=[]), dict(detail="田垄延伸至远方", shot="上方为标题留白")]
-        with patch.dict(os.environ, DASHSCOPE_API_KEY="test"), patch("media_tools.AsyncClient"), \
+        self.answers = [("load_tools", {"group": "图片生成"}), ("generate_image", {"prompt": brief}), "完成"]
+        self.plans = [dict(question=question, options=[]), dict(ratio="3:4", detail="田垄延伸至远方", shot="上方为标题留白")]
+        with patch.dict(os.environ, ANT_LING_API_KEY="test"), patch("media_tools.AsyncClient"), \
                 patch("media_tools._generate", new_callable=AsyncMock) as generate, \
-                patch("media_tools._save_result", new_callable=AsyncMock, return_value=dict(
-                    file="a" * 32 + ".png", scale="海报", model="kling/kling-v4-image-generation")):
+                patch("media_tools._save_result", return_value=dict(
+                    file="a" * 32 + ".png", scale="海报", model="Ming-Image-0.2-Design")):
             stream = asyncio.create_task(self.chat(self.local, chat, "画海报"))
             msg = await self.pending_question(self.local, chat)
             self.assertEqual(msg["clarification"]["question"], question)
@@ -1082,19 +2095,48 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.director_calls), 2)
         parameters = json.loads(self.director_calls[-1]["input"])["parameters"]
         self.assertEqual(json.loads(self.director_calls[-1]["input"]),
-                         dict(brief=brief, model="kling/kling-v4-image-generation", question=question, answer=title,
+                         dict(brief=brief, model="Ming-Image-0.2-Design", question=question, answer=title,
                               parameters=parameters))
-        self.assertEqual(generate.await_args.args[-1], parameters)
+        self.assertEqual(parameters, dict(resolution="2K", ratio="auto"))
+        self.assertEqual(generate.await_args.args[-1], "1824x2432")
         self.assertEqual(generate.await_args.args[-2], f"{brief}\n{title}\n田垄延伸至远方\n上方为标题留白")
         self.assertIn(dict(type="clarified", question=question, answer=title), events)
 
+    async def test_ming_recovers_empty_plan_after_clarification_without_duplicate_submission(self):
+        chat = await self.new(self.local)
+        self.answers = [("load_tools", {"group": "图片生成"}), ("generate_image", {"prompt": "大豆海报"}), "已生成"]
+        self.plans = [dict(question="海报标题？"), dict(ratio="3:4", detail="", shot=""),
+                      dict(ratio="3:4", detail="保留标题区")]
+        image = (web.ROOT / "tests/fixtures/pattern-0.png").read_bytes()
+        requests = []
+
+        def respond(request):
+            requests.append(json.loads(request.content))
+            return httpx.Response(200, json={"data": [{"b64_json": base64.b64encode(image).decode()}]})
+
+        with patch.dict(os.environ, ANT_LING_API_KEY="test"), patch(
+                "media_tools.AsyncClient", side_effect=lambda **kw: httpx.AsyncClient(transport=httpx.MockTransport(respond))):
+            stream = asyncio.create_task(self.chat(self.local, chat, "画大豆海报"))
+            msg = await self.pending_question(self.local, chat)
+            payload = dict(chat=chat, message=msg["id"], action="clarify", id=msg["clarification"]["id"], answer="春耕")
+            (await self.local.post("/api/control", json=payload)).raise_for_status()
+            events = await asyncio.wait_for(stream, 3)
+        self.assertEqual([e["type"] for e in events if e["type"] in ("clarified", "progress", "media")],
+                         ["clarified", "progress", "media"])
+        self.assertEqual(len(self.director_calls), 3)
+        self.assertEqual(json.loads(self.director_calls[-1]["input"])["answer"], "春耕")
+        request, = requests
+        self.assertEqual(request["prompt"], "大豆海报\n春耕\n保留标题区")
+        self.assertEqual(request["size"], "1824x2432")
+        self.assertEqual(len((await self.local.post("/api/library", json={})).json()), 1)
+
     async def test_cancelled_or_invalid_media_plans_never_submit(self):
         chat = await self.new(self.local)
-        self.answers = [("load_tools", {"group": "文生视频"}), ("generate_video", {"prompt": "生成特写"}), "已取消",
-                        ("load_tools", {"group": "文生图"}), ("generate_image", {"prompt": "豆苗"}), "未生成"]
-        self.plans = [dict(question="特写要拍什么？", options=["叶片", "豆荚"]), {}]
-        with patch.dict(os.environ, DASHSCOPE_API_KEY="test"), patch("media_tools.AsyncClient") as client:
-            stream = asyncio.create_task(self.chat(self.local, chat, "拍一段特写视频"))
+        self.answers = [("load_tools", {"group": "图片生成"}), ("generate_image", {"prompt": "生成特写"}), "已取消",
+                        ("load_tools", {"group": "图片生成"}), ("generate_image", {"prompt": "豆苗"}), "未生成"]
+        self.plans = [dict(question="特写要拍什么？", options=["叶片", "豆荚"]), {}, {}]
+        with patch.dict(os.environ, ANT_LING_API_KEY="test"), patch("media_tools.AsyncClient") as client:
+            stream = asyncio.create_task(self.chat(self.local, chat, "画一张特写图"))
             msg = await self.pending_question(self.local, chat)
             self.assertEqual(msg["clarification"]["options"], ["叶片", "豆荚"])
             payload = dict(chat=chat, message=msg["id"], action="clarify", id=msg["clarification"]["id"], answer="取消")
@@ -1106,11 +2148,11 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.wait_for(stream, 3)
             self.assertIn("未收到有效的创作描述", str(self.calls[-1]["input"]))
             client.assert_not_called()
-        self.assertEqual(len(self.director_calls), 2)
+        self.assertEqual(len(self.director_calls), 3)
 
     async def test_stopping_a_paused_prompt_rewrite_skips_media_submission(self):
         chat = await self.new(self.local)
-        self.answers = [("load_tools", {"group": "文生视频"}), ("generate_video", {"prompt": "一片落叶"})]
+        self.answers = [("load_tools", {"group": "图片生成"}), ("generate_image", {"prompt": "一片落叶"})]
         planning, finish = asyncio.Event(), asyncio.Event()
 
         async def plan(*args):
@@ -1118,9 +2160,9 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
             await finish.wait()
             return {"shot": "跟随落叶下移"}
 
-        with patch.dict(os.environ, DASHSCOPE_API_KEY="test"), patch("media_tools.AsyncClient") as client, \
+        with patch.dict(os.environ, ANT_LING_API_KEY="test"), patch("media_tools.AsyncClient") as client, \
                 patch.object(web.MediaDirector, "plan", plan):
-            stream = asyncio.create_task(self.chat(self.local, chat, "生成落叶视频"))
+            stream = asyncio.create_task(self.chat(self.local, chat, "生成落叶插画"))
             await asyncio.wait_for(planning.wait(), 3)
             msg = (await self.local.post("/api/open", json=dict(chat=chat))).json()["messages"][-1]
             payload = dict(chat=chat, message=msg["id"])
@@ -1225,7 +2267,7 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_images_and_markdown(self):
         chat = await self.new(self.lan)
-        image = (web.ROOT / "docs/assets/soybean.png").read_bytes()
+        image = (web.ROOT / "tests/fixtures/pattern-0.png").read_bytes()
         self.answers = ["图片里有一颗小豆芽。"]
         events = await self.chat(self.lan, chat, "分析图像", images=[
             dict(name="soy.png", data=base64.b64encode(image).decode())])
@@ -1398,52 +2440,137 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
             saved = db.execute("SELECT blocks FROM messages WHERE id=?", (reply["id"],)).fetchone()
             self.assertEqual(json.loads(saved[0]), original)
 
-    def test_startup_message(self):
-        header = web.startup_message("local-url", ["lan-url", "lan-url"])
-        self.assertEqual(header.splitlines()[0], "SoyBuddy")
-        self.assertEqual(header.count("lan-url"), 1)
-        self.assertIn("本机    local-url", header)
-        self.assertNotIn("/online", header)
-        self.assertNotIn("/quit", header)
-        self.assertNotIn("本机 #", header)
-        self.assertNotIn("可信设备", web.startup_message("local-url", []))
+    def test_lan_address_ignores_proxy_and_loopback(self):
+        from ui.lan_access import lan_address, lan_ip
+        for host in ("198.18.0.1", "127.0.0.1", "8.8.8.8", "172.32.1.2", "::1"):
+            self.assertFalse(lan_ip(host))
+        for host in ("192.168.1.1", "172.16.20.30", "10.0.0.3"):
+            self.assertTrue(lan_ip(host))
+        with patch("ui.lan_access.socket.socket") as sock, patch("ui.lan_access.socket.gethostbyname_ex") as lookup:
+            sock.return_value.__enter__.return_value.getsockname.return_value = ("198.18.0.1", 10000)
+            lookup.return_value = ("host", [], ["127.0.0.1", "192.168.1.3"])
+            self.assertEqual(lan_address(), "192.168.1.3")
+            lookup.side_effect = OSError
+            self.assertEqual(lan_address(), "")
+
+    async def test_lan_status_stays_on_server(self):
+        with patch("builtins.print") as output, patch("sys.stdout.isatty", return_value=True):
+            web.show_lan(self.server, "192.168.10.15", 8765)
+            output.assert_called_once_with("SoyBuddy\n\n本机：  http://127.0.0.1:8765\n局域网：http://192.168.10.15:8765\n"
+                                           f"验证码：{self.server.lan.code}    局域网在线：0 人", end="\n\n", flush=True)
+            _, page = self.server.presence.join((False, "guest"))
+            prefix = f"\r\033[2A\033[2K验证码：{self.server.lan.code}    局域网在线："
+            output.assert_called_with(prefix + "1 人", end="\n\n", flush=True)
+            self.server.presence.leave((False, "guest"), page)
+            output.assert_called_with(prefix + "0 人", end="\n\n", flush=True)
+            self.server.close()
+        self.assertFalse(self.server.lan.origin)
+        self.assertFalse(self.server.lan.sessions)
+
+    async def test_redirected_status_uses_plain_text(self):
+        from io import StringIO
+        with patch("sys.stdout", new_callable=StringIO) as output:
+            web.show_lan(self.server, "192.168.10.15", 8765)
+            self.server.presence.join((False, "guest"))
+            self.server.close()
+        status = f"验证码：{self.server.lan.code}    局域网在线："
+        self.assertEqual(output.getvalue(), "SoyBuddy\n\n本机：  http://127.0.0.1:8765\n局域网：http://192.168.10.15:8765\n"
+                         + status + "0 人\n\n" + status + "1 人\n" + status + "0 人\n")
+
+    async def test_lan_random_code_and_login_expire_on_restart(self):
+        guest = await self.browser(False, login=False)
+        code = self.server.lan.code
+        login = await guest.get("/")
+        self.assertIn('id="code"', login.text)
+        self.assertNotIn("/chat.css", login.text)
+        self.assertIn('<img src="/assets/soybean.png"', login.text)
+        self.assertEqual(login.headers["cache-control"], "no-store")
+        self.assertRegex(code, r"^[1-9][0-9]{3}$")
+        self.assertIn('maxlength="4"', login.text)
+        self.assertIn('pattern="[0-9]{4}"', login.text)
+        self.assertEqual((await guest.get("/", headers={"x-forwarded-proto": "http"})).status_code, 403)
+        async with httpx.AsyncClient(base_url=self.server.lan.origin, transport=httpx.ASGITransport(
+                app=self.server.app, client=("8.8.8.8", 3210))) as outside:
+            self.assertEqual((await outside.get("/")).status_code, 403)
+            self.assertEqual((await outside.post("/api/verify", headers={"Origin": self.server.lan.origin},
+                                                 json={"code": code})).status_code, 403)
+        self.assertNotIn(code, login.text)
+        self.assertNotIn(self.server.local_key, login.text)
+        for token in ("", code, self.server.local_key):
+            resp = await guest.post("/api/index", headers={"X-Soybean": token}, json={})
+            self.assertEqual(resp.status_code, 401)
+        for headers in ({"origin": "https://other.example"}, {"host": "other.example"}, {"x-forwarded-proto": "http"}):
+            self.assertEqual((await guest.post("/api/verify", headers=headers, json={"code": code})).status_code, 403)
+        response = await guest.post("/api/verify", json={"code": code})
+        self.assertEqual(response.json(), {"ok": True})
+        self.assertEqual(self.server.lan.code, code)
+        self.assertIn("HttpOnly", response.headers["set-cookie"])
+        self.assertNotIn("Secure", response.headers["set-cookie"])
+        self.assertIn("SameSite=strict", response.headers["set-cookie"])
+        self.assertIn('id="prompt"', (await guest.get("/")).text)
+        data = (await guest.post("/api/index", headers={"X-Soybean": self.server.local_key}, json={})).json()
+        self.assertFalse(data["local"])
+        self.assertFalse(data["settings"])
+        self.assertEqual(data["modes"], {"qa": "问答模式"})
+        second = await self.browser(False, login=False)
+        self.assertEqual((await second.post("/api/verify", json={"code": code})).status_code, 200)
+        self.assertNotEqual(guest.cookies["soy02"], second.cookies["soy02"])
+        self.assertEqual(self.server.lan.code, code)
+        # 固定第二次的随机值，避免独立随机取值偶尔相同。
+        with patch("ui.lan_access.secrets.randbelow", return_value=int(code) % 9000):
+            self.server.lan = web.LanAccess()
+        self.server.lan.origin = str(guest.base_url).rstrip("/")
+        self.assertEqual((await guest.post("/api/index", json={})).status_code, 401)
+        self.assertEqual((await guest.post("/api/verify", json={"code": code})).status_code, 403)
+        self.server.lan.failures.clear()
+        self.assertEqual((await guest.post("/api/verify", json={"code": self.server.lan.code})).status_code, 200)
+        stranger = await self.browser(False, login=False)
+        stranger.cookies["soy02"] = guest.cookies["soy02"]
+        self.assertEqual((await stranger.post("/api/index", json={})).status_code, 401)
+        for _ in range(8):
+            self.assertEqual((await stranger.post("/api/verify", json={"code": "0000"})).status_code, 403)
+        self.assertEqual((await stranger.post("/api/verify", json={"code": "0000"})).status_code, 429)
+        self.assertEqual((await guest.post("/api/index", json={})).status_code, 200)
 
     async def test_presence_counts_browsers_and_tracks_tabs(self):
         online = self.server.presence
-        self.assertEqual(online.summary(), "局域网在线  0 人")
+        counts = []
+        online.on_change = lambda: counts.append(len(online.pages))
+        self.assertEqual(online.summary(), "局域网在线：0 人")
         host = (await self.local.post("/api/index", json={})).json()
         watch = asyncio.create_task(self.local.post("/api/watch", json={"page": host["page"]}))
         await asyncio.sleep(0.02)
-        self.assertEqual(online.summary(), "局域网在线  0 人")
+        self.assertEqual(online.summary(), "局域网在线：0 人")
         one = (await self.lan.post("/api/index", json={})).json()
         tab = (await self.lan.post("/api/index", json={})).json()
         other = await self.browser(False)
         two = (await other.post("/api/index", json={})).json()
         self.assertEqual([r["user_no"] for r in [host, one, tab, two]], [None, "#001", "#001", "#002"])
         self.assertNotEqual(one["page"], tab["page"])
-        self.assertEqual(online.summary(), "局域网在线  2 人")
+        self.assertEqual(online.summary(), "局域网在线：2 人")
         self.assertNotIn(two["user_no"], json.dumps(one))
         for client, page in [(self.lan, one), (self.lan, one), (self.lan, two)]:
             self.assertEqual((await client.post("/api/leave", json={"page": page["page"]})).status_code, 200)
         self.assertEqual(len(online.pages), 2)
         await self.lan.post("/api/leave", json={"page": tab["page"]})
-        self.assertEqual(online.summary(), "局域网在线  1 人")
+        self.assertEqual(online.summary(), "局域网在线：1 人")
         self.assertEqual((await self.lan.post("/api/index", json={})).json()["user_no"], one["user_no"])
-        self.assertEqual(online.summary(), "局域网在线  2 人")
+        self.assertEqual(online.summary(), "局域网在线：2 人")
         self.server.close()
         self.assertTrue((await asyncio.wait_for(watch, 2)).json()["closed"])
-        self.assertEqual(online.summary(), "局域网在线  0 人")
+        self.assertEqual(counts, [1, 2, 1, 2, 0])
+        self.assertEqual(online.summary(), "局域网在线：0 人")
 
     async def test_presence_expires_and_reconnects(self):
         online = self.server.presence
         online.timeout = 0.01
         info = (await self.lan.post("/api/index", json={})).json()
         await asyncio.sleep(0.04)
-        self.assertEqual(online.summary(), "局域网在线  0 人")
+        self.assertEqual(online.summary(), "局域网在线：0 人")
         online.timeout = 60
         watch = asyncio.create_task(self.lan.post("/api/watch", json={"page": info["page"]}))
         await asyncio.sleep(0.02)
-        self.assertEqual(online.summary(), "局域网在线  1 人")
+        self.assertEqual(online.summary(), "局域网在线：1 人")
         self.server.close()
         self.assertTrue((await asyncio.wait_for(watch, 2)).json()["closed"])
 
@@ -1454,7 +2581,7 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(response.status_code, 403)
             self.assertFalse(self.server.closing.is_set())
         # The LAN link is still restricted if opened from the host computer.
-        local_lan = await self.local.post("/api/quit", headers={"X-Soybean": self.server.lan_key}, json={})
+        local_lan = await self.local.post("/api/quit", headers={"X-Soybean": self.server.lan.code}, json={})
         self.assertEqual(local_lan.status_code, 403)
         self.assertFalse(self.calls)
         self.answers = ["仍然可以使用。"]

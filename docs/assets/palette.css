@@ -1,28 +1,29 @@
-/* 聊天页的界面色。陶土色用于操作，深色用于小字和选中状态。 */
+/* 豆田水彩。操作和选中状态使用深绿，错误单独用陶红。 */
 :root {
-  --ink: #282720;
-  --secondary: #554f46;
-  --muted: #706c63;
-  --paper: #fdfcf9;
-  --rail: #f4f3ee;
-  --bubble: #efeee8;
-  --highlight: #eae8e1;
-  --pressed: #e5e2d9;
-  --line: #e3e1da;
-  --rust: #b35632;
-  --rust-ink: #994623;
-  --rust-deep: #87381e;
-  --rust-tint: #f8ebe3;
-  --rust-line: #dba78f;
-  --rust-ring: #b3563224;
-  accent-color: var(--rust);
-  -webkit-tap-highlight-color: var(--rust-ring);
+  --ink: #20382f;
+  --secondary: #3f584b;
+  --muted: #5d7267;
+  --paper: #f9fbf7;
+  --rail: #eff6eb;
+  --bubble: #e6f1e2;
+  --highlight: #dcecd8;
+  --pressed: #d2e6ce;
+  --line: #dce6d9;
+  --accent: #347553;
+  --accent-ink: #286342;
+  --accent-deep: #1b4833;
+  --accent-tint: #e6f3e6;
+  --accent-line: #95c3a2;
+  --accent-ring: #34755324;
+  --error: #9a4337;
+  accent-color: var(--accent);
+  -webkit-tap-highlight-color: var(--accent-ring);
 }
 ::selection {
   color: var(--ink);
-  background: #f1d2c2;
+  background: #cce9cc;
 }
 :focus-visible {
-  outline: 2px solid var(--rust);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }

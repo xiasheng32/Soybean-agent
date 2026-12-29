@@ -84,11 +84,11 @@ def convert_live_photo(source: Image.Image, *, raw: bytes | None = None, prepare
     return Photo(data, live or prepared == "live")
 
 
-def encode_image(source: Image.Image) -> tuple[str, bytes]:
+def encode_image(source: Image.Image, *, jpeg=False) -> tuple[str, bytes]:
     photo = convert_live_photo(source)
     if photo:
         return "image/jpeg", photo.jpeg
-    return _encode(source, jpeg=False)
+    return _encode(source, jpeg=jpeg)
 
 
 def image_url(file: Path) -> str:
@@ -124,17 +124,22 @@ def user_message(question: str, root: Path) -> dict:
     ]}
 
 
-def forward_tool_images(data: CallModelData) -> ModelInputData:
+def forward_tool_images(data: CallModelData, *, vision=True) -> ModelInputData:
     """将工具图片放在同批工具结果之后，兼容只接收文本工具输出的平台。"""
     messages = []
     images = []
     for item in data.model_data.input:
         output = item.get("output") if item.get("type") == "function_call_output" else None
         if isinstance(output, list):
-            pictures = [p for p in output if p.get("type") == "input_image"]
+            pictures = [p for p in output if isinstance(p, dict) and p.get("type") == "input_image"]
             if pictures:
-                images.extend(pictures)
-                item = {**item, "output": "图片已读取，见随后的图片消息。"}
+                if vision:
+                    images.extend(pictures)
+                    note = "图片已读取，见随后的图片消息。"
+                else:
+                    note = "Pro 无法查看图片，请提示用户切换到 Flash，不要重复读取。"
+                text = [p["text"] for p in output if isinstance(p, dict) and p.get("type") == "input_text" and isinstance(p.get("text"), str)]
+                item = {**item, "output": "\n".join([*text, note])}
         if images and item.get("type") != "function_call_output":
             messages.append({"role": "user", "content": images})
             images = []

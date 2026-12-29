@@ -2,7 +2,6 @@
 openai-agents>=0.30,<0.31
 openai>=3.70,<4
 mcp>=2.3,<3
-keyring>=25,<27
 python-dotenv>=1.2,<2
 pydantic>=2,<3
 httpx>=0.28,<1
@@ -13,7 +12,6 @@ python-calamine>=0.11,<0.12
 openpyxl>=3.1,<4
 python-pptx>=1,<2
 pdfplumber>=0.11,<1
-psutil>=7,<8
 uvicorn>=0.40,<1
 starlette>=1.0,<2
 ruamel.yaml>=0.18.16,<0.20

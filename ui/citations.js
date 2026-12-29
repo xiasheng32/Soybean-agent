@@ -1,4 +1,4 @@
-import { el } from './ui.js';
+import { el, icon } from './ui.js';
 
 function webURL(value) {
   try {
@@ -86,6 +86,7 @@ export function linkCitations(div, sources) {
   const pages = new Map([...sources.values()].map(item => [item.url.href, item]));
   const titles = new Map();
   for (const link of div.querySelectorAll('a')) {
+    if (link.classList.contains('picture-source')) continue;
     const label = link.textContent.trim();
     const href = link.getAttribute('href');
     const ref = href.match(/^#source-(\d+)$/i);
@@ -113,23 +114,54 @@ export function linkCitations(div, sources) {
     }
   }
   linkNumbers(div, sources);
-  // Repeated markers can span adjacent Markdown links and plain text, e.g. [1](…)【1】.
-  const adjacent = new Set();
+  if (titles.size) addMissingBadges(div, titles);
+  // 相邻标记可能横跨 Markdown 链接和纯文本。按网址去重，保留每个不同页面。
+  let group = new Map();
+  function fold() {
+    const [first, ...rest] = group.values();
+    group.clear();
+    if (!rest.length || (rest.length === 1 && first.hostname !== rest[0].hostname)) return;
+    const toggle = el('button', 'citation-more');
+    toggle.type = 'button';
+    function reveal(open) {
+      for (const link of rest) link.hidden = !open;
+      toggle.textContent = open ? '收起' : '+' + rest.length;
+      toggle.setAttribute('aria-label', open ? '收起来源' : '查看另外 ' + rest.length + ' 个来源');
+      toggle.setAttribute('aria-expanded', String(open));
+    }
+    reveal(false);
+    toggle.onclick = () => reveal(rest[0].hidden);
+    rest.at(-1).after(toggle);
+  }
   for (const badge of div.querySelectorAll('a.citation')) {
     let prev = badge.previousSibling;
     while (prev?.nodeType === Node.TEXT_NODE && !prev.data.trim()) prev = prev.previousSibling;
-    if (!prev?.classList?.contains('citation')) adjacent.clear();
-    if (adjacent.has(badge.href)) badge.remove();
-    else adjacent.add(badge.href);
+    if (!prev?.classList?.contains('citation')) fold();
+    if (group.has(badge.href)) badge.remove();
+    else group.set(badge.href, badge);
   }
-  if (titles.size) addMissingBadges(div, titles);
+  fold();
 }
 
 export function showSourceFallback(view, resize) {
-  // Unannotated search results belong to the reply as a whole, not to any particular claim.
-  if (!view.node.isConnected || view.node.querySelector(':scope > .markdown .citation, :scope > .source-list')) return;
-  const row = el('div', 'source-list', '检索来源');
-  for (const source of view.sources.values()) row.append(citationLink(source));
-  view.node.append(row);
+  // 未标注到具体结论的检索结果放在文末，默认只占一行。
+  if (!view.node.isConnected || view.node.querySelector('.citation, :scope > .source-list')) return;
+  const unique = new Map([...view.sources.values()].map(page => [page.url.href, page]));
+  if (!unique.size) return;
+  const details = el('details', 'source-list');
+  const summary = el('summary', '', '检索来源');
+  summary.append(el('span', '', String(unique.size)), icon('chevron'));
+  const list = el('div', 'source-pages');
+  for (const page of unique.values()) {
+    const host = page.url.hostname.replace(/^www\./, '');
+    const link = citationLink(page);
+    link.className = 'source-page';
+    link.replaceChildren(el('span', 'source-number', String(page.id)), el('bdi', '', page.title || host));
+    if (page.title && page.title !== host) link.append(el('small', '', host));
+    link.append(icon('arrow'));
+    list.append(link);
+  }
+  details.append(summary, list);
+  view.node.append(details);
   resize();
 }

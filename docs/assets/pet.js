@@ -5,7 +5,15 @@ const ink = {
   h: '#fff1bb', w: '#fffcf5', b: '#ff815c', r: '#a62f40', p: '#fa535f', f: '#ffabb0',
   v: '#367422', l: '#5d9414', a: '#7caf1e', i: '#c4dd3a', n: '#355471', u: '#65bfd4', z: '#c9edf2',
   d: '#26344d', s: '#8298b5', m: '#bbcadc', t: '#25888d', j: '#78eaaa', q: '#e3a45b',
+  shadow: '#60462a42', halo: '#60462a1a', plum: '#6d4075', dusk: '#434585', lilac: '#d4baff',
 };
+
+const boards = [
+  { id: 'bolt', name: '薄荷闪电', grip: 'n', rim: 'p', base: 't', wheel: 'g', mark: 'j' },
+  { id: 'bean', name: '青芽', grip: 'v', rim: 'i', base: 'l', wheel: 'j', mark: 'y' },
+  { id: 'sakura', name: '樱花', grip: 'r', rim: 'f', base: 'p', wheel: 'f', mark: 'w' },
+  { id: 'night', name: '星夜', grip: 'dusk', rim: 'lilac', base: 'plum', wheel: 'u', mark: 'h' },
+];
 
 const leftLeaf = [
   '.....kkkkkkk.......',
@@ -63,19 +71,25 @@ const brush = [
 const trickClips = {
   ollie: [15, 5], kickflip: [17, 9], shoveIt: [17, 7], manual: [22, 10], indy: [18, 8],
 };
+const ridingClips = {
+  ...trickClips, treFlip: [22, 10], flowerJump: [24, 11], glance: [16, 9], wobble: [18, 7],
+};
 const clips = {
+  emerge: [15, 13], dna: [32, 8], bug: [30, 12], book: [18, 8], nod: [9, 4],
+  peek: [42, 6], umbrella: [32, 8], frost: [28, 7], festival: [28, 12],
+  perch: [38, 18], yawn: [18, 8], waveBack: [12, 5],
   idle: [57, 0], wave: [72, 5], listen: [34, 9], photo: [38, 8],
   think: [36, 14], wait: [24, 10], write: [16, 5], draw: [28, 20],
   inspect: [32, 11], sleep: [32, 16], cheer: [17, 4], oops: [22, 8],
   wink: [9, 3], heart: [18, 9], dance: [22, 6], bloom: [22, 12],
   plant: [38, 12], water: [36, 22], pull: [36, 24], pick: [36, 13], cook: [32, 11],
   computer: [32, 19], browse: [32, 7], skate: [36, 4], skip: [36, 6],
-  ...trickClips,
+  sit: [40, 8], nap: [40, 12], ...ridingClips,
 };
 const headroom = 31;
 
-function paint(ctx, pose, t, direction = 1, turn = null) {
-  const skating = pose === 'skate' || !!trickClips[pose] || !!turn;
+function paint(ctx, pose, t, direction = 1, turn = null, motion = {}) {
+  const skating = pose === 'skate' || !!ridingClips[pose] || !!turn;
   const rect = (color, x, y, w = 1, h = 1) => {
     ctx.fillStyle = ink[color];
     ctx.fillRect(x, y, w, h);
@@ -126,13 +140,19 @@ function paint(ctx, pose, t, direction = 1, turn = null) {
     stamp(['....cc', '...ccc', '..ccc.', '.ccc..', 'cc....'], 27, 35);
   }
 
-  function leaves(tilt) {
+  function leaves(tilt, sway = 0, droop = 0) {
     rect('k', 22, 11, 5, 8);
     rect('k', 20, 13, 9, 3);
     rect('l', 23, 13, 3, 5);
-    stamp(leftLeaf, 5, 3 + tilt);
-    stamp(rightLeaf, 26, 8 - tilt);
-    stamp(['..kk.', '.kik.', 'kiilk', 'kllvk', '.kkk.'], 22, 8);
+    // The stalk stays anchored while the tips bend in the wind and rebound on landing.
+    const root = Math.round(sway / 2);
+    if (root || droop) {
+      line('k', 24, 15, 24 + root, 11 + droop, 5);
+      line('l', 24, 15, 24 + root, 11 + droop, 3);
+    }
+    stamp(leftLeaf, 5 + sway, 3 + tilt + droop);
+    stamp(rightLeaf, 26 + sway, 8 - tilt + droop);
+    stamp(['..kk.', '.kik.', 'kiilk', 'kllvk', '.kkk.'], 22 + root, 8 + droop);
     rect('l', 23, 14, 4, 2);
   }
 
@@ -328,7 +348,7 @@ function paint(ctx, pose, t, direction = 1, turn = null) {
   // Keep hands, props and scenery on separate layers from the moving body.
   function actor(x, y, { eyes = t === 18 ? 'blink' : 'open', mouth = 'smile',
     look = 0, tilt = 0, left = 'front', right = 'front', feet = 41,
-    facing = skating ? direction : 0 } = {}) {
+    facing = skating ? direction : 0, lookY = 0, sway = 0, droop = 0 } = {}) {
     move(x, y, () => {
       if (feet !== null) {
         stamp(shoe, 15, feet - y);
@@ -336,16 +356,40 @@ function paint(ctx, pose, t, direction = 1, turn = null) {
       }
       arms(left, right);
       bean();
-      if (skating) move(Math.round(-2 * facing), 0, () => leaves(tilt));
-      else leaves(tilt);
-      face(eyes, mouth, look, 0, facing);
+      leaves(tilt, sway, droop);
+      face(motion.tap ? 'wink' : eyes, motion.tap ? 'happy' : mouth, look, lookY, facing);
     });
   }
 
   ctx.clearRect(-4, -headroom, 56, 49 + headroom);
-  const pen = { rect, stamp, star, line, actor };
-  if (turn) return drawTurn(pen, turn);
-  if (skating) return skate(pen, t, pose, direction);
+  const pen = { rect, stamp, star, line, actor, motion, board: motion.board || boards[0] };
+  if (pose === 'emerge') {
+    const rise = [42, 39, 34, 27, 18, 8, 0, -4, -2, 1, 0, 0, 0, 0, 0][t];
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(-4, -headroom, 56, headroom + 46);
+    ctx.clip();
+    actor(0, rise, { feet: 41 + Math.min(0, rise), tilt: t < 11 ? Math.round(Math.sin(t * 2) * 2) : 0,
+      eyes: t < 5 ? 'closed' : t < 10 ? 'happy' : 'open', mouth: t < 6 ? 'round' : 'happy',
+      left: t < 9 ? 'out' : 'down', right: t < 6 || t === 11 || t === 12 ? 'out' : 'up' });
+    ctx.restore();
+    if (t < 8) soil(pen, 24);
+    if (t >= 4 && t <= 10) {
+      for (const sign of [-1, 1]) {
+        rect('c', 23 + sign * (10 + t), 35 + Math.round((t - 7) ** 2), 3, 2);
+        rect('q', 23 + sign * (13 + t), 30 + Math.round((t - 7) ** 2), 2, 2);
+      }
+    }
+    return;
+  }
+  if (homeScenes[pose]) return homeScenes[pose](pen, t);
+  if (pose === 'sit' || pose === 'nap') return rest(pen, t, pose === 'nap');
+  if (skating) {
+    if (turn) drawTurn(pen, turn);
+    else skate(pen, t, pose, direction);
+    if (motion.tap) star(24 - 20 * direction, 6 - motion.tap, motion.tap < 3 ? 2 : 1);
+    return;
+  }
   if (scenes[pose]) return scenes[pose](pen, t);
 
   let eyes = 'open', mouth = 'smile', left = 'down', right = 'down';
@@ -353,6 +397,26 @@ function paint(ctx, pose, t, direction = 1, turn = null) {
   if (t === 18 || t === 43) eyes = 'blink';
   if (t % 32 >= 28) tilt = 1;
   switch (pose) {
+    case 'peek':
+      dy = 1;
+      lookY = 2;
+      lookX = 1;
+      tilt = 1;
+      break;
+    case 'nod':
+      dy = [0, 1, 3, 2, 0, -1, 0, 1, 0][t];
+      lookY = Math.max(0, dy - 1);
+      eyes = t < 6 ? 'happy' : 'open';
+      mouth = 'happy';
+      tilt = Math.sign(dy);
+      break;
+    case 'frost':
+      tilt = t % 6 < 3 ? -1 : 1;
+      left = right = 'front';
+      eyes = t % 12 < 3 ? 'closed' : 'open';
+      mouth = 'round';
+      break;
+    case 'waveBack':
     case 'wave':
       if (t < 14) {
         right = t % 6 < 3 ? 'out' : 'up';
@@ -367,6 +431,7 @@ function paint(ctx, pose, t, direction = 1, turn = null) {
       eyes = 'wink';
       mouth = 'happy';
       tilt = -1;
+      dx = 1;
       break;
     case 'listen':
       lookX = t < 12 ? -1 : t < 24 ? 1 : 0;
@@ -420,6 +485,7 @@ function paint(ctx, pose, t, direction = 1, turn = null) {
       left = lift === 1 ? 'out' : 'up';
       right = lift === 1 ? 'up' : 'out';
       break;
+    case 'festival':
     case 'bloom':
       eyes = t < 6 ? 'closed' : 'happy';
       mouth = t < 6 ? 'round' : 'happy';
@@ -439,6 +505,10 @@ function paint(ctx, pose, t, direction = 1, turn = null) {
       tilt = -1;
       break;
   }
+  if (pose === 'wave' || pose === 'idle') {
+    lookX = motion.lookX || 0;
+    lookY = motion.lookY || 0;
+  }
 
   ctx.save();
   ctx.translate(dx, dy);
@@ -450,7 +520,112 @@ function paint(ctx, pose, t, direction = 1, turn = null) {
   leaves(tilt);
   face(eyes, mouth, lookX, lookY);
   effects();
+  if (pose === 'frost') {
+    stamp(['..zzzzzz..', 'zzwwwwzzzz', 'z..z.....z'], 8, 3 + tilt);
+    stamp(['..zzzz.', 'zzwwwzz'], 31, 8 - tilt);
+    hold(14, 33);
+    if (t % 12 < 8) star(43, 13, 2);
+  }
+  if (pose === 'festival') {
+    const height = Math.max(0, Math.min(12, t * 2, (28 - t) * 2));
+    rect('v', 23, 10 - height, 3, height + 1);
+    stamp(blossom, 19, 3 - height);
+    for (let i = 0; i < 10; ++i) {
+      const age = t - i;
+      if (age < 0 || age > 17) continue;
+      const x = 23 + (i % 2 ? -1 : 1) * Math.round(4 + 19 * Math.sin(Math.PI * age / 23));
+      const y = -6 + Math.round(age * age / 6);
+      if (i % 3 === 0) star(x, y, 1);
+      else stamp(['.f.', 'fpp', '.p.'], x, y);
+    }
+  }
   ctx.restore();
+}
+
+// The welcome screen has room for larger props. Keep these out of the random click rotation.
+const homeScenes = {
+  dna({actor, rect, line, stamp}, t) {
+    actor(-7, 0, {look: 1, left: 'down', tilt: Math.sign(Math.sin(t / 4))});
+    for (const x of [8, 19]) {
+      rect('d', x, 21, 9);
+      rect('d', x, 22, 1, 6);
+      rect('d', x + 8, 22, 1, 6);
+      rect('d', x + 1, 28, 7);
+      rect('w', x + 1, 22, 2);
+    }
+    rect('d', 16, 24, 4);
+    const coil = y => Math.round(6 * Math.cos((y - t / 2) * Math.PI / 12));
+    for (let y = 0; y < 31; y += 3) {
+      const dx = coil(y);
+      line('lilac', 40 - dx, 8 + y, 40 + dx, 8 + y, 2);
+    }
+    for (let y = 0; y < 31; y++) {
+      for (const sign of [-1, 1]) {
+        line(sign < 0 ? 'dusk' : 't', 40 + sign * coil(y), 8 + y, 40 + sign * coil(y + 1), 9 + y, 2);
+      }
+    }
+    stamp(paw, 27, 32, true);
+  },
+  bug({actor, rect, stamp, line, star}, t) {
+    const x = 37 + Math.round(2 * Math.sin(t / 4));
+    actor(-8, 0, {look: 2, lookY: 1, tilt: -1, left: 'down'});
+    stamp(leftLeaf, 30, 31);
+    line('d', x - 4, 30, x - 13, 39, 5);
+    line('q', x - 4, 30, x - 13, 39, 2);
+    stamp(paw, x - 16, 35);
+    for (let y = -10; y <= 10; y++) {
+      const w = Math.round(Math.sqrt(100 - y * y));
+      rect('n', x - w, 24 + y, w * 2 + 1);
+      if (Math.abs(y) <= 8) rect('z', x - w + 2, 24 + y, w * 2 - 3);
+    }
+    stamp(['...dd...', '..dddd..', '.dppppd.', 'dprpdrpd', 'dpppdppd',
+      'dprpdrpd', '.dppppd.', '..dddd..'], x - 4, 20 + Math.round(Math.sin(t / 3)));
+    rect('w', x - 5, 18, 3, 2);
+    if (t > 9 && t < 16) star(x + 7, 17, 2);
+  },
+  book({actor, rect, line, stamp}, t) {
+    actor(0, -2, {lookY: 2, look: t < 9 ? -1 : 1, tilt: t < 9 ? -1 : 1});
+    for (const x of [9, 24]) {
+      rect('c', x, 32, 16, 12);
+      rect('h', x + 1, 31, 14, 11);
+      for (let j = 0; j < 3; j++) rect('q', x + 3, 34 + 2 * j, j < 2 ? 9 : 6);
+    }
+    const angle = Math.PI * Math.min(1, Math.max(0, (t - 2) / 12));
+    const edge = 24 + Math.round(13 * Math.cos(angle));
+    const lift = Math.round(5 * Math.sin(angle));
+    for (let y = 31; y <= 41; y++) line('w', 24, y, edge, y - lift);
+    line('q', 24, 31, edge, 31 - lift);
+    rect('r', 24, 32, 1, 12);
+    stamp(paw, 5, 36);
+    stamp(paw, 36, 36, true);
+  },
+  umbrella({actor, line, rect, stamp}, t) {
+    const dy = Math.round(Math.sin(t / 4));
+    actor(-3, 0, { left: 'down', look: 1, tilt: dy });
+    rect('n', 39, -6 + dy, 2, 44);
+    line('n', 39, 38, 35, 38, 2);
+    stamp(paw, 35, 31, true);
+    for (let x = -21; x <= 21; x++) {
+      const y = dy - Math.round(Math.sqrt(441 - x * x) / 2);
+      const h = 2 + dy - y + Math.round(2 * Math.cos(x * Math.PI / 7));
+      rect('n', 28 + x, y, 1, h);
+      if (h > 2) rect(Math.abs(x) < 8 ? 'j' : 't', 28 + x, y + 1, 1, h - 2);
+    }
+    rect('n', 27, dy - 13, 3, 4);
+    for (const x of [2, 46]) rect('u', x, (t * 4 + x) % 40, 1, 4);
+  },
+  perch(pen, t) { seated(pen, t, false); },
+  yawn(pen, t) { seated(pen, t, true); },
+};
+
+function seated({actor, stamp}, t, yawn) {
+  const stretch = yawn && t >= 3 && t < 14;
+  actor(0, 2, {feet: null, left: stretch ? 'up' : 'down', right: stretch ? 'up' : 'down',
+    tilt: Math.round(Math.sin(t / 4)), eyes: stretch || t % 16 >= 13 ? 'closed' : 'open',
+    mouth: stretch ? 'round' : 'smile', lookY: stretch ? -1 : 1});
+  stamp(shoe, 12, 41);
+  stamp(shoe, 28, 41);
+  if (stretch) stamp(paw, 21, 32);
 }
 
 // Columns of the little globe wrap at the date line. Compress them at the limb.
@@ -536,7 +711,7 @@ function computer({ actor, rect, stamp }, t) {
 
 // Project the deck, trucks and wheels together. Local x follows the nose,
 // z runs across the grip tape and h points down through the trucks.
-function skateboard({ line, stamp, rect }, y, pitch, roll, yaw, t) {
+function skateboard({ line, stamp, rect, board, motion }, y, pitch, roll, yaw, t) {
   const cp = Math.cos(pitch), sp = Math.sin(pitch);
   const cr = Math.cos(roll), sr = Math.sin(roll);
   const cy = Math.cos(yaw), sy = Math.sin(yaw);
@@ -557,14 +732,21 @@ function skateboard({ line, stamp, rect }, y, pitch, roll, yaw, t) {
     y = 0;
     y = 43 - Math.max(point(-14, near * 3, 4.4)[1], point(14, near * 3, 4.4)[1]);
   }
+  const clearance = Math.max(0, 43 - Math.max(point(-14, near * 3, 4.4)[1], point(14, near * 3, 4.4)[1]));
+  const shadow = Math.round((8 + 12 * Math.abs(cy)) * (1 - Math.min(0.6, clearance / 25)));
+  rect('halo', 23 - shadow, 45, 2 * shadow + 2);
+  if (clearance < 4) rect('shadow', 26 - shadow, 45, 2 * shadow - 4);
+  const wheel = Math.floor(motion.wheel ?? t) & 3;
   function trucks() {
     for (const axle of [-14, 14]) {
       line('d', ...point(axle, 0, 1), ...point(axle, 0, 4), 3);
       line('s', ...point(axle, -3, 4), ...point(axle, 3, 4), 2);
       for (const side of [-near, near]) {
         const [x, wy] = point(axle, 3 * side, 4.4);
-        stamp(['.ddd.', 'dgggd', 'dgdgd', 'dyyyd', '.ddd.'], x - 2, wy - 2);
-        rect('w', x + (Math.floor(t) % 2 ? 1 : -1), wy - 1);
+        stamp(['.ddd.', 'ddddd', 'ddddd', 'ddddd', '.ddd.'], x - 2, wy - 2);
+        rect(board.wheel, x - 1, wy - 1, 3, 3);
+        rect('d', x, wy);
+        rect('w', x + [1, 1, -1, -1][wheel], wy + [-1, 1, 1, -1][wheel]);
       }
     }
   }
@@ -577,16 +759,36 @@ function skateboard({ line, stamp, rect }, y, pitch, roll, yaw, t) {
 
   if (!underside) trucks();
   for (let z = -5; z <= 5; z++) strip('d', z, 0.5, 3);
-  for (let z = -4; z <= 4; z++) strip(underside ? 't' : 'n', z, underside ? 1 : 0, 2);
-  strip('p', near * 5, 1, 1);
+  for (let z = -4; z <= 4; z++) strip(underside ? board.base : board.grip, z, underside ? 1 : 0, 2);
+  strip(board.rim, near * 5, 1, 1);
   if (underside) {
-    // A mint lightning bolt makes the rotating underside easy to spot.
-    line('j', ...point(-8, 3, 1), ...point(1, -1, 1), 2);
-    line('j', ...point(1, -1, 1), ...point(-1, 2, 1), 2);
-    line('j', ...point(-1, 2, 1), ...point(8, -3, 1), 2);
+    // Draw the motif in deck coordinates so it rotates with the underside.
+    function stroke(x, z, x2, z2, width = 2) {
+      line(board.mark, ...point(x, z, 1), ...point(x2, z2, 1), width);
+    }
+    if (board.id === 'bean') {
+      stroke(-7, -2, -2, 1, 3);
+      stroke(2, 1, 7, -2, 3);
+      stroke(0, 0, 0, 3);
+    } else if (board.id === 'sakura') {
+      for (const x of [-6, 5]) {
+        stroke(x - 3, 0, x + 3, 0);
+        stroke(x, -3, x, 3);
+        rect('g', ...point(x, 0, 1), 2, 2);
+      }
+    } else if (board.id === 'night') {
+      for (const x of [-8, 0, 8]) {
+        stroke(x - 2, 0, x + 2, 0, 1);
+        stroke(x, -3, x, 3, 1);
+      }
+    } else {
+      stroke(-8, 3, 1, -1);
+      stroke(1, -1, -1, 2);
+      stroke(-1, 2, 8, -3);
+    }
     trucks();
   } else {
-    for (const x of [10, 13]) line('z', ...point(x, -4, 0), ...point(x - 2, 3, 0));
+    for (const x of [10, 13]) line(board.mark, ...point(x, -4, 0), ...point(x - 2, 3, 0));
   }
   return point;
 }
@@ -594,11 +796,11 @@ function skateboard({ line, stamp, rect }, y, pitch, roll, yaw, t) {
 const sneaker = ['.kkkkk...', 'kccccckk.', 'kccqqccck', 'kwwwwwwwk', '.kkkkkkk.'];
 const sneakerFront = ['.kkkkk.', 'kccqcck', 'kcqqqck', 'kwwwwwk', '.kkkkk.'];
 // Each 50 ms pose gives rear foot x, toe height, heel lift, weight shift and knee bend.
-// Ground contact moves back three grid units per frame, matching the board's speed.
+// As the board accelerates, the planted foot moves back 2, 3, 3, then 4 grid units.
 const stride = [
   [16, 38, 0, 0, 0], [17, 37, 0, 1, 0], [19, 37, 0, 2, 1], [21, 39, 0, 3, 1],
-  [21, 42, 0, 4, 2], [21, 45, 0, 4, 2], [21, 46, 0, 4, 2], [18, 46, 0, 4, 2],
-  [15, 46, 0, 3, 2], [12, 46, 2, 2, 2], [9, 46, 4, 1, 1], [9, 43, 5, 0, 1],
+  [21, 42, 0, 4, 2], [21, 45, 0, 4, 2], [21, 46, 0, 4, 2], [19, 46, 0, 4, 2],
+  [16, 46, 0, 3, 2], [13, 46, 2, 2, 2], [9, 46, 4, 1, 1], [9, 43, 5, 0, 1],
   [10, 40, 5, 0, 0], [11, 38, 4, 0, 0], [12, 36, 2, 0, 0], [14, 36, 1, 0, 0],
   [15, 37, 0, 0, 0], [16, 38, 0, 0, 0],
 ];
@@ -618,38 +820,90 @@ function skateShoe(rect, x, sole, slope, facing) {
   });
 }
 
+function rest(pen, t, sleeping) {
+  const { actor, stamp, rect, line } = pen;
+  const breath = Math.round(Math.sin(t * Math.PI / 10));
+  skateboard(pen, 38, 0, 0, 0, 0);
+  if (sleeping) {
+    // The chin stays on the paws while the back rises with each breath.
+    stamp(sneaker, 34, 27 + breath);
+    stamp(sneaker, 35, 32);
+    for (const [inset, color] of ['k', 'g', 'y'].entries()) {
+      for (const [x, y, w, h] of [[16, 16, 14, 22], [13, 17, 20, 20], [11, 19, 24, 17],
+        [9, 21, 28, 14], [8, 24, 30, 9]]) {
+        rect(color, x + inset, y + inset + breath, w - 2 * inset, h - 2 * inset - breath);
+      }
+    }
+    stamp(['...cc', '..cc.', '.cc..', 'cc...'], 30, 27);
+    rect('h', 20, 19 + breath, 6, 2);
+    line('k', 15, 18 + breath, 13, 12 + breath, 5);
+    line('l', 15, 18 + breath, 13, 12 + breath, 3);
+    stamp(leftLeaf, -3, 4 + 2 * breath);
+    stamp(rightLeaf, 14, 6 + breath);
+    for (const x of [12, 22]) stamp(['e....e', 'eeeeee', '.eeee.'], x, 26);
+    for (const x of [10, 26]) rect('b', x, 29, 4, 2);
+    stamp(['.ee.', 'eppe', '.ee.'], 18, 29);
+    for (const x of [10, 21]) stamp(paw, x, 32, x === 21);
+    for (const delay of [0, 10]) {
+      const phase = (Math.floor(t) + delay) % 20;
+      if (phase < 16) stamp(['nnnnn', '...n.', '..n..', '.n...', 'nnnnn'],
+        35 + Math.floor(phase / 3), 16 - phase);
+    }
+  } else {
+    actor(0, -5, { feet: null, eyes: t === 16 ? 'blink' : 'open',
+      tilt: breath, facing: -0.45, look: t < 14 ? -1 : 1, lookY: t < 14 ? 2 : 0 });
+    for (const side of [-1, 1]) {
+      stamp(paw, side < 0 ? 5 : 36, 32, side > 0);
+      const swing = Math.round(2 * Math.sin(t * Math.PI / 5)) * side;
+      const x = 24 + side * 6;
+      line('k', x, 35, x + swing, 40, 5);
+      line('g', x, 35, x + swing, 40, 3);
+      skateShoe(rect, x + swing, 44 - Math.max(0, swing), 0, side);
+    }
+  }
+}
+
 function skate(pen, t, pose, direction) {
   const { actor, rect, line, stamp, star } = pen;
   const screenX = (x) => 24 + direction * (x - 24);
   const cruising = pose === 'skate', manual = pose === 'manual';
   const clamp = (v) => Math.max(0, Math.min(1, v));
   const end = clips[pose][0];
+  const glance = pose === 'glance' ? Math.min(1, t / 3, (end - t) / 3)
+    : cruising && !pushPose(t) ? pen.motion.hello || 0 : 0;
+  const wobble = pose === 'wobble' ? Math.sin(t * Math.PI / 4) * Math.sin(t * Math.PI / end) : 0;
+  const tre = pose === 'treFlip', flower = pose === 'flowerJump';
   // Coast on both feet first, including immediately after landing.
   const push = cruising && pushPose(t);
   const [foot, toe, heel, lean, crouch] = push || [16, 38, 0, 0, 0];
   const balance = manual ? Math.min(clamp((t - 2) / 4), clamp((end - 2 - t) / 4)) : 0;
 
   // Crouch, snap the tail, level out and catch the board before landing.
-  const jumping = !cruising && !manual;
+  const jumping = !cruising && !manual && pose !== 'glance' && pose !== 'wobble';
   const flight = jumping ? clamp((t - 3) / (end - 7)) : 0;
   const arc = 4 * flight * (1 - flight);
   const pop = jumping ? clamp(t - 2) * (1 - clamp(flight / 0.48)) : 0;
   const spin = clamp((flight - 0.1) / 0.78);
-  const flip = pose === 'kickflip', shove = pose === 'shoveIt';
+  const flip = pose === 'kickflip' || tre, shove = pose === 'shoveIt' || tre;
   const grab = pose === 'indy' ? Math.sin(Math.PI * flight) : 0;
-  const roll = flip ? 2 * Math.PI * spin : 0;
-  const yaw = shove ? Math.PI * spin : 0;
-  const pitch = 0.45 * pop + 0.27 * grab + balance * (0.33 + 0.04 * Math.sin(t));
+  const roll = flip ? 2 * Math.PI * spin : 0.17 * wobble;
+  const yaw = shove ? Math.PI * spin * (tre ? 2 : 1) : 0.12 * wobble;
+  // Feet absorb the landing before the body springs back. The leaves lag by a frame.
+  const impact = jumping ? Math.round((t - end + 4) * 2) : -1;
+  const rebound = [0, 2, 4, 3, 1, -1, -1, 0][impact] ?? 0;
+  const bounce = [-1, 0, 2, 3, 2, 0, -2, -1][impact] ?? 0;
+  const pitch = 0.45 * pop + 0.27 * grab + balance * (0.33 + 0.04 * Math.sin(t))
+    + ([0, -0.055, 0.045, 0.02][impact] ?? 0);
   // A manual pivots around the rear axle. During a flip the rider's feet
   // follow a higher arc, leaving enough clearance for the wheels.
   const rise = (flip || shove ? 10 : 15) * arc + 14 * Math.sin(pitch) * (1 - arc);
-  const deckY = manual
-    ? 43 - Math.round(14 * Math.sin(pitch) + 4.4 * Math.cos(pitch) + 3 * 0.16)
+  const deckY = manual || impact >= 0
+    ? 43 - Math.round(14 * Math.abs(Math.sin(pitch)) + 4.4 * Math.cos(pitch) + 3 * 0.16)
     : 38 - Math.round(rise);
   const gap = flip || shove ? Math.round(10 * Math.sin(Math.PI * spin)) : 0;
-  const bend = jumping ? Math.max(0, 1 - Math.abs(t - 2) / 2, 1 - Math.abs(t - end + 3) / 1.5) : 0;
-  const dx = Math.round(lean - 7 * balance + 2 * grab - 2 * pop);
-  const dy = deckY - 46 - gap + crouch + Math.round(3 * bend + 3 * grab + 2 * balance)
+  const bend = jumping ? Math.max(0, 1 - Math.abs(t - 2) / 2) : 0;
+  const dx = Math.round(lean - 7 * balance + 2 * grab - 2 * pop + 6 * wobble);
+  const dy = deckY - 46 - gap + crouch + rebound + Math.round(4 * bend + 3 * grab + 2 * balance)
     + (cruising && !push && t % 12 > 6 ? 1 : 0);
   const rearX = foot - Math.round(5 * balance);
   const frontX = 32 - Math.round(5 * balance) + (flip ? Math.round(gap * 0.6) : 0);
@@ -658,10 +912,6 @@ function skate(pen, t, pose, direction) {
   const rearY = push ? toe - Math.round(heel / 2) : soleY(rearX);
   const frontY = soleY(frontX);
 
-  if (arc > 0) {
-    const half = Math.round(15 - 6 * arc);
-    rect('m', 24 - half, 45, 2 * half);
-  }
   skateboard(pen, deckY, pitch, roll, direction > 0 ? yaw : Math.PI - yaw, t);
   // Bend the knee forward as the heel folds back under the body.
   const kneeX = screenX(Math.round((17 + dx + rearX) / 2) + 2);
@@ -674,14 +924,22 @@ function skate(pen, t, pose, direction) {
   const grabbing = grab > 0.45;
   // Swing the near arm out from the cruising stance, then tuck it back in on landing.
   const tuck = cruising ? 1 : Math.max(0, 1 - Math.min(t, end - t) / 2);
-  const trailing = grabbing || tuck > 0 ? 'front' : arc > 0.5 ? 'up' : 'out';
-  const leading = balance || grabbing || pop || lean > 2 ? 'up' : bend ? 'down' : 'out';
+  const trailing = grabbing || tuck > 0 ? 'front' : arc > 0.5 || wobble > 0.2 ? 'up' : 'out';
+  const leading = balance || grabbing || pop || lean > 2 || wobble < -0.2 || glance > 0.8 && t > 6
+    ? 'up' : bend || rebound > 1 ? 'down' : 'out';
+  const drift = Math.round((pen.motion.wind ?? -2 * direction) - direction * (wobble * 2 + lean / 4));
+  const sway = Math.max(-9 - dx * direction, drift);
+  const surprised = Math.abs(wobble) > 0.35;
+  const proud = impact >= 5 && (flip || shove || flower);
   actor(dx * direction, dy, {
-    feet: null, look: arc > 0 ? 0 : direction, tilt: Math.sign(dx * direction || Math.sin(t / 3)),
+    feet: null, facing: direction * (1 - glance),
+    look: arc > 0 || glance > 0.5 ? 0 : direction, lookY: pose === 'glance' && t < 6 ? 2 : 0,
+    tilt: Math.round(-sway / 2), sway, droop: bounce + Math.round(bend - arc),
     left: direction > 0 ? trailing : leading,
     right: direction > 0 ? leading : trailing,
-    eyes: bend > 0.6 ? 'closed' : arc > 0.8 || t === 22 ? 'happy' : 'open',
-    mouth: arc > 0.5 ? 'happy' : balance ? 'round' : 'smile',
+    eyes: surprised ? 'squeeze' : (pose === 'glance' && t >= 8 && t < 11) || pen.motion.hello === 1 ? 'wink'
+      : bend > 0.6 || rebound > 2 ? 'closed' : proud || arc > 0.8 || t === 22 ? 'happy' : 'open',
+    mouth: surprised || balance ? 'round' : proud || arc > 0.5 ? 'happy' : 'smile',
   });
   if (tuck > 0) {
     const wrist = screenX(8 + Math.round(8 * tuck) + dx - lean);
@@ -700,19 +958,39 @@ function skate(pen, t, pose, direction) {
     rect('u', screenX(6 - Math.floor(t) % 4) - 2, 25, 4);
   }
   if (arc > 0.7 || balance === 1) star(screenX(45), 15 + dy, 1 + Math.floor(t * 2) % 2);
+  if (surprised) stamp(['..n.', '.nun', 'nzzn', '.nn.'], screenX(5) - 2, 10);
+  if (tre && arc > 0.35) {
+    for (const side of [-1, 1]) {
+      const angle = spin * Math.PI * 2;
+      star(24 + side * Math.round(Math.cos(angle) * 18), deckY + side * Math.round(Math.sin(angle) * 6), 1);
+    }
+  }
+  if (flower && arc > 0) {
+    const top = dy + 4 - Math.round(10 * arc);
+    rect('v', 23, top + 4, 3, dy + 10 - top);
+    stamp(blossom, 19, top);
+    for (let i = 0; i < 8; i++) {
+      const x = (i % 2 ? 1 : -1) * Math.round((14 + i) * Math.sin(Math.PI * flight));
+      const y = Math.round(33 - (34 + i * 4) * arc + 9 * flight);
+      if (Math.abs(x) >= 13) stamp(['.f.', 'fpp', '.r.'], 23 + x, y);
+    }
+  }
   if (jumping && t >= end - 4 && t < end - 2) {
     const dust = Math.round((t - end + 4) * 2);
     for (const side of [-1, 1]) rect('q', 23 + side * (19 + dust), 44 - dust, 3, 1);
   }
 }
 
-// Brake, pivot around the rear truck, then roll out at the original speed.
-const skateSpeed = 0.07; // CSS pixels per ms, matching the foot's ground contact.
+// CSS pixels/ms. The foot is planted from stride frame 6 through frame 10.
+const skateSpeed = 0.07, slowSpeed = 0.046, fastSpeed = 0.094;
+const contactStart = pushStart * 100 + 6 * 50, contactMs = 4 * 50;
+const drag = (fastSpeed - slowSpeed) / (clips.skate[0] * 100 - contactMs);
 const brakeMs = 240, pivotMs = 560, turnMs = brakeMs * 2 + pivotMs;
 const brakeDistance = skateSpeed * brakeMs / 2;
 const spriteScale = 56 / 48;
 const turnSpace = 2 * brakeDistance + 28 * spriteScale;
 
+// Brake, pivot around the rear truck, then roll out.
 function kickTurn(ms, direction) {
   const clamp = (v) => Math.max(0, Math.min(1, v));
   const ease = (v) => v * v * (3 - 2 * v);
@@ -727,7 +1005,7 @@ function kickTurn(ms, direction) {
   const radius = 14 * Math.cos(pitch) - 4.4 * Math.sin(pitch);
   const offset = (14 - radius * Math.cos(angle)) * spriteScale
     + brakeDistance * (approach ** 2 + exit ** 2);
-  const gaze = direction * Math.cos(Math.PI * ease(clamp((ms - brakeMs + 90) / pivotMs)));
+  const gaze = direction * Math.cos(Math.PI * ease(clamp((ms - brakeMs + 180) / pivotMs)));
   return { ms, offset, yaw, pitch, lift, gaze, weight: 1 - ease(approach + exit) };
 }
 
@@ -739,7 +1017,8 @@ function drawTurn(pen, { ms, yaw, pitch, lift, gaze, weight }) {
   const rear = contact(-8 - 5 * weight, 2.5 * depth, 0);
   const front = contact(8 - 3 * weight, -2.5 * depth, 0);
   const dx = Math.round(-7 * heading * weight);
-  const bend = Math.round(3 * weight - 2 * lift);
+  const release = Math.max(0, 1 - (turnMs - ms) / brakeMs);
+  const bend = Math.round(4 * weight - 3 * lift - 2 * Math.sin(release * Math.PI));
   const dy = Math.round((rear[1] + front[1]) / 2) - 46 + bend;
   for (const [color, width] of [['k', 5], ['g', 3]]) {
     for (const [i, foot] of [rear, front].entries()) {
@@ -749,6 +1028,7 @@ function drawTurn(pen, { ms, yaw, pitch, lift, gaze, weight }) {
   }
   actor(dx, dy, {
     feet: null, facing: gaze, look: Math.round(gaze), tilt: -Math.round(heading * weight),
+    sway: Math.round(pen.motion.wind ?? -2 * heading), droop: Math.round(weight - 2 * lift),
     eyes: lift > 0.85 ? 'happy' : 'open',
     left: heading > 0 && weight < 1 ? 'front' : 'out',
     right: heading < 0 && weight < 1 ? 'front' : 'out',
@@ -760,6 +1040,10 @@ function drawTurn(pen, { ms, yaw, pitch, lift, gaze, weight }) {
   const slope = (0.16 * depth - Math.tan(pitch)) * heading;
   skateShoe(rect, ...rear, slope, heading);
   skateShoe(rect, ...front, slope, heading);
+  if (ms < brakeMs && ms > 40) {
+    const side = Math.sign(heading);
+    for (const gap of [0, 4]) rect('q', 23 - side * (17 + gap + Math.floor(ms / 70)), 44 - gap / 2, 2);
+  }
 }
 
 function skip({ actor, line, stamp, rect }, t) {
@@ -998,6 +1282,7 @@ const scenes = { plant, water, pull, pick, cook, computer, browse, skip };
 // Keep the skateboard rotation independent of the other click reactions.
 function surpriseBag() {
   let bag = [], tricks = [], lastTrick;
+  let rareIn = 5 + Math.floor(Math.random() * 4);
   function shuffle(items) {
     const result = items.slice();
     for (let i = result.length - 1; i > 0; i--) {
@@ -1008,6 +1293,10 @@ function surpriseBag() {
   }
   return (current) => {
     if (current === 'skate') {
+      if (--rareIn === 0) {
+        rareIn = 5 + Math.floor(Math.random() * 4);
+        return 'treFlip';
+      }
       if (!tricks.length) {
         tricks = shuffle(Object.keys(trickClips));
         if (tricks.at(-1) === lastTrick) tricks.reverse();
@@ -1031,9 +1320,10 @@ function surpriseBag() {
 
 // Keep horizontal travel independent of the clip being painted, including in mid-air.
 function skateTrack(button, dock, fromLeft) {
-  const longestTrick = Math.max(...Object.values(trickClips).map(([length]) => length)) * 100;
+  const longestTrick = Math.max(...Object.values(ridingClips).map(([length]) => length)) * 100;
   const initialDirection = fromLeft ? 1 : -1;
   let span = 0, x = 0, direction = initialDirection, turn = null;
+  let speed = skateSpeed, home = null;
   // Keep a straight section between turns, even in a very narrow window.
   const scale = () => Math.min(1, span / (2 * turnSpace));
   const straight = () => span - turnSpace * scale();
@@ -1041,7 +1331,8 @@ function skateTrack(button, dock, fromLeft) {
 
   function position() {
     if (turn) x = (direction < 0 ? -span : 0) - direction * turn.offset * scale();
-    button.style.transform = 'translateX(' + (fromLeft ? span + x : x) + 'px)';
+    const offset = fromLeft ? span + x : x;
+    button.style.transform = 'translateX(' + Math.round(offset * devicePixelRatio) / devicePixelRatio + 'px)';
   }
   new ResizeObserver(([entry]) => {
     const width = Math.max(0, entry.contentRect.width - 56);
@@ -1051,33 +1342,77 @@ function skateTrack(button, dock, fromLeft) {
   }).observe(dock);
 
   return {
+    get x() { return x; },
     get direction() { return direction; },
-    get turn() { return turn; },
+    get turn() { return home?.pivot ?? turn; },
+    get returning() { return !!home; },
+    // Once both feet are back on the board, turn towards the right and glide to rest.
+    // Store the start as a fraction so resizing the composer doesn't move the target.
+    park(dt) {
+      if (!span || x === 0) return true;
+      if (!home) {
+        home = { start: x / span, ms: 0, pivot: null, duration: 320 + Math.sqrt(-x) * 55 };
+      }
+      home.ms += dt;
+      if (direction < 0) {
+        const progress = Math.min(1, home.ms / 420);
+        home.pivot = kickTurn(progress * turnMs, direction);
+        const shift = (home.pivot.offset - brakeDistance) * scale();
+        x = Math.max(-span, Math.min(0, home.start * span + shift));
+        if (progress === 1) {
+          direction = 1;
+          home.pivot = null;
+          home.ms = 0;
+          home.start = x / span;
+        }
+      } else {
+        const progress = Math.min(1, home.ms / home.duration);
+        // Preserve the incoming pace and ease to a stop without overshooting a nearby edge.
+        const start = home.start * span;
+        const travel = Math.min(speed * home.duration, -2 * start);
+        x = (start * (1 + 2 * progress) + travel * progress) * (1 - progress) ** 2;
+      }
+      position();
+      return x === 0;
+    },
+    cancelPark() {
+      home = null;
+    },
     canFinishPush(t) {
+      // On narrow tracks, allow for the slower approach before the shoe touches down.
+      const approach = Math.max(0, contactStart - t * 100);
       const timeLeft = (pushStart - t) * 100 + stride.length * 50;
-      return ahead() >= skateSpeed * (timeLeft + 100);
+      return ahead() >= speed * approach + fastSpeed * (timeLeft - approach + 50);
     },
     ready(automatic) {
-      const runway = skateSpeed * (automatic ? longestTrick + 150 : 600);
+      const runway = speed * (automatic ? longestTrick + 150 : 600);
       return span > 0 && ahead() >= Math.min(straight() * 0.8, runway);
     },
-    advance(dt, remaining) {
+    advance(dt, remaining, coast) {
       if (!span) return false;
       if (turn) {
         turn = kickTurn(Math.min(turn.ms + dt, turnMs), direction);
       } else {
+        // Integrate only the part of this frame spent pushing. The rest is free rolling.
+        const elapsed = coast * 100 - contactStart;
+        const contact = Math.max(0, Math.min(elapsed, contactMs) - Math.max(0, elapsed - dt));
+        const before = speed;
+        speed = Math.max(slowSpeed, Math.min(fastSpeed,
+          speed + contact * (fastSpeed - slowSpeed) / contactMs - (dt - contact) * drag));
+        const pace = (before + speed) / 2;
         const room = ahead();
-        if (remaining <= 0 && room <= skateSpeed * dt) {
+        if (remaining <= 0 && room <= pace * dt) {
           // Carry the fractional frame into braking instead of snapping to the edge.
-          turn = kickTurn(dt - room / skateSpeed, direction);
+          turn = kickTurn(dt - room / pace, direction);
         } else {
-          const pace = remaining > 0 ? Math.min(skateSpeed, room / (remaining + dt + 150)) : skateSpeed;
-          x += direction * pace * dt;
+          const limit = remaining > 0 ? room / (remaining + dt + 150) : pace;
+          x += direction * Math.min(pace, limit) * dt;
         }
       }
       position();
       if (turn && turn.ms >= turnMs) {
         direction = -direction;
+        speed = skateSpeed;
         turn = null;
         return true;
       }
@@ -1086,8 +1421,31 @@ function skateTrack(button, dock, fromLeft) {
     reset() {
       x = fromLeft ? -span : 0;
       direction = initialDirection;
-      turn = null;
+      speed = skateSpeed;
+      turn = home = null;
       button.style.removeProperty('transform');
+    },
+  };
+}
+
+// Wheel rotation follows distance, while a damped spring lets the leaves trail the
+// board under acceleration and swing forward under braking. Keep physics off the pixel grid.
+function riderMotion() {
+  let wind = 0, rate = 0, velocity = 0;
+  return {
+    wheel: 0, wind: 0,
+    move(dx, dt, direction) {
+      if (!dt) return;
+      const next = Math.max(-1.4, Math.min(1.4, dx / dt / skateSpeed));
+      this.wheel += dx * direction / 4;
+      rate -= (next - velocity) * 26;
+      velocity = next;
+      for (let left = dt; left > 0; left -= 10) {
+        const step = Math.min(10, left) / 1000;
+        rate += ((-1.8 * velocity - wind) * 180 - 15 * rate) * step;
+        wind += rate * step;
+      }
+      this.wind = Math.round(Math.min(3, Math.max(-3, wind)));
     },
   };
 }
@@ -1097,18 +1455,38 @@ function animator(button, reduced, dock, {
 } = {}) {
   const track = skateTrack(button, dock, fromLeft);
   const canvas = document.createElement('canvas');
-  canvas.width = 56 * 3;
-  canvas.height = (49 + headroom) * 3;
+  // The 48-unit sprite can occupy up to 72 CSS pixels on the welcome screen.
+  const scale = Math.max(3, Math.min(6, Math.ceil(1.5 * (window.devicePixelRatio || 1))));
+  canvas.width = 56 * scale;
+  canvas.height = (49 + headroom) * scale;
   canvas.setAttribute('aria-hidden', 'true');
   const ctx = canvas.getContext('2d');
-  ctx.scale(3, 3);
+  ctx.scale(scale, scale);
   ctx.translate(4, headroom);
   button.replaceChildren(canvas);
   button.disabled = false;
 
   const surprise = surpriseBag();
+  const storageKey = 'soyagent02.skateboard';
+  let board = boards[0];
+  try {
+    const saved = localStorage.getItem(storageKey);
+    board = boards.find(item => item.id === saved) || board;
+  } catch { /* Private browsing can disable persistent storage. */ }
+  let motion = riderMotion(), tapAt = -Infinity, hoverAt = -Infinity, pressTimer, held = false;
+  let taps = [], special = null, nextAntic = 'glance', anticIn;
   let base, started, reaction, tapped, timer, raf, lastTick, lastFrame;
-  let visible = true, queued = 0, autoIn = 0;
+  let visible = true, queued = 0, autoIn = 0, destination = null;
+
+  function describe() {
+    const riding = ['skate', 'sit', 'nap'].includes(base);
+    button.dataset.board = board.id;
+    button.title = riding ? board.name + ' · 点一下表演，长按或按 S 换滑板' : '点点小豆芽，看看它的反应';
+    button.setAttribute('aria-label', riding ? '让小豆芽表演滑板招式' : '逗逗小豆芽');
+    button.setAttribute('aria-description', button.title);
+    if (riding) button.setAttribute('aria-keyshortcuts', 'S');
+    else button.removeAttribute('aria-keyshortcuts');
+  }
 
   function render() {
     clearTimeout(timer);
@@ -1122,28 +1500,45 @@ function animator(button, reduced, dock, {
     const dt = lastTick == null ? 0 : Math.min(now - lastTick, 100);
     lastTick = rolling ? now : null;
     if (reaction && now - tapped >= clips[reaction][0] * 100) {
-      reaction = null;
       if (base === 'skate') {
         started = now;
-        autoIn = nextDelay();
+        if (reaction !== 'glance' && reaction !== 'wobble') autoIn = nextDelay();
       }
+      reaction = null;
     }
     if (rolling) {
+      const previousX = track.x;
       const remaining = reaction ? clips[reaction][0] * 100 - (now - tapped) : 0;
-      if (track.advance(dt, remaining)) started = now;
-      if (!reaction && !track.turn) {
+      let coast = reaction ? 0 : (now - started) / 100 % clips.skate[0];
+      if (destination && (track.returning || (!reaction && !track.turn && !pushPose(coast)))) {
+        if (track.park(dt)) return applyPose(destination);
+      } else if (track.advance(dt, remaining, coast)) {
+        started = now;
+        coast = 0;
+      }
+      if (!destination && !reaction && !track.turn) {
         autoIn -= dt;
+        anticIn -= dt;
         // Keep both shoes on the deck for the turn.
-        const coast = (now - started) / 100 % clips.skate[0];
         const pushing = pushPose(coast) && track.canFinishPush(coast);
         if (pushPose(coast) && !pushing) started = now;
         // Finish the push first. A tap takes priority over spontaneous tricks.
-        if (!pushing && (queued || autoIn <= 0) && track.ready(queued === 0)) {
-          if (queued) queued--;
-          reaction = surprise(base);
+        if (!pushing && (queued || autoIn <= 0 || anticIn <= 0) && track.ready(!queued)) {
+          if (queued || autoIn <= 0) {
+            if (queued) queued--;
+            reaction = special || surprise(base);
+            special = null;
+          } else {
+            reaction = nextAntic;
+            nextAntic = nextAntic === 'glance' ? 'wobble' : 'glance';
+            anticIn = 9000 + Math.random() * 5000;
+          }
           tapped = now;
         }
       }
+      motion.move(track.x - previousX, dt, track.direction);
+      const hover = (now - hoverAt) / 200;
+      motion.hello = !reaction && !destination ? Math.max(0, Math.min(1, hover, 3 - hover)) : 0;
     }
 
     const turn = rolling ? track.turn : null;
@@ -1151,14 +1546,18 @@ function animator(button, reduced, dock, {
     const [length, still] = clips[pose];
     const elapsed = now - (reaction ? tapped : started);
     // During a pivot, draw at the same instant as the deck translation so the axle stays planted.
-    const tick = pose === 'skate' || trickClips[pose] ? 50 : 100;
+    const tick = pose === 'skate' || ridingClips[pose] ? 50 : 100;
+    const cycle = track.returning ? pushStart : length;
     const frame = turn ? turn.ms / 100
-      : reduced ? still : Math.floor(elapsed / tick) * tick / 100 % length;
+      : reduced ? still : Math.floor(elapsed / tick) * tick / 100 % cycle;
     const action = turn ? 'turn' : pose;
     const changed = button.dataset.pose !== action;
     if (changed) button.dataset.pose = action;
-    if (changed || lastFrame !== frame) {
-      paint(ctx, pose, frame, track.direction, turn);
+    const tap = rolling && now - tapAt < 300 ? 1 + Math.floor((now - tapAt) / 50) : 0;
+    if (changed || lastFrame !== frame || motion.tap !== tap || motion.board !== board) {
+      motion.tap = tap;
+      motion.board = board;
+      paint(ctx, pose, frame, track.direction, turn, motion);
       lastFrame = frame;
     }
     if (rolling) {
@@ -1178,17 +1577,42 @@ function animator(button, reduced, dock, {
     timer = setTimeout(render, step * tick - elapsed % tick);
   }
   function set(pose) {
+    if (base === 'skate' && !reduced && ['listen', 'photo', 'sit'].includes(pose)) {
+      clearTimeout(pressTimer);
+      destination = pose;
+      queued = 0;
+      special = null;
+      taps = [];
+      return;
+    }
+    if (destination && pose === 'skate') {
+      destination = null;
+      if (track.returning) {
+        track.cancelPark();
+        started = performance.now();
+      }
+    }
     if (base === pose) return;
+    applyPose(pose);
+  }
+  function applyPose(pose) {
+    destination = null;
     if (base === 'skate') track.reset();
     base = pose;
+    clearTimeout(pressTimer);
+    taps = [];
+    tapAt = hoverAt = -Infinity;
+    special = null;
+    motion = riderMotion();
     button.toggleAttribute('data-skating', pose === 'skate');
-    if (pose === 'skate') button.removeAttribute('title');
-    else button.title = '点点小豆芽，看看它的反应';
-    button.setAttribute('aria-label', pose === 'skate' ? '让小豆芽表演滑板招式' : '逗逗小豆芽');
+    describe();
     started = performance.now();
     lastTick = reaction = null;
     queued = 0;
-    if (pose === 'skate') autoIn = firstDelay ?? nextDelay();
+    if (pose === 'skate') {
+      autoIn = firstDelay ?? nextDelay();
+      anticIn = 5500 + Math.random() * 2500;
+    }
     render();
   }
   function play(pose) {
@@ -1197,26 +1621,99 @@ function animator(button, reduced, dock, {
     tapped = performance.now();
     render();
   }
+  function look(x, y) {
+    if (reduced || base !== 'wave' || (motion.lookX === x && motion.lookY === y)) return;
+    motion.lookX = x;
+    motion.lookY = y;
+    if (!reaction) {
+      lastFrame = null;
+      render();
+    }
+  }
+  function changeBoard() {
+    board = boards[(boards.indexOf(board) + 1) % boards.length];
+    try { localStorage.setItem(storageKey, board.id); } catch { /* Keep the session choice. */ }
+    describe();
+    taps = [];
+    tapAt = performance.now();
+    // A flip shows the new underside. Reduced motion keeps the new deck still.
+    if (!reduced && !destination) {
+      special = 'kickflip';
+      queued = 1;
+    }
+    render();
+  }
+
   // Keep the draft's insertion point when petting the sprout with a mouse.
   button.onmousedown = (event) => event.preventDefault();
   button.onpointerdown = (event) => {
-    if (base === 'skate' && event.isPrimary && event.button === 0) button.setPointerCapture(event.pointerId);
+    if (!event.isPrimary || event.button !== 0) return;
+    held = false;
+    if (base !== 'skate' || destination) return;
+    button.setPointerCapture(event.pointerId);
+    tapAt = performance.now();
+    render();
+    pressTimer = setTimeout(() => {
+      held = true;
+      changeBoard();
+    }, 550);
   };
-  button.onclick = () => {
-    if (base === 'skate' && !reduced) {
-      // Keep both taps if the first one arrived during a push or a turn.
+  button.onpointerup = button.onpointercancel = button.onlostpointercapture = () => clearTimeout(pressTimer);
+  button.oncontextmenu = event => {
+    if (base === 'skate' && event.pointerType !== 'mouse') event.preventDefault();
+  };
+  button.onkeydown = event => {
+    if (base !== 'skate' || destination || event.ctrlKey || event.altKey || event.metaKey) return;
+    if (event.key.toLowerCase() === 's' && !event.repeat) {
+      event.preventDefault();
+      changeBoard();
+    }
+  };
+  button.onclick = (event) => {
+    if (held && event.detail) {
+      held = false;
+      return;
+    }
+    if (destination) applyPose(destination);
+    if (base === 'skate') {
+      tapAt = performance.now();
+      taps = taps.filter(time => tapAt - time < 1000);
+      taps.push(tapAt);
+      if (taps.length === 3) {
+        taps = [];
+        if (reduced) return play('flowerJump');
+        special = 'flowerJump';
+        queued = 0;
+      }
+      if (reduced) return play(surprise(base));
+      // Acknowledge now, even when a push, turn or jump must finish first.
       queued = Math.min(queued + 1, reaction ? 1 : 2);
       render();
+    } else if (button.closest('.welcome')) {
+      const now = performance.now();
+      taps = taps.filter(time => now - time < 1200);
+      taps.push(now);
+      if (taps.length === 3) {
+        taps = [];
+        play('festival');
+      } else play(surprise(base));
     } else play(surprise(base));
   };
   button.onpointerenter = (event) => {
-    if (event.pointerType === 'mouse' && !reaction && (base === 'wave' || base === 'idle')) play('wink');
+    if (event.pointerType !== 'mouse' || reaction) return;
+    if (base === 'wave' || base === 'idle' || base === 'peek') play('wink');
+    else if (base === 'skate' && !reduced && !track.turn) hoverAt = performance.now();
   };
   function motionChanged(value, resetTrack = true) {
     if (reduced === value) return;
     reduced = value;
+    if (reduced && destination) return applyPose(destination);
     if (resetTrack && reduced && base === 'skate') track.reset();
     queued = 0;
+    taps = [];
+    special = null;
+    tapAt = hoverAt = -Infinity;
+    motion = riderMotion();
     lastTick = null;
     autoIn = firstDelay ?? nextDelay();
     render();
@@ -1226,23 +1723,49 @@ function animator(button, reduced, dock, {
     render();
   }).observe(button);
   document.addEventListener('visibilitychange', render);
-  return { set, play, motionChanged };
+  return { set, play, motionChanged, look };
 }
 
 export function setupPet(button, dock) {
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const main = animator(button, reduced.matches, dock);
   reduced.addEventListener('change', event => main.motionChanged(event.matches));
-  let pose, napTimer;
+  let pose, restTimer, napTimer, yawnTimer;
   function wake() {
+    clearTimeout(restTimer);
     clearTimeout(napTimer);
-    if (!['idle', 'wave', 'listen', 'photo', 'inspect'].includes(pose)) return;
+    clearTimeout(yawnTimer);
+    if (pose === 'skate') {
+      main.set(pose);
+      restTimer = setTimeout(() => main.set('sit'), 25000);
+      napTimer = setTimeout(() => main.set('nap'), 45000);
+      return;
+    }
+    if (!['idle', 'wave', 'peek', 'listen', 'photo', 'inspect'].includes(pose)) return;
     main.set(pose);
+    if (pose === 'wave' || pose === 'peek') {
+      restTimer = setTimeout(() => main.set('perch'), 25000);
+      yawnTimer = setTimeout(() => main.set('yawn'), 43200);
+    }
     napTimer = setTimeout(() => main.set('sleep'), 45000);
   }
+  let gazeFrame;
+  document.addEventListener('pointermove', event => {
+    if (pose !== 'wave' || reduced.matches || event.pointerType !== 'mouse' || gazeFrame) return;
+    gazeFrame = requestAnimationFrame(() => {
+      gazeFrame = null;
+      if (pose !== 'wave') return;
+      const box = button.getBoundingClientRect();
+      const gaze = distance => Math.round(Math.max(-2, Math.min(2, distance / 88)));
+      main.look(gaze(event.clientX - box.left - box.width / 2), gaze(event.clientY - box.top - box.height / 2));
+    });
+  }, {passive: true});
+  document.addEventListener('pointerleave', () => main.look(0, 0));
   for (const event of ['pointerdown', 'keydown', 'input', 'scroll']) {
-    document.addEventListener(event, wake, { passive: true });
+    document.addEventListener(event, wake, { passive: true, capture: true });
   }
+  // Assistive technology can dispatch a click with no preceding key or pointer event.
+  button.addEventListener('click', wake, { capture: true });
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) wake();
   });
@@ -1256,7 +1779,9 @@ export function setupPet(button, dock) {
     play: main.play,
     reset() {
       pose = null;
+      clearTimeout(restTimer);
       clearTimeout(napTimer);
+      clearTimeout(yawnTimer);
       main.set(null);
     },
   };

@@ -1,24 +1,32 @@
 import { el, icon, tool, toast, setupPicker } from './ui.js';
-import { generatedMedia, imagePayload, messageImages, setupImages, showDraftImages } from './attachments.js';
+import { imageGallery, generatedMedia, imagePayload, messageImages, setupImages, showDraftImages } from './attachments.js';
 import { answerText, saveDraft, syncClarification } from './clarification.js';
 import { linkCitations, rememberSources, showSourceFallback } from './citations.js';
 import { activityFor } from './activity.js';
+import { duration, syncTodos } from './tasks.js';
 import { setupCodeBlocks, highlightCode } from './code.js';
 import { setupCompletions } from './completions.js';
 import { dataTable, tableView } from './data-table.js';
 import { setupLibrary } from './library.js';
+import { setupMath } from './math.js';
+import { setupHome } from './home.js';
 
-// 链接中的凭据只在当前标签页使用，不进入请求地址或来源头。
-let access = location.hash.slice(1) || sessionStorage.getItem('soyagent02.access') || '';
-if (location.hash) {
-  window.history.replaceState(null, '', location.pathname);
-  sessionStorage.setItem('soyagent02.access', access);
+// 本机凭据按浏览器来源（含端口）隔离，服务器重启后旧凭据失效。
+const accessKey = 'soyagent02.access';
+const loopback = location.hostname === '127.0.0.1';
+let access = '';
+if (loopback) {
+  access = location.hash.slice(1);
+  if (!access) {
+    try { access = localStorage.getItem(accessKey) || ''; } catch {}
+  }
 }
+if (location.hash) window.history.replaceState(null, '', location.pathname);
 let config, mode, plugins;
 const $ = (id) => document.getElementById(id);
 const form = $('form'),
   input = $('prompt'),
-  welcomePlaceholder = input.placeholder,
+  welcomePlaceholder = input.dataset.welcome,
   conversation = $('conversation');
 const narrow = matchMedia('(max-width:760px)');
 const chats = new Map(),
@@ -32,39 +40,42 @@ const initialDraft = { images: [] };
 const activeDraft = () => current || initialDraft;
 const md = window.markdownit({ html: false, linkify: true, breaks: true }).disable('image');
 md.linkify.set({ fuzzyLink: false, fuzzyEmail: false });
-setupCodeBlocks(md, conversation);
+setupCodeBlocks(md, conversation, () => plugins?.importSkill);
 md.renderer.rules.link_open = (tokens, i, options, env, self) => {
   tokens[i].attrSet('target', '_blank');
   tokens[i].attrSet('rel', 'noopener noreferrer');
   return self.renderToken(tokens, i, options);
 };
-// Keep dollar prices out of KaTeX without touching code or paired math delimiters.
-md.renderer.rules.text = (tokens, i) => {
-  const text = md.utils.escapeHtml(tokens[i].content);
-  if (!text.includes('$')) return text;
-  return text.replace(/\$\$.*?\$\$|\$[^\s$](?:[^$]*?[^\s$])?\$(?!\d)|\$(\d[\d,]*(?:\.\d+)?)/g,
-    (match, price) => price ? '<span>' + match + '</span>' : match);
-};
+setupMath(md);
 for (const b of document.querySelectorAll('[data-icon]')) b.prepend(icon(b.dataset.icon));
 
-let selectedModel, selectedEffort, chooseEffort;
-function setupModel(model) {
-  selectedModel = model.id;
-  $('model').textContent = model.label;
-  $('model').title = model.label;
+let selectedModel, selectedEffort, chooseEffort, chooseModel;
+function setupModel() {
   const slider = $('effort'),
     picker = $('effort-picker'),
     toggle = $('effort-toggle'),
     panel = $('effort-panel'),
     stops = $('effort-stops'),
     names = { off: 'Off', low: 'Low', high: 'High', max: 'Max' };
-  const levels = model.efforts, dots = levels.map(() => el('i'));
-  let pointer = null;
+  const preferences = new Map();
+  let levels, dots, pointer = null;
+  for (const model of config.models) {
+    const option = el('button');
+    option.type = 'button';
+    option.dataset.model = model.id;
+    const label = el('span', '', model.label);
+    option.append(label, icon('check'));
+    option.onclick = () => {
+      chooseModel(model);
+      closePicker(true);
+    };
+    $('model-options').append(option);
+  }
   function showSelection() {
     slider.step = '1';
     slider.value = levels.indexOf(selectedEffort);
     $('effort-value').textContent = names[selectedEffort];
-    toggle.setAttribute('aria-label', '调整推理强度，当前 ' + names[selectedEffort]);
+    toggle.setAttribute('aria-label', '切换模型和推理强度，当前 ' + $('model').textContent + '，' + names[selectedEffort]);
     paint();
   }
   function paint() {
@@ -86,6 +97,7 @@ function setupModel(model) {
   );
   function commit(restoreFocus = true) {
     selectedEffort = levels[Math.round(slider.valueAsNumber)];
+    preferences.set(selectedModel, selectedEffort);
     closePicker(restoreFocus);
     try {
       localStorage.setItem('soyagent02.effort.' + selectedModel, selectedEffort);
@@ -132,26 +144,65 @@ function setupModel(model) {
     if (e.target === slider && (e.key === 'Enter' || e.key === ' ')) {
       e.preventDefault();
       commit();
-    } else if (e.target === slider && e.key === 'Tab') {
+    } else if (e.target === slider && e.key === 'Tab' && !e.shiftKey) {
       commit();
     }
   };
-  let saved;
-  try {
-    // 移除旧版的模型选择，保留当前模型的推理强度。
-    localStorage.removeItem('soyagent02.model');
-    saved = localStorage.getItem('soyagent02.effort.' + selectedModel);
-    if (!saved) {
-      saved = localStorage.getItem('soyagent02.effort');
+  chooseModel = (model) => {
+    selectedModel = model.id;
+    levels = model.efforts;
+    let saved = preferences.get(model.id);
+    try {
+      localStorage.setItem('soyagent02.model', model.id);
+      saved ??= localStorage.getItem('soyagent02.effort.' + model.id);
+    } catch {}
+    selectedEffort = levels.includes(saved) ? saved : model.effort;
+    $('model').textContent = toggle.title = model.label;
+    $('model-short').textContent = model.label.replace(/^DeepSeek-/, '').replace(/-\d{4}$/, '').replace('-', ' ');
+    for (const option of $('model-options').children) {
+      option.setAttribute('aria-pressed', String(option.dataset.model === model.id));
     }
-  } catch {
-    // Use the server preference when browser storage is unavailable.
-  }
-  if (saved === 'default') saved = 'high';
-  selectedEffort = levels.includes(saved) ? saved : model.effort;
-  slider.max = levels.length - 1;
-  stops.replaceChildren(...dots);
-  showSelection();
+    dots = levels.map(() => el('i'));
+    slider.max = levels.length - 1;
+    stops.replaceChildren(...dots);
+    showSelection();
+    updateContext();
+  };
+  let savedModel;
+  try { savedModel = localStorage.getItem('soyagent02.model'); } catch {}
+  chooseModel(config.models.find(m => m.id === savedModel) || config.models.find(m => m.id === config.model));
+}
+
+// 和服务端使用相同的草稿估算规则。草稿只在本地计数，未提交的内容不发给模型。
+function contextK(value) {
+  if (value > 0 && value < 52) return '<0.1k';
+  return Number((value / 1024).toFixed(1)) + 'k';
+}
+
+function updateContext() {
+  const info = current?.context || config?.context;
+  if (!info || !selectedModel) return;
+  const model = config.models.find(m => m.id === selectedModel);
+  const limit = model.context_window || info.limit;
+  const text = input.value.trim();
+  let chars = 0;
+  for (const ch of text) chars += ch.charCodeAt(0) <= 127 ? 1 : 2;
+  const images = current?.clarifyDraft ? 0 : activeDraft().images.length;
+  const draft = Math.ceil(chars * 0.3) + images * info.image;
+  const used = info.used + draft;
+  const percent = Math.min(100, used * 100 / limit);
+  const display = percent > 0 && percent < 0.1 ? '<0.1' : String(+percent.toFixed(1));
+  const ring = $('context-ring');
+  const measured = info.measured && !draft;
+  ring.hidden = false;
+  ring.setAttribute('aria-valuenow', percent.toFixed(3));
+  $('context-arc').setAttribute('stroke-dasharray', percent + ' 100');
+  $('context-arc').style.opacity = used ? '1' : '0';
+  const label = display + '%';
+  const tokens = contextK(used) + ' / ' + contextK(limit);
+  $('context-percent').textContent = label;
+  $('context-tokens').textContent = tokens;
+  ring.setAttribute('aria-valuetext', '上下文已用 ' + label + '，' + (measured || !used ? '' : '约 ') + tokens);
 }
 
 async function request(path, data = {}, stream = false, options = {}) {
@@ -202,29 +253,71 @@ function chatData(info) {
   chats.set(c.id, c);
   return c;
 }
-let scrollFrame = 0;
+const jumpLatest = $('jump-latest');
+const reduceScrollMotion = matchMedia('(prefers-reduced-motion: reduce)');
+let scrollFrame = 0, jump = null;
+const nearLatest = () => document.documentElement.scrollHeight - window.innerHeight - window.scrollY <= 36;
+function syncJumpButton() {
+  const hidden = !document.body.classList.contains('talking') || !!jump || nearLatest();
+  if (jumpLatest.hidden === hidden) return;
+  jumpLatest.hidden = hidden;
+  updatePet();
+}
+
 function scrollDown() {
-  if (!autoscroll || scrollFrame) return;
-  scrollFrame = requestAnimationFrame(() => {
+  if (scrollFrame) return;
+  scrollFrame = requestAnimationFrame(now => {
     scrollFrame = 0;
-    if (autoscroll) window.scrollTo(0, document.body.scrollHeight);
+    if (autoscroll && document.body.classList.contains('talking')) {
+      // The target moves while new text, images or a clarification are arriving.
+      const bottom = document.documentElement.scrollHeight - window.innerHeight;
+      if (jump) {
+        const t = Math.max(0, (now - jump.start) / 220);
+        if (t < 1) {
+          window.scrollTo(0, bottom - (bottom - jump.from) * (1 - t) ** 3);
+          scrollDown();
+          return;
+        }
+        jump = null;
+      }
+      window.scrollTo(0, bottom);
+    }
+    syncJumpButton();
   });
 }
-// Follow the expanding panel only when the reader was already at the bottom.
-new ResizeObserver(scrollDown).observe($('clarify'));
+function followLatest(animate = false) {
+  autoscroll = true;
+  jump = animate && !reduceScrollMotion.matches ? {from: window.scrollY, start: performance.now()} : null;
+  if (!jumpLatest.hidden) {
+    jumpLatest.hidden = true;
+    updatePet();
+  }
+  scrollDown();
+}
+jumpLatest.onclick = () => followLatest(true);
+for (const type of ['wheel', 'touchstart', 'pointerdown', 'keydown']) {
+  window.addEventListener(type, () => {
+    if (!jump) return;
+    jump = null;
+    autoscroll = false;
+    syncJumpButton();
+  }, {passive: true});
+}
+const chatSize = new ResizeObserver(scrollDown);
+chatSize.observe(conversation);
+chatSize.observe(jumpLatest.parentElement);
+window.addEventListener('resize', scrollDown);
 // Keep the control under the pointer when new UI or prose arrives underneath it.
 for (const type of ['pointerdown', 'keydown', 'input']) {
   conversation.addEventListener(type, (e) => {
     if (e.target.closest('.activity, .data-table')) autoscroll = false;
   });
 }
-window.addEventListener(
-  'scroll',
-  () => {
-    autoscroll = window.innerHeight + scrollY >= document.documentElement.scrollHeight - 100;
-  },
-  { passive: true },
-);
+window.addEventListener('scroll', () => {
+  if (jump) return;
+  autoscroll = nearLatest();
+  syncJumpButton();
+}, {passive: true});
 const sidebarToggle = $('sidebar-toggle');
 function setSidebarOpen(open) {
   const overlay = narrow.matches && open;
@@ -419,7 +512,11 @@ function streamingReply(c) {
 // Keep the companion beside the composer so live status fits on one line.
 // Historical messages and background conversations never get their own timers.
 const pet = $('chat-pet'), greeting = pet.parentElement;
-let companion;
+let companion, enteredHome = false;
+const homepage = setupHome(input, action => companion?.play(action), updateForm);
+for (const event of ['focus', 'blur']) input.addEventListener(event, () => {
+  if (pet.parentElement === greeting) updatePet();
+});
 function updatePet() {
   const msg = streamingReply(current);
   const last = current?.messages?.at(-1);
@@ -434,11 +531,17 @@ function updatePet() {
   else if (msg?.blocks.length) pose = 'write';
   else if (msg) pose = msg.effort === 'off' ? 'wait' : 'computer';
   else if (current?.busy) pose = 'wait';
-  else if (last?.role === 'assistant' && last.status === 'done') pose = 'skate';
   else if (activeDraft().images.length) pose = 'photo';
   else if (input.value) pose = 'listen';
-  else if (home === greeting) pose = 'wave';
+  else if (last?.role === 'assistant' && last.status === 'done') pose = jumpLatest.hidden ? 'skate' : 'sit';
+  else if (home === greeting) pose = document.activeElement === input ? 'peek' : 'wave';
   companion?.set(pose);
+  if (home !== greeting) enteredHome = false;
+  else if (homepage.visible && companion && !enteredHome) {
+    enteredHome = true;
+    // newChat focuses the composer immediately after activation.
+    queueMicrotask(() => { if (homepage.visible) homepage.enter(); });
+  }
 }
 import('./pet.js').then(({ setupPet }) => {
   companion = setupPet(pet, $('pet-dock'));
@@ -550,9 +653,50 @@ function renderQueue() {
   }
 }
 
+// 预测属于一条已经结束的回答，永远不写入草稿或待发送的消息。
+let composing = false;
+const mobileKeyboard = matchMedia('(pointer: coarse)');
+function predictionShortcut() {
+  if (!input.classList.contains('predicting')) return;
+  input.setAttribute('aria-keyshortcuts', mobileKeyboard.matches ? 'Space Tab' : 'Tab');
+  input.title = mobileKeyboard.matches ? '按空格键填入预测消息' : '按 Tab 填入预测消息';
+}
+mobileKeyboard.addEventListener('change', predictionShortcut);
+function canPredict(c) {
+  const last = c?.messages?.at(-1);
+  return last?.role === 'assistant' && last.status === 'done' && !c.deleted && !c.clearing
+    && !c.busy && !c.enqueuing && !c.waiting?.length && !c.clarifyDraft;
+}
+function emptyDraft(c) {
+  return !c.images.length && (c === current ? !input.value && !composing : !c.draft);
+}
+function dismissPrediction(c) {
+  if (!c?.prediction) return;
+  c.prediction.controller.abort();
+  c.prediction = null;
+}
+async function predictNext(c) {
+  if (!canPredict(c) || !emptyDraft(c) || c.prediction) return;
+  const prediction = {id: c.messages.at(-1).id, controller: new AbortController()};
+  c.prediction = prediction;
+  try {
+    const result = await api('predict', {chat: c.id, message: prediction.id}, {signal: prediction.controller.signal});
+    if (closed || c.prediction !== prediction) return;
+    prediction.text = result.message;
+    if (c === current) updateForm();
+  } catch {
+    // 预测失败不打断回答，也不重复请求。
+    if (c.prediction === prediction) c.prediction = null;
+  }
+}
+
 function fitPrompt() {
+  form.classList.remove('long-prediction');
   input.style.height = 'auto';
-  if (input.value) input.style.height = Math.min(192, input.scrollHeight) + 'px';
+  if (input.classList.contains('predicting') && input.scrollHeight > input.clientHeight + 1) {
+    form.classList.add('long-prediction');
+  }
+  if (input.value || input.classList.contains('predicting')) input.style.height = Math.min(192, input.scrollHeight) + 'px';
 }
 let promptWidth;
 new ResizeObserver(([entry]) => {
@@ -563,14 +707,18 @@ new ResizeObserver(([entry]) => {
 
 function updateForm() {
   const pending = streamingReply(current)?.clarification;
+  homepage.sync(!current?.messages?.length && !current?.busy, activeDraft().images.length > 0);
   if (pending) completions.close();
   syncClarification(current, pending, updateForm);
+  updateContext();
+  syncTodos(streamingReply(current));
   updateControls();
   renderQueue();
   updatePet();
   const draft = activeDraft();
   const reply = draft.clarifyDraft;
-  showDraftImages(draft, updateForm, previewPhoto);
+  if (!reply && !input.value.trim()) draft.imageSuggestion = null;
+  showDraftImages(draft, updateImages, previewPhoto);
   if (config?.image_limits) $('add-image').disabled = !!reply;
   $('attachments').hidden = !draft.images.length || !!reply;
   input.readOnly = !!reply?.sending;
@@ -579,19 +727,37 @@ function updateForm() {
   input.setAttribute('aria-label', reply ? '补充回答' : '输入问题');
   $('send').title = reply ? '提交补充，继续回答' : form.classList.contains('appending') ? '排队发送' : '发送';
   $('send').setAttribute('aria-label', $('send').title);
-  fitPrompt();
+  if (current?.prediction && (!canPredict(current) || current.messages.at(-1)?.id !== current.prediction.id)) {
+    dismissPrediction(current);
+  }
+  const predicted = current?.prediction && emptyDraft(current) ? current.prediction.text : '';
+  input.classList.toggle('predicting', !!predicted);
+  if (predicted) {
+    predictionShortcut();
+  } else {
+    input.removeAttribute('aria-keyshortcuts');
+    input.removeAttribute('title');
+  }
   $('send').disabled = reply ? reply.sending || !answerText(reply)
     : ((current?.enqueuing || current?.clearing || (current?.busy && !streamingReply(current))) && !isQuit())
       || (!input.value.trim() && !draft.images.length);
   if (reply?.choice) input.placeholder = '可补充细节，或直接发送所选答案…';
   else if (reply) input.placeholder = pending.options.length && !reply.collapsed
     ? '选择上方选项，或直接输入回答…' : '请输入你的回答…';
-  else if (draft.images.length) input.placeholder = '你想了解图片中的什么？';
+  else if (draft.images.length) input.placeholder = '问问图片内容，或描述想生成的画面…';
   else if (current?.busy) input.placeholder = '继续提问，默认排队发送…';
-  else input.placeholder = current?.messages?.length ? '输入消息…' : welcomePlaceholder;
+  else input.placeholder = predicted || (current?.messages?.length ? '输入消息…' : homepage.placeholder || welcomePlaceholder);
+  fitPrompt();
+}
+function updateImages() {
+  updateForm();
+  completions.refresh();
 }
 function activate(c) {
-  if (current !== c) companion?.reset();
+  if (current !== c) {
+    companion?.reset();
+    homepage.reset();
+  }
   if (current) saveDraft(current);
   completions.close();
   closeMenu();
@@ -605,8 +771,7 @@ function activate(c) {
   for (const msg of c?.messages || []) render(c, msg);
   history();
   updateForm();
-  autoscroll = true;
-  scrollDown();
+  followLatest();
 }
 async function openChat(c) {
   const id = ++navigation;
@@ -672,6 +837,7 @@ async function poll(c) {
         if (prev?.id !== next.id) continue;
         const changed = prev.pausedAt !== next.pausedAt || prev.clarification?.id !== next.clarification?.id;
         c.waiting = response.waiting;
+        c.context = next.context || c.context;
         if (current !== c || !applyCheckpoint(c, next)) {
           c.messages[c.messages.length - 1] = next;
           if (current === c) activate(c);
@@ -680,6 +846,7 @@ async function poll(c) {
         continue;
       }
       c.updated = response.chat.updated;
+      c.context = response.chat.context;
       c.waiting = response.chat.waiting;
       const last = response.messages.at(-1);
       c.busy = last?.status === 'streaming';
@@ -688,6 +855,7 @@ async function poll(c) {
         if (current === c) activate(c);
       }
       history();
+      if (!c.busy) void predictNext(c);
     }
   } catch (e) {
     if (!closed && !c.deleted) toast(e.message);
@@ -703,6 +871,7 @@ async function clearChat(c) {
   try {
     await api('clear', { chat: c.id });
     c.messages = [];
+    c.context = config.context;
     if (current === c) {
       activate(c);
       input.focus();
@@ -729,8 +898,10 @@ async function newChat() {
       if (navigation === id) {
         if (!current) {
           c.draft = input.value;
-          c.images = initialDraft.images.slice();
+          c.images = initialDraft.images;
+          c.imageSuggestion = initialDraft.imageSuggestion;
           initialDraft.images = [];
+          initialDraft.imageSuggestion = null;
         }
         activate(c);
         input.focus();
@@ -741,12 +912,57 @@ async function newChat() {
   return creating;
 }
 $('new').onclick = $('new-mobile').onclick = run(newChat);
-input.addEventListener('input', updateForm);
+input.addEventListener('compositionstart', () => {
+  composing = true;
+  if (current?.prediction) updateForm();
+});
+input.addEventListener('compositionend', () => {
+  composing = false;
+  if (current?.prediction && !input.value) updateForm();
+});
+// 手机软键盘可能只发送文本输入事件，或将 keydown 报为 229。
+function mobileSpace(event) {
+  return mobileKeyboard.matches && event.inputType === 'insertText' && event.data === ' '
+    && !event.isComposing && !composing;
+}
+input.addEventListener('beforeinput', event => {
+  if (!event.cancelable || !mobileSpace(event)) return;
+  if (completions.fillImagePrompt() || fillPrediction()) event.preventDefault();
+});
+input.addEventListener('input', event => {
+  // 某些软键盘无法取消 beforeinput，仅在原草稿末尾恰好多出一个空格时采纳。
+  if (mobileSpace(event) && !completions.fillImagePrompt(true)) fillPrediction(true);
+  updateForm();
+  homepage.reactToReference();
+});
 const completions = setupCompletions(input, () => ({
-  config, disabled: !!current?.clarifyDraft,
-}), prefix => api('files', { prefix }));
+  config, model: selectedModel, draft: activeDraft(), preset: plugins?.preset, disabled: composing || !!current?.clarifyDraft,
+}), prefix => api('files', { prefix }), loadImagePrompt);
+
+function fillPrediction(spaceInserted = false) {
+  if (!input.classList.contains('predicting') || !current?.prediction?.text || !canPredict(current)
+      || current.images.length || composing || input.value !== (spaceInserted ? ' ' : '')) return false;
+  input.focus({preventScroll: true});
+  input.setRangeText(current.prediction.text, 0, input.value.length, 'end');
+  dismissPrediction(current);
+  if (!spaceInserted) input.dispatchEvent(new Event('input', {bubbles: true}));
+  return true;
+}
 input.addEventListener('keydown', (e) => {
-  if (completions.handleKey(e)) return;
+  if (completions.handleKey(e, mobileKeyboard.matches)) return;
+  if (current?.prediction && emptyDraft(current) && !e.isComposing && e.keyCode !== 229
+      && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) {
+    if (e.key === 'Escape') {
+      dismissPrediction(current);
+      updateForm();
+      e.preventDefault();
+      return;
+    }
+    if ((e.key === 'Tab' || (mobileKeyboard.matches && e.key === ' ')) && fillPrediction()) {
+      e.preventDefault();
+      return;
+    }
+  }
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
     e.preventDefault();
     if (!$('send').disabled) form.requestSubmit();
@@ -759,34 +975,33 @@ function renderMarkdown(text) {
   for (const table of template.content.querySelectorAll('table')) tableView(table);
   return template.content;
 }
+// 慢速网络下先进入对话，排版脚本就绪后只重绘需要它的段落。
+const pendingFormats = new WeakMap();
+for (const script of document.querySelectorAll('script[async]')) {
+  script.addEventListener('load', () => {
+    for (const div of conversation.querySelectorAll('.markdown')) {
+      const args = pendingFormats.get(div);
+      if (args) drawText(div, ...args);
+    }
+  });
+}
 function drawText(div, text, sources) {
   // Raw HTML stays escaped in Markdown. Math is local, untrusted and rendered as MathML.
   // A newly streamed paragraph must not reset the reader's position in a wide table.
   const positions = Array.from(div.querySelectorAll('.table-scroll'), e => [e.scrollLeft, e.scrollTop]);
   div.replaceChildren(renderMarkdown(text));
+  if ((!window.katex && /[\\$]/.test(text)) || (!window.hljs && div.querySelector('.code-block'))) {
+    pendingFormats.set(div, [text, sources]);
+  } else pendingFormats.delete(div);
   if (positions.length) div.querySelectorAll('.table-scroll').forEach((e, i) => {
     if (positions[i]?.some(Boolean)) e.scrollTo(...positions[i]);
   });
-  if (text.includes('$') && window.renderMathInElement) {
-    renderMathInElement(div, {
-      delimiters: [
-        { left: '$$', right: '$$', display: true },
-        { left: '$', right: '$', display: false },
-      ],
-      output: 'mathml',
-      throwOnError: false,
-      errorColor: 'var(--rust-deep)',
-      trust: false,
-      maxExpand: 500,
-      maxSize: 8,
-    });
-  }
   linkCitations(div, sources);
   highlightCode(div);
 }
 function addBlock(view, b) {
-  if (['text', 'archive', 'media', 'table'].includes(b.type)) view.activity?.finish();
-  if (b.type === 'tool' && b.name === 'show_table' && !b.failed) return;
+  if (['text', 'archive', 'media', 'table', 'gallery'].includes(b.type)) view.activity?.finish();
+  if (b.type === 'tool' && ['show_table', 'show_images'].includes(b.name) && !b.failed) return;
   if (['tool', 'clarified', 'progress'].includes(b.type)) {
     activityFor(view).add(b);
   } else if (b.type === 'sources') {
@@ -800,6 +1015,10 @@ function addBlock(view, b) {
     const figure = dataTable(b);
     linkCitations(figure, view.sources);
     view.node.append(figure);
+  } else if (b.type === 'gallery') {
+    const gallery = imageGallery(view.chat, b, scrollDown, view.webImageLinks);
+    linkCitations(gallery, view.sources);
+    view.node.append(gallery);
   } else if (b.type === 'media') {
     view.node.append(generatedMedia(view.chat, b, scrollDown));
   } else if (b.type === 'archive') {
@@ -813,7 +1032,7 @@ function thinkingTime(c, view, msg) {
   const startedAt = Math.floor(c.updated / 1000) + (msg.pausedMs || 0);
   function tick() {
     const elapsed = Math.max(0, (msg.pausedAt || Date.now()) - startedAt);
-    timer.textContent = Math.floor(elapsed / 1000) + ' 秒';
+    timer.textContent = duration(elapsed);
     if (!msg.pausedAt) view.thinkingTimer = setTimeout(tick, 1000 - (elapsed % 1000));
   }
   tick();
@@ -839,6 +1058,7 @@ function webStatus(c, view, msg) {
   return wait;
 }
 function status(c, msg, view) {
+  view.node.classList.toggle('reply-done', msg.status === 'done');
   if (view.status) {
     clearTimeout(view.thinkingTimer);
     view.status.remove();
@@ -896,7 +1116,10 @@ function status(c, msg, view) {
     view.node.append(warning);
     view.status = warning;
   }
-  if (msg === c.messages.at(-1)) updatePet();
+  if (msg === c.messages.at(-1)) {
+    updatePet();
+    syncTodos(streamingReply(current));
+  }
 }
 function userContent(msg) {
   return {
@@ -906,7 +1129,7 @@ function userContent(msg) {
 }
 function render(c, msg) {
   const node = el('article', 'message ' + msg.role);
-  const view = { node, msg, chat: c.id, sources: new Map() };
+  const view = { node, msg, chat: c.id, sources: new Map(), webImageLinks: new Set() };
   views.set(msg.id, view);
   conversation.append(node);
   if (msg.role === 'user') {
@@ -944,19 +1167,33 @@ async function* events(response) {
     reader.releaseLock();
   }
 }
-async function questionPayload(c, prompt, images) {
-  const payload = {chat: c.id, prompt, model: selectedModel, effort: selectedEffort, mode};
+async function draftPayload(prompt, images, signal) {
+  const payload = {prompt};
   if (plugins?.preset) payload.preset = { ...plugins.preset };
   if (images.length) {
     // Keep only one full-size photo conversion in memory on mobile.
     payload.images = [];
-    for (const image of images) payload.images.push(await imagePayload(image, config.image_limits.edge));
+    for (const image of images) {
+      signal?.throwIfAborted();
+      payload.images.push(await imagePayload(image, config.image_limits.edge));
+    }
   }
   return payload;
+}
+async function loadImagePrompt(prompt, images, signal) {
+  const payload = await draftPayload(prompt, images, signal);
+  signal.throwIfAborted();
+  const result = await api('image-prompt', payload, {signal});
+  return typeof result.prompt === 'string' ? result.prompt.trim() : '';
+}
+async function questionPayload(c, prompt, images) {
+  const payload = {chat: c.id, model: selectedModel, effort: selectedEffort, mode};
+  return Object.assign(payload, await draftPayload(prompt, images));
 }
 function clearSubmitted(c, prompt, images) {
   if (c === current && !c.clarifyDraft && input.value.trim() === prompt) input.value = '';
   if (c.draft.trim() === prompt) c.draft = '';
+  c.imageSuggestion = null;
   if (images.length) c.images = c.images.filter(file => !images.includes(file));
 }
 async function enqueue(c, prompt, images, interrupt) {
@@ -989,6 +1226,7 @@ async function enqueue(c, prompt, images, interrupt) {
 }
 async function send(c, prompt, { typed = false, images = [], payload } = {}) {
   if (c.busy || c.clearing || c.deleted) return;
+  dismissPrediction(c);
   c.stream = c.busy = true;
   let finish;
   c.finished = new Promise(resolve => { finish = resolve; });
@@ -1012,11 +1250,10 @@ async function send(c, prompt, { typed = false, images = [], payload } = {}) {
         }
         if (current === c) {
           document.body.classList.add('talking');
-          autoscroll = true;
           render(c, e.user);
           render(c, msg);
           updateForm();
-          scrollDown();
+          followLatest();
         }
         history();
         continue;
@@ -1030,6 +1267,10 @@ async function send(c, prompt, { typed = false, images = [], payload } = {}) {
         }
         continue;
       }
+      if (e.context) {
+        c.context = e.context;
+        if (current === c) updateContext();
+      }
       if (e.type === 'context') continue;
       if (e.type === 'thinking_time') {
         // Older servers count these blocks in their recovery snapshots.
@@ -1042,7 +1283,9 @@ async function send(c, prompt, { typed = false, images = [], payload } = {}) {
         msg.phase = 'writing';
       }
       if (['progress', 'tool', 'clarified'].includes(e.type)) msg.phase = 'waiting';
-      if (e.type === 'control') {
+      if (e.type === 'todo') {
+        msg.todos = e.items;
+      } else if (e.type === 'control') {
         const controlsChanged = msg.pausedAt !== e.pausedAt || msg.clarification?.id !== e.clarification?.id;
         msg.pausedAt = e.pausedAt;
         msg.pausedMs = e.pausedMs;
@@ -1074,7 +1317,7 @@ async function send(c, prompt, { typed = false, images = [], payload } = {}) {
           msg.blocks.push(e);
           if (view) addBlock(view, e);
         }
-      } else if (['tool', 'sources', 'clarified', 'media', 'table', 'progress'].includes(e.type)) {
+      } else if (['tool', 'sources', 'clarified', 'media', 'table', 'gallery', 'progress'].includes(e.type)) {
         msg.blocks.push(e);
         if (view) addBlock(view, e);
         if (e.type === 'media') library.refresh();
@@ -1113,6 +1356,7 @@ async function send(c, prompt, { typed = false, images = [], payload } = {}) {
         if (!msg || msg.status === 'error') companion?.play('oops');
         scrollDown();
       }
+      if (ended && msg.status === 'done') void predictNext(c);
     }
   }
 }
@@ -1132,7 +1376,7 @@ function closePage(serviceClosed) {
   else leavePage();
   watcher = null;
   access = '';
-  sessionStorage.removeItem('soyagent02.access');
+  if (loopback) { try { localStorage.removeItem(accessKey); } catch {} }
   // A queued dialog close event must not restore focus after the page has exited.
   $('edit').onclose = null;
   window.close();
@@ -1157,7 +1401,10 @@ async function watchShutdown() {
     } catch (error) {
       if (signal.aborted) return;
       $('connection-notice').textContent = '聊天服务已断开';
-      if (error.status === 403) return;
+      if (error.status === 401 || error.status === 403) {
+        $('connection-notice').textContent = '登录已失效，请刷新页面重新连接';
+        return;
+      }
       await new Promise(resolve => setTimeout(resolve, 3000));
     }
   }
@@ -1191,6 +1438,7 @@ async function command(question) {
       : model.efforts.find(level => level === value);
     if (extra.length || !selection) throw Error('可选值为 ' + choices.join(' | '));
     if (name === '/effort') chooseEffort(selection);
+    else chooseModel(selection);
     toast($('model').textContent + ' · ' + $('effort-value').textContent);
     return;
   }
@@ -1241,6 +1489,9 @@ form.addEventListener('submit', (e) => {
 });
 async function start() {
   const data = config = await api('index');
+  if (loopback && data.local && access) {
+    try { localStorage.setItem(accessKey, access); } catch {}
+  }
   if (closed) return;
   $('library-open').disabled = false;
   mode = data.mode;
@@ -1248,11 +1499,11 @@ async function start() {
   if (data.mcp) {
     try {
       const { setupToolbox } = await import('./toolbox.js');
-      plugins = setupToolbox(data, () => mode, api, prepareDialog, name => {
+      plugins = setupToolbox(data, () => mode, api, prepareDialog, (name, example) => {
         if (current?.clarifyDraft) return toast('请先回答当前追问。');
         const head = input.value.match(/^\$([a-z0-9-]+)(?:\s|$)/);
         const old = head && data.skills.some(s => s.name === head[1]) ? head[0].length : 0;
-        input.value = '$' + name + ' ' + input.value.slice(old);
+        input.value = '$' + name + ' ' + [example, input.value.slice(old)].filter(Boolean).join('\n');
         input.focus();
         input.dispatchEvent(new Event('input', {bubbles: true}));
       });
@@ -1264,17 +1515,18 @@ async function start() {
     $('tools-toggle').disabled = false;
     $('tools-toggle').onclick = () => toast('请重启网页服务以查看插件。');
   }
-  if (data.models) setupModel(data.models.find(model => model.id === data.model));
+  if (data.models) setupModel();
   else toast('请重启聊天服务以启用推理滑条和生成控制。');
   for (const info of data.chats) chatData(info);
   const active = chats.get(data.selected);
   if (active) await openChat(active);
   else activate(null);
-  if (data.image_limits) setupImages(data.image_limits, activeDraft, updateForm);
+  if (data.image_limits) setupImages(data.image_limits, activeDraft, updateImages);
   for (const c of chats.values()) if (c.busy) poll(c);
 }
 start().catch((e) => {
   if (closed) return;
   toast(e.message);
+  input.placeholder = '连接失败，请刷新页面重试';
   $('connection-notice').textContent = '聊天服务未连接';
 });

@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="theme-color" content="#f8fbf6" />
+    <title>验证访问 · SoyBuddy</title>
+    <link rel="icon" type="image/png" sizes="32x32" href="/assets/soybean-32.png" />
+    <link rel="apple-touch-icon" href="/assets/soybean.png" />
+    <link rel="stylesheet" href="/assets/palette.css" />
+    <style>
+      * { box-sizing: border-box }
+      body {
+        margin: 0;
+        display: grid;
+        place-items: center;
+        min-height: 100dvh;
+        padding: 24px;
+        font: 14px/1.6 system-ui, sans-serif;
+        color: var(--ink);
+        background: var(--paper) url('/assets/field-050.webp') center bottom / cover no-repeat;
+      }
+      main {
+        width: min(100%, 370px);
+        padding: 26px;
+        border-radius: 22px;
+        border: 1px solid var(--line);
+        box-shadow: 0 12px 40px #285b3714;
+        text-align: center;
+        background: #ffffffed;
+      }
+      h1 { font: 650 26px/1.35 ui-monospace, monospace; letter-spacing: -.04em; margin: 0 }
+      form { display: grid; gap: 14px; margin-top: 28px }
+      label { color: var(--secondary) }
+      input {
+        width: 100%;
+        min-width: 0;
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        font: 23px/1.45 ui-monospace, monospace;
+        letter-spacing: .28em;
+        padding: 12px 0 12px .28em;
+        text-align: center;
+      }
+      button {
+        border: 0;
+        border-radius: 12px;
+        padding: 13px;
+        cursor: pointer;
+        font: 15px/1.5 system-ui, sans-serif;
+        color: white;
+        background: var(--accent);
+      }
+      button:hover { background: var(--secondary) }
+      button:disabled { opacity: .6 }
+      #error { margin: 0; min-height: 3em; color: var(--error) }
+    </style>
+    <script type="module" src="/verify.js"></script>
+  </head>
+  <body>
+    <main>
+      <img src="/assets/soybean.png" alt="" width="64" height="64" />
+      <h1>SoyBuddy</h1>
+      <form>
+        <label for="code">请输入服务器终端显示的 4 位验证码</label>
+        <input id="code" required autofocus inputmode="numeric" pattern="[0-9]{4}" maxlength="4"
+               autocomplete="one-time-code" aria-describedby="error" />
+        <button>进入对话</button>
+        <p id="error" role="alert"></p>
+      </form>
+    </main>
+  </body>
+</html>

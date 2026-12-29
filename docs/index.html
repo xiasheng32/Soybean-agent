@@ -4,22 +4,22 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="only light">
-  <meta name="theme-color" content="#ffffff">
-  <title>SoyBuddy</title>
-  <meta name="description" content="SoyBuddy（豆伴）是面向大豆种植与科研的开源 AI 助手。看病虫害图谱和出苗短片，比较高油大豆的亩含油量，查阅 AI 估产、盐碱地种植和超早熟品种的研究资料。">
-  <meta property="og:title" content="SoyBuddy">
-  <meta property="og:description" content="高油大豆能弥补多少产量差距？AI 估产换一年还准吗？用豆伴对比试验数据，核对研究原文。">
-  <meta property="og:image" content="https://xiasheng32.github.io/Soybean-agent/shots/home.webp?v=0.4.2">
+  <meta name="theme-color" content="#f9fbf7">
+  <title>SoyBuddy 豆伴 · 大豆种植与研究助手</title>
+  <meta name="description" content="在电脑上用豆伴读田间记录、比较试验数据、检索研究原文。查看 SoyBuddy v0.5.0 桌面实测，下载样表，亲手算一遍亩含油量。">
+  <meta property="og:title" content="SoyBuddy 豆伴 · 大豆种植与研究助手">
+  <meta property="og:description" content="亩产低了，含油率能补回来吗？看看豆伴如何从一份 CSV 算出答案。">
+  <meta property="og:image" content="https://xiasheng32.github.io/Soybean-agent/shots/home-050.webp">
   <meta property="og:url" content="https://xiasheng32.github.io/Soybean-agent/">
   <meta property="og:locale" content="zh_CN">
   <link rel="canonical" href="https://xiasheng32.github.io/Soybean-agent/">
-  <link rel="icon" type="image/png" sizes="32x32" href="assets/soybean-32.png">
-  <link rel="apple-touch-icon" href="assets/soybean.png">
-  <link rel="preload" as="font" type="font/woff2" href="assets/JetBrainsMono.woff2" crossorigin>
-  <link rel="stylesheet" href="style.css?v=0.4.2&amp;rev=2">
-  <script type="module" src="main.js?v=0.4.2&amp;rev=2"></script>
+  <link rel="icon" type="image/png" href="assets/soybean-32.png">
+  <link rel="preload" as="image" href="assets/field-050.webp">
+  <link rel="stylesheet" href="assets/palette.css?v=0.5.0">
+  <link rel="stylesheet" href="style.css?v=0.5.0">
+  <script type="module" src="main.js?v=0.5.0"></script>
 </head>
-<body>
+<body id="top">
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
     <symbol id="github" viewBox="0 0 24 24">
       <path fill="currentColor" stroke="none" d="M12 .7a11.6 11.6 0 0 0-3.67 22.61c.58.11.79-.25.79-.56v-2.17c-3.23.7-3.91-1.37-3.91-1.37-.53-1.34-1.29-1.7-1.29-1.7-1.05-.72.08-.71.08-.71 1.17.08 1.78 1.2 1.78 1.2 1.04 1.77 2.72 1.26 3.39.96.1-.75.41-1.26.74-1.55-2.58-.29-5.29-1.29-5.29-5.73 0-1.27.45-2.31 1.2-3.12-.12-.3-.52-1.48.11-3.08 0 0 .98-.31 3.19 1.19a11.04 11.04 0 0 1 5.81 0c2.21-1.5 3.19-1.19 3.19-1.19.63 1.6.23 2.78.11 3.08.75.81 1.2 1.85 1.2 3.12 0 4.46-2.72 5.43-5.31 5.72.42.36.79 1.07.79 2.16v3.19c0 .31.21.68.8.56A11.6 11.6 0 0 0 12 .7Z"/>
@@ -33,229 +33,153 @@
 
     <symbol id="play" viewBox="0 0 24 24"><path d="M7 4v16l13-8Z" fill="currentColor"/></symbol>
     <symbol id="pause" viewBox="0 0 24 24"><path stroke-width="3.5" d="M8 5v14m8-14v14"/></symbol>
-    <symbol id="laptop" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M2 20h20"/></symbol>
-    <symbol id="phone" viewBox="0 0 24 24"><rect x="5.5" y="2" width="13" height="20" rx="2.5"/><path d="M11 18.5h2"/></symbol>
     <symbol id="grid" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14h18M10 4v16"/></symbol>
     <symbol id="sort" viewBox="0 0 24 24"><path d="m7 9 5-5 5 5m-10 6 5 5 5-5"/></symbol>
     <symbol id="book" viewBox="0 0 24 24"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></symbol>
   </svg>
   <a class="skip" href="#preview">跳到产品演示</a>
-  <header id="head">
-    <div class="bar wrap">
-      <a class="brand" href="#top"><img src="assets/soybean.png" width="34" height="34" alt="">SoyBuddy</a>
-      <nav id="links" aria-label="页面导航">
-        <a href="#preview">产品演示</a>
-        <a href="#trial">高油大豆</a>
-        <a href="#research">研究热点</a>
-        <a href="#tools">常见问题</a>
+  <div class="field">
+    <header class="wrap">
+      <a class="brand" href="#top"><img src="assets/soybean.png" width="36" height="36" alt="">SoyBuddy</a>
+      <nav aria-label="主导航">
+        <a href="#preview">桌面演示</a><a href="#trial">试验测算</a><a href="#start">快速开始</a><a href="#tools">常见问题</a>
       </nav>
-      <a href="https://github.com/xiasheng32/Soybean-agent" class="repo" target="_blank" rel="noopener" aria-label="GitHub 仓库"><svg class="icon"><use href="#github"/></svg>GitHub</a>
-      <button class="menu round" aria-label="展开导航" aria-controls="links" aria-expanded="false">
-        <svg class="icon" viewBox="0 0 24 24"><path d="M4 8h16M4 16h16"/></svg>
-      </button>
-    </div>
-  </header>
-  <main id="top">
-    <section id="preview" aria-labelledby="title">
-      <div class="cover">
-        <div class="wrap">
-          <h1 id="title">SoyBuddy</h1>
-          <p class="tagline">豆伴，专为大豆种植与科研设计的 AI 助手</p>
-          <div class="examples">
-            <a href="#illustration"><svg class="icon"><use href="#laptop"/></svg>病虫害图谱</a>
-            <a href="#movie"><svg class="icon"><use href="#phone"/></svg>出苗短片</a>
-            <a href="#trial"><svg class="icon"><use href="#grid"/></svg>高油测算</a>
-            <a href="#research"><svg class="icon"><use href="#book"/></svg>研究热点</a>
-          </div>
-          <div class="device-switch" role="radiogroup" aria-label="切换主界面预览">
-            <label><input type="radio" name="device" value="mobile" checked>手机端</label>
-            <label><input type="radio" name="device" value="desktop">电脑端</label>
-          </div>
-          <div class="devices">
-            <a class="desk" href="shots/home@2x.webp?v=0.4.2" target="_blank" rel="noopener" aria-label="放大查看 SoyBuddy 电脑端主界面">
-              <img src="shots/home.webp?v=0.4.2" srcset="shots/home@2x.webp?v=0.4.2 2x" width="1140" height="800" alt="SoyBuddy 电脑端新对话首页，左侧是资料空间、插件和最近对话，中间是提问输入框" fetchpriority="high">
-            </a>
-            <a class="phone-home" href="shots/home-mobile.webp?v=0.4.2" target="_blank" rel="noopener" aria-label="放大查看 SoyBuddy 手机端主界面">
-              <picture>
-                <source media="(min-width: 560px) and (max-width: 900px) and (max-height: 500px)" srcset="shots/home-landscape.webp?v=0.4.2" width="756" height="352">
-                <source media="(max-width: 680px)" srcset="shots/home-compact.webp?v=0.4.2" width="402" height="460">
-                <img src="shots/home-mobile.webp?v=0.4.2" width="402" height="874" alt="SoyBuddy 手机端新对话首页，提供侧栏、新建对话、添加附件和消息输入框" fetchpriority="high">
-              </picture>
-            </a>
-          </div>
+      <a class="repo btn plain" href="https://github.com/xiasheng32/Soybean-agent"><svg><use href="#github"/></svg>GitHub</a>
+    </header>
+    <section class="wrap hero" id="preview" aria-label="桌面演示">
+      <div class="intro">
+        <a class="release" href="https://github.com/xiasheng32/Soybean-agent/releases/tag/v0.5.0"><span></span>v0.5.0 已发布<svg><use href="#out"/></svg></a>
+        <h1>豆伴<span>，</span><br>你的大豆研究助手</h1>
+        <p>把田间记录交给豆伴。在电脑上对比试验数据，追问每一步计算，查阅研究原文。</p>
+        <div class="actions">
+          <a class="btn primary" href="#start">快速开始<svg><use href="#down"/></svg></a>
+          <a class="btn plain" href="https://github.com/xiasheng32/Soybean-agent/archive/refs/tags/v0.5.0.zip">下载源码<svg><use href="#out"/></svg></a>
         </div>
       </div>
-      <section class="scene" id="illustration" aria-labelledby="art-title">
-        <div class="spread">
-          <div class="words">
-            <div class="kicker"><svg class="icon"><use href="#laptop"/></svg>病虫害图谱 · AI 绘图</div>
-            <h2 id="art-title">一图对照五种<br>大豆病虫害</h2>
-            <p>给农技培训做一张大豆病虫害图谱。豆伴把锈病和灰斑病的叶部特征并排放大，再剖开豆荚展示食心虫，方便对照受害部位。</p>
-            <div class="actions">
-              <a href="media/field-guide.png" target="_blank" rel="noopener">查看原图<svg class="icon"><use href="#out"/></svg></a>
-              <button data-prompt="画一张大豆常见病虫害图谱，水彩手绘风格，标注识别特征。">复制提示词</button>
-            </div>
-            <small>Kling Image 4 生成。图谱仅作示意，病虫害识别请以专业鉴定为准。</small>
-          </div>
-          <a class="atlas" href="media/field-guide.png" target="_blank" rel="noopener" aria-label="查看大豆常见病虫害图谱原图">
-            <img src="shots/desktop.webp?v=0.4.2" width="1040" height="870" alt="豆伴生成的水彩大豆图谱，中央是植株，周围标出五种常见病虫害" loading="lazy">
-          </a>
-        </div>
-      </section>
-      <section class="scene" id="movie" aria-labelledby="movie-title">
-        <div class="spread reverse">
-          <div class="words">
-            <div class="kicker"><svg class="icon"><use href="#phone"/></svg>出苗短片 · AI 视频</div>
-            <h2 id="movie-title">大豆出苗的五秒微距特写</h2>
-            <p>给课堂上的出苗示意图加一段动态演示。在手机上描述幼苗顶开土层、子叶展开的过程，豆伴会生成带有环境声的短片。</p>
-            <div class="actions">
-              <a href="media/emergence.mp4" download="大豆出苗.mp4">下载视频<svg class="icon"><use href="#down"/></svg></a>
-              <button data-prompt="生成一段 5 秒的大豆出苗视频，微距特写，农业纪录片风格。">复制提示词</button>
-            </div>
-            <small>Kling 4.5 Preview 生成，画面与声音均为模拟。</small>
-          </div>
-          <div class="film">
-            <div class="handset">
-              <img src="shots/mobile.webp?v=0.4.2" width="390" height="738" loading="lazy" alt="手机端对话中生成并下载大豆出苗视频">
-            </div>
-            <div class="player">
-              <video aria-label="大豆种子破土，绿色幼芽向上长出，两片子叶展开" controls playsinline preload="none" muted width="1920" height="1080" poster="shots/emergence.webp?v=0.4.2" src="media/emergence.mp4?v=0.4.2">
-                <track kind="captions" srclang="zh" label="中文" src="media/emergence.vtt?v=0.4.2">
-              </video>
-              <button class="play-clip" aria-label="播放大豆出苗短片" hidden>
-                <span><svg class="icon"><use href="#play"/></svg>0:05</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      </section>
-      <section class="scene" id="trial" aria-labelledby="trial-title">
-        <div class="spread">
-          <div class="words">
-            <div class="kicker"><svg class="icon"><use href="#grid"/></svg>高油大豆 · 试验数据分析</div>
-            <h2 id="trial-title">亩产少了，<br>油量能反超吗？</h2>
-            <p>2025 年的模拟试验中，乙组每亩少收了 12 公斤大豆。把乙组含油率从 21.2% 调到 21.3%，看它能否超过甲组。</p>
-            <div class="actions">
-              <a href="media/品种试验.xlsx" download>下载亩产数据<svg class="icon"><use href="#down"/></svg></a>
-              <button id="copy-trial">复制问题</button>
-            </div>
-          </div>
-          <div class="report">
-            <div class="ask">按 <span>@品种试验.xlsx</span> 的亩产和假设的含油率，比较每亩含油量。</div>
-            <div class="t-caption">
-              <select id="season" aria-label="试验年份"><option>2024 年</option><option selected>2025 年</option></select>
-              <button id="copy-table">复制表格</button>
-            </div>
-            <table aria-label="大豆试验组对比，亩产和亩含油量单位为公斤">
-              <thead><tr><th>组别</th><th>亩产</th><th>含油率</th><th>亩含油量</th></tr></thead>
-              <tbody>
-                <tr data-previous="185"><th scope="row">甲组</th><td>208</td><td>20%</td><td>41.60</td></tr>
-                <tr data-previous="192"><th scope="row">乙组</th><td>196</td><td>21.2%</td><td>41.55</td></tr>
-                <tr data-previous="201"><th scope="row">丙组</th><td>187</td><td>23%</td><td>43.01</td></tr>
-              </tbody>
-            </table>
-            <div class="oil-control">
-              <label for="oil">乙组含油率</label>
-              <button id="oil-down" aria-label="乙组含油率降低 0.1 个百分点">−</button>
-              <input id="oil" type="range" min="18" max="25" step="0.1" value="21.2">
-              <button id="oil-up" aria-label="乙组含油率提高 0.1 个百分点">+</button>
-              <output for="oil">21.2%</output>
-            </div>
-            <p class="result" aria-live="polite"></p>
-            <small>模拟数据，单位为公斤/亩。亩含油量＝亩产 × 含油率，水分口径相同，未扣除加工损耗。</small>
-          </div>
-        </div>
-      </section>
-    </section>
-    <section id="research" aria-labelledby="research-title">
-      <div class="wrap" id="plugins">
-        <div class="kicker"><svg class="icon"><use href="#book"/></svg>大豆研究热点 · 对话示例</div>
-        <h2 id="research-title">用豆伴核对研究数据</h2>
-        <div class="research-layout">
-          <div class="topics" role="group" aria-label="选择大豆研究话题">
-            <button aria-pressed="true" aria-controls="forecast">AI 估产</button>
-            <button aria-pressed="false" aria-controls="oilseed">高油育种</button>
-            <button aria-pressed="false" aria-controls="saline">盐碱地增产</button>
-            <button aria-pressed="false" aria-controls="north">大豆北移</button>
-          </div>
-          <div class="answers" aria-live="polite">
-            <article id="forecast">
-              <h3>AI 给大豆估产，换一年还准吗？</h3>
-              <p>一项研究把大豆冠层高光谱和气象数据交给模型。用 2022 年数据交叉验证，产量预测的 R² 为 <strong>0.71</strong>。换成独立的 2023 年数据，R² 降到 <strong>0.13</strong>。</p>
-              <p>两年的光谱采集次数和生育阶段都不同。仅凭这次对比，很难把精度下降归因于天气。评估模型能否用于下一季，应该单独看跨年测试结果。</p>
-              <a href="https://www.frontiersin.org/journals/agronomy/articles/10.3389/fagro.2026.1971898/full" target="_blank" rel="noopener">Frontiers in Agronomy · 表 1、表 4</a>
-            </article>
-            <article id="oilseed">
-              <h3>高油大豆也能高产吗？增产 19.6% 的对照是谁？</h3>
-              <p>在武汉新洲的示范田里，高油大豆 WRI1ox-1 实收亩产 <strong>251.62 公斤</strong>，比受体品种「天隆一号」高 <strong>19.6%</strong>。</p>
-              <p>报道还提到含油量可达 23%，但没有给出这批实收籽粒的检测值。要算出示范田每亩多产了多少油，还缺两组同批次的含油率。</p>
-              <a href="https://ocri.caas.cn/xwdt/dbcb7ae398574c6c8a94acad53393393.htm" target="_blank" rel="noopener">中国农科院油料所 · 武汉新洲测产</a>
-            </article>
-            <article id="saline">
-              <h3>盐碱地大豆亩产 287 公斤，能代表整片示范田吗？</h3>
-              <p>山东东营的「中黄357」示范田有 500 亩，现场实收 <strong>20.25 亩</strong>。按 13% 标准含水量折算，这部分地块平均亩产 <strong>287.13 公斤</strong>。</p>
-              <p>评估其他地块时，还要对照土壤盐分和栽培条件。该品种两年区域试验平均亩产 237.1 公斤，比对照「齐黄34」高 9.7%。</p>
-              <a href="https://caas.cn/xwzx/tpxw/6d39b882aa454356af39396085728b9b.htm" target="_blank" rel="noopener">中国农科院 · 东营示范田与区域试验</a>
-            </article>
-            <article id="north">
-              <h3>大豆种到北纬 53°，早熟几天能避开初霜吗？</h3>
-              <p>在黑龙江塔河的示范中，「中黄940」比超早熟组对照品种早熟 <strong>3 至 5 天</strong>。这几天给成熟期留出了余量。</p>
-              <p>要判断一块地能否避开早霜，可以把当地历年初霜日期和该品系各年的成熟日期逐年对照。只看早熟天数，还算不出避霜的概率。</p>
-              <a href="https://ics.caas.cn/xwdt/yw1/fc0214230fd64dd0b067d366136c17cd.htm" target="_blank" rel="noopener">中国农科院作科所 · 塔河超早熟大豆示范</a>
-            </article>
-          </div>
+      <div class="gallery">
+        <button class="shot" aria-haspopup="dialog" aria-label="放大桌面实测截图">
+          <img src="shots/pro-050.webp" width="1860" height="1200" alt="Flash 读取豆田试验表，切到 Pro 追问乙组追平所需的含油率">
+          <span><svg><use href="#expand"/></svg></span>
+        </button>
+        <div class="segmented" role="group" aria-label="选择桌面截图">
+          <button data-view="pro" aria-pressed="true" data-alt="Flash 读取豆田试验表，切到 Pro 追问乙组追平所需的含油率">数据分析</button>
+          <button data-view="home" aria-pressed="false" data-alt="桌面首页和新对话输入框">新对话</button>
+          <button data-view="network" aria-pressed="false" data-alt="联网设置中只保留网页搜索和读取网页">联网检索</button>
+          <button data-view="tools" aria-pressed="false" data-alt="中文工具列表与图片画幅、清晰度预设">工具设置</button>
+          <button data-view="picture" aria-pressed="false" data-alt="本次实测生成的三株大豆幼苗水彩画">水彩生图</button>
         </div>
       </div>
     </section>
-    <section id="tools" aria-labelledby="tools-title">
-      <div class="wrap split">
+  </div>
+  <dialog id="zoom" aria-label="桌面截图大图">
+    <img alt="">
+    <form method="dialog"><span></span><button class="round" aria-label="关闭大图" autofocus><svg viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></svg></button></form>
+  </dialog>
+
+  <main>
+    <section class="content split" id="trial">
+      <div>
+        <div class="kicker"><svg><use href="#grid"/></svg>试验测算</div>
+        <h2>亩产低了，<br>含油率能补回来吗？</h2>
+        <p>乙组每亩收 200 公斤大豆。拖动滑块，看看乙组的含油率要达到多少，才能追平甲组的亩含油量。</p>
+        <p class="note">亩含油量 = 亩产 × 含油率。两年的数据均为模拟值，仅供练习。</p>
+        <a class="inline" href="media/豆田试验.csv" download>下载原始样表 CSV<svg><use href="#down"/></svg></a>
+      </div>
+      <div class="board">
+        <div class="between">
+          <div class="segmented" role="group" aria-label="选择试验年份">
+            <button data-year="2025" aria-pressed="false">2025 年</button>
+            <button data-year="2026" aria-pressed="true">2026 年</button>
+          </div>
+          <button class="inline" data-copy="table"><svg><use href="#copy"/></svg><span>复制表格</span></button>
+        </div>
+        <table aria-label="每亩产量及含油量对照表">
+          <thead><tr>
+            <th scope="col">组别</th>
+            <th scope="col" aria-sort="none"><button data-sort="1">亩产<svg><use href="#sort"/></svg></button></th>
+            <th scope="col" aria-sort="none"><button data-sort="2">含油率<svg><use href="#sort"/></svg></button></th>
+            <th scope="col" aria-sort="none"><button data-sort="3">亩含油量<svg><use href="#sort"/></svg></button></th>
+          </tr></thead>
+          <tbody></tbody>
+        </table>
+        <div class="unit">产量和含油量单位为公斤/亩</div>
+        <div class="between">
+          <label for="oil">乙组含油率 <output for="oil"></output></label>
+          <button class="inline reset">恢复原值</button>
+        </div>
+        <input type="range" id="oil" min="18" max="25" value="21.5" step="0.1">
+        <p id="result" role="status"></p>
+      </div>
+    </section>
+
+    <section id="start">
+      <div class="content split">
         <div>
-          <div class="kicker">关于豆伴</div>
-          <h2 id="tools-title">常见问题</h2>
+          <div class="kicker"><svg><use href="#book"/></svg>快速开始</div>
+          <h2>在电脑上运行豆伴</h2>
+          <p>准备 Git 和 Python 3.13 或更高版本。在 macOS 或 Linux 终端运行以下命令，浏览器会打开本机聊天页。</p>
+          <p>点击左下角「模型供应商」，填入 DeepSeek API Key。将样表放进项目的 workspace 文件夹，就能用 @ 引用。</p>
+          <a class="inline" href="https://github.com/xiasheng32/Soybean-agent#快速开始">查看配置说明<svg><use href="#out"/></svg></a>
         </div>
-        <div class="details">
-          <details open>
-            <summary>能用自己的大豆试验数据做分析吗？</summary>
-            <p>可以。豆伴能读取本机的 Excel 试验表、田间记录和论文。比如把多地品种试验放在一起，按年份和试验点对齐，找出哪些品种连续高于当地对照。</p>
-          </details>
-          <details>
-            <summary>如何核对文献和测产数据？</summary>
-            <p>豆伴可以用 Exa 查找公开资料，也能读取已授权的 Notion 页面。比较多篇研究时，可以让豆伴逐篇列出试验地点、对照品种和原文出处，再点开来源核对。</p>
-          </details>
-          <details>
-            <summary>手机在田间能用哪些功能？</summary>
-            <p>手机和电脑接入同一可信局域网后，可以用手机拍照提问、整理巡田笔记、生成图像和短片。iPhone 实况照片只取静态主图。手机无法直接读取电脑里的试验文件。</p>
-          </details>
-          <details>
-            <summary>分析过程中能补充问题吗？</summary>
-            <p>可以。例如豆伴正在比较亩产时，你可以追加「再按含油率排序」。问题可以排队、插队或移除，也可以打断当前回答。</p>
-          </details>
-          <details>
-            <summary>示例会调用模型或产生费用吗？</summary>
-            <p>官网展示的是预先整理的案例，表格在浏览器中计算。实际使用豆伴时，对话、检索和生成图片或视频可能产生第三方费用。提交的内容可能发送给模型服务，请勿上传敏感资料。</p>
-          </details>
-          <details id="feedback">
-            <summary>怎样反馈问题？</summary>
-            <p>可在页面顶部的 GitHub 仓库中提交 Issue。请附上版本号、浏览器和复现步骤，并遮住访问链接、密钥及个人信息。</p>
-          </details>
+        <div class="examples">
+          <div class="terminal">
+            <div class="between"><span>终端</span><button class="inline" data-copy="install"><svg><use href="#copy"/></svg><span>复制命令</span></button></div>
+            <pre><code id="install">git clone --branch v0.5.0 \
+  https://github.com/xiasheng32/Soybean-agent.git SoyBuddy
+cd SoyBuddy
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python bot02-web.py --local-only</code></pre>
+          </div>
+          <div class="prompt" id="research">
+            <div class="between"><strong>用样表提问</strong><button class="inline" data-copy="question"><svg><use href="#copy"/></svg><span>复制问题</span></button></div>
+            <p id="question">根据 @豆田试验.csv 用表格比较 2026 年三组大豆的亩含油量，哪组最高？</p>
+          </div>
         </div>
       </div>
-      <div class="skate-rail"><button type="button" class="pet" id="skater" aria-label="让小豆芽表演滑板招式" disabled></button></div>
+    </section>
+
+    <section id="tools" class="content split">
+      <div>
+        <div class="kicker">使用说明</div>
+        <h2>常见问题</h2>
+        <a class="inline" id="feedback" href="https://github.com/xiasheng32/Soybean-agent/issues">反馈问题<svg><use href="#out"/></svg></a>
+      </div>
+      <div class="questions">
+        <details open>
+          <summary>切换模型后，可以接着问吗？</summary>
+          <p>可以。示例里先由 Flash 读取 CSV，再切到 Pro 追问乙组追平所需的含油率。2026 年甲组的亩含油量为 44 公斤，乙组需要达到 44 ÷ 200 = 22%。发送照片时请使用 Flash。</p>
+        </details>
+        <details>
+          <summary>如何决定什么时候联网？</summary>
+          <p>打开「插件 → 联网」，在 Exa、Tavily、AnySearch 中选择一项，也可以选「不联网」。每家只提供网页搜索和读取网页。只想本轮停用搜索时，在问题里写「不要联网」。</p>
+        </details>
+        <details>
+          <summary>文件和对话保存在哪里？</summary>
+          <p>记录保存在运行豆伴的电脑上。问答会把相关对话、附件和读取的内容发给模型服务。搜索和生图会使用相应的外部服务。停用网页搜索后，云端模型仍需网络连接。</p>
+        </details>
+        <details>
+          <summary>运行豆伴需要付费吗？</summary>
+          <p>项目代码采用 MIT 许可证。模型、检索和图片生成服务由供应商按各自规则计费。只做数据问答时，配置 DeepSeek 即可。生成或编辑图片还需配置百灵。</p>
+        </details>
+      </div>
+      <div class="skate-rail"><button type="button" id="skater" aria-label="让小豆芽表演滑板招式" disabled></button></div>
     </section>
   </main>
   <footer>
     <div class="wrap">
       <a class="brand" href="#top"><img src="assets/soybean.png" width="30" height="30" alt="">SoyBuddy</a>
       <details class="versions">
-        <summary aria-label="切换官网版本">v0.4.2<svg class="icon"><use href="#left"/></svg></summary>
+        <summary aria-label="切换官网版本">v0.5.0<svg class="icon"><use href="#left"/></svg></summary>
         <div class="popover">
-          <a href="#top" aria-current="page">v0.4.2 <small>当前版本</small></a>
+          <a href="#top" aria-current="page">v0.5.0 <small>当前版本</small></a>
           <a href="v0.2.2/">v0.2.2 <small>旧版官网</small></a>
           <a href="v0.1.0/">v0.1.0 <small>旧版官网</small></a>
         </div>
       </details>
       <a class="license" href="LICENSE.txt">MIT 许可证</a>
-      <a href="#feedback" class="feedback">反馈问题</a>
+      <a href="https://github.com/xiasheng32/Soybean-agent/issues" class="feedback">反馈问题</a>
       <button class="motion round" aria-label="暂停小豆芽动画"><svg class="icon"><use href="#pause"/></svg></button>
       <a class="up" href="#top" aria-label="回到顶部"><svg class="icon"><use href="#down"/></svg></a>
     </div>

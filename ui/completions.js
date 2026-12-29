@@ -1,8 +1,11 @@
 import { el, icon } from './ui.js';
+import { isImageRequest } from './image-suggestions.js';
 
 function commands(config) {
   return [
     ['/mode', '查看或切换权限模式'],
+    ['/model', '切换对话模型'],
+    ['/effort', '调整推理强度'],
     ['/clear', '清空当前对话记录'],
     ['/quit', config.local ? '关闭服务并退出所有页面' : '仅退出当前标签页'],
   ];
@@ -19,17 +22,20 @@ function fileToken(before) {
   return { start, prefix, quoted, needsSpace };
 }
 
-export function setupCompletions(input, getState, loadFiles) {
+export function setupCompletions(input, getState, loadFiles, loadImagePrompt) {
   const panel = document.getElementById('completions');
   const list = document.getElementById('completion-list');
   const title = document.getElementById('completion-title');
   const note = document.getElementById('completion-note');
-  let session, timer, active = 0;
+  let session, timer, optimizing, active = 0;
 
   function close() {
     clearTimeout(timer);
+    optimizing?.controller.abort();
+    optimizing = null;
     session = null;
     panel.hidden = true;
+    panel.classList.remove('image-suggestion');
     input.removeAttribute('aria-activedescendant');
   }
 
@@ -67,14 +73,16 @@ export function setupCompletions(input, getState, loadFiles) {
       row.id = 'completion-' + i;
       row.setAttribute('role', 'option');
       row.setAttribute('aria-selected', 'false');
-      const label = session.modes?.[name] || name;
+      const label = session.labels?.[name] || name;
       row.title = label;
       if (session.file) row.append(icon(folder ? 'folder' : 'page'));
-      row.append(el('span', 'completion-name', label), el('span', 'completion-description', description));
+      row.append(el('span', 'completion-name', label));
+      if (description) row.append(el('span', 'completion-description', description));
       row.onclick = () => accept(i);
       return row;
     }));
     panel.classList.toggle('files', !!session.file);
+    panel.classList.toggle('image-suggestion', !!session.replacement);
     panel.hidden = false;
     position();
     list.scrollTop = 0;
@@ -84,46 +92,102 @@ export function setupCompletions(input, getState, loadFiles) {
   function accept(index) {
     const { start, end, file, items } = session;
     const [name, , folder] = items[index];
-    let text = session.modes?.[name] || name, moveBack = 0;
+    let text = session.labels?.[name] || name, moveBack = 0;
     if (file) {
       const path = file.prefix.slice(0, file.prefix.lastIndexOf('/') + 1) + name + (folder ? '/' : '');
       const quote = file.quoted || /[\s@]/.test(path);
       text = (file.needsSpace ? ' @' : '@') + (quote ? '"' + path + '"' : path);
       if (folder && quote) moveBack = 1;
       if (!folder && !/^\s/.test(input.value.slice(end))) text += ' ';
-    } else if (name === '/mode') text += ' ';
+    } else if (['/mode', '/model', '/effort'].includes(name)) text += ' ';
     close();
     input.focus({preventScroll: true});
     input.setRangeText(text, start, end, 'end');
     if (moveBack) input.setSelectionRange(input.selectionEnd - 1, input.selectionEnd - 1);
     input.dispatchEvent(new Event('input', {bubbles: true}));
-    if (!folder && name !== '/mode') close();
+    if (!file && !text.endsWith(' ')) close();
+  }
+
+  function atDraftEnd({value, draft, images, preset}, suffix = '') {
+    const state = getState();
+    return !state.disabled && state.draft === draft && !draft.imageSuggestion?.accepted
+      && draft.images === images && preset === JSON.stringify(state.preset) && input.value === value + suffix
+      && document.activeElement === input && input.selectionStart === input.value.length && input.selectionEnd === input.value.length;
+  }
+
+  function offerImagePrompt(value, {draft, config, preset}) {
+    if (draft.imageSuggestion?.accepted || !config.custom_tools.includes('generate_image')) return;
+    const request = { value, draft, images: draft.images, preset: JSON.stringify(preset) };
+    const cached = draft.imageSuggestion;
+    if (cached && cached.value === value && cached.images === draft.images && cached.preset === request.preset) {
+      if (cached.replacement) {
+        session = { ...request, replacement: cached.replacement };
+        show('提示词优化', [], cached.replacement);
+      }
+      return;
+    }
+    draft.imageSuggestion = null;
+    timer = setTimeout(async () => {
+      if (!atDraftEnd(request) || !isImageRequest(value, request.images.length, config.local)) return;
+      const controller = new AbortController();
+      optimizing = { ...request, controller };
+      try {
+        const prompt = await loadImagePrompt(value, request.images, controller.signal);
+        if (controller.signal.aborted || !atDraftEnd(request)) return;
+        const replacement = prompt === value.trim() ? '' : prompt;
+        draft.imageSuggestion = { value, images: request.images, preset: request.preset, replacement };
+        if (!replacement) return;
+        session = { ...request, replacement };
+        show('提示词优化', [], replacement);
+      } catch {
+        // Suggestions are optional. Typing and submitting remain available on failure.
+      } finally {
+        if (optimizing?.controller === controller) optimizing = null;
+      }
+    }, 750);
   }
 
   function refresh() {
+    if (optimizing && atDraftEnd(optimizing)) return;
     close();
-    const { config, disabled } = getState();
+    const state = getState();
+    const { config, disabled, model } = state;
     const cursor = input.selectionStart;
     if (!config || disabled || cursor !== input.selectionEnd || document.activeElement !== input) return;
     const before = input.value.slice(0, cursor);
     const after = input.value.slice(cursor);
     const command = /^\s*(\/[a-z\p{Script=Han}]*)(?:[ \t]+([\w.\p{Script=Han}-]*))?$/iu.exec(before);
-    if (command && !after.trim() && (command[2] === undefined || command[1].toLowerCase() === '/mode')) {
+    if (command && !after.trim() && (command[2] === undefined || ['/mode', '/model', '/effort'].includes(command[1].toLowerCase()))) {
       const name = command[1].toLowerCase();
       const argument = command[2] !== undefined;
       const prefix = argument ? command[2].toLowerCase() : name;
-      const options = argument ? Object.keys(config.modes).map(key =>
-        [key, key === 'qa' ? '只读查询与创作' : '允许写入和执行命令']) : commands(config);
+      let title = '快捷命令', labels, options = commands(config);
+      if (argument && name === '/mode') {
+        title = '权限模式';
+        labels = config.modes;
+        options = Object.keys(labels).map(key => [key, key === 'qa' ? '只读查询与创作' : '允许写入和执行命令']);
+      } else if (argument && name === '/model') {
+        title = '对话模型';
+        labels = Object.fromEntries(config.models.map(m => [m.id, m.label]));
+        options = config.models.map(m => [m.id, '']);
+      } else if (argument) {
+        title = '推理强度';
+        const names = {off: '关闭', low: '低', high: '高', max: '最高'};
+        options = config.models.find(m => m.id === model).efforts.map(key => [key, names[key]]);
+      }
       const items = options.filter(([key, description]) => key.toLowerCase().startsWith(prefix)
-        || (argument ? config.modes[key].startsWith(prefix) : description.includes(prefix.slice(1))));
+        || (argument ? labels?.[key].toLowerCase().startsWith(prefix) : description.includes(prefix.slice(1))));
       if (items.length) {
-        session = { start: cursor - prefix.length, end: cursor, prefix, modes: argument ? config.modes : null };
-        show(argument ? '权限模式' : '快捷命令', items);
+        session = { start: cursor - prefix.length, end: cursor, prefix, labels };
+        show(title, items);
         return;
       }
     }
     const file = config.local && fileToken(before);
-    if (!file) return;
+    if (!file) {
+      if (!after && before.trim()) offerImagePrompt(before, state);
+      return;
+    }
     const suffix = file.quoted ? after.match(/^[^"\n]*"/)?.[0] : file.prefix && after.match(/^[^\s"@]*/)[0];
     const request = { file, start: file.start, end: cursor + (suffix?.length || 0), loading: true };
     session = request;
@@ -144,12 +208,31 @@ export function setupCompletions(input, getState, loadFiles) {
     }, 65);
   }
 
-  function handleKey(event) {
-    if (!session || event.isComposing || event.keyCode === 229 || event.shiftKey || event.metaKey || event.ctrlKey) return false;
+  function fillImagePrompt(spaceInserted = false) {
+    if (!session?.replacement || !atDraftEnd(session, spaceInserted ? ' ' : '')) return false;
+    const { draft, replacement } = session;
+    // Mark the draft before dispatching input. Subsequent edits must not start a second rewrite.
+    draft.imageSuggestion = {accepted: true};
+    input.setRangeText(replacement, 0, input.value.length, 'end');
+    if (!spaceInserted) input.dispatchEvent(new Event('input', {bubbles: true}));
+    return true;
+  }
+
+  function handleKey(event, acceptSpace) {
+    if (event.isComposing || event.keyCode === 229 || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return false;
     const { key } = event;
+    if (!session) {
+      if (key === 'Escape') close();
+      return false;
+    }
     const { items, file, prefix } = session;
-    if (key === 'Escape') close();
-    else if (!items.length) {
+    if (key === 'Escape') {
+      if (session.replacement) session.draft.imageSuggestion.replacement = '';
+      close();
+    } else if (session.replacement) {
+      if (key !== 'Tab' && !(acceptSpace && key === ' ')) return false;
+      if (!fillImagePrompt()) return false;
+    } else if (!items.length) {
       if (!session.loading || (key !== 'Tab' && key !== 'Enter')) return false;
       session.complete = true;
     } else if (key === 'ArrowUp' || key === 'ArrowDown') {
@@ -159,7 +242,7 @@ export function setupCompletions(input, getState, loadFiles) {
       // A complete command or mention can be submitted directly with Enter.
       const complete = file
         ? !folder && !file.needsSpace && !file.quoted && file.prefix.split('/').pop() === name
-        : prefix === name.toLowerCase() || prefix === session.modes?.[name];
+        : prefix === name.toLowerCase() || prefix === session.labels?.[name].toLowerCase();
       if (key === 'Enter' && complete) return false;
       accept(active);
     } else return false;
@@ -169,14 +252,17 @@ export function setupCompletions(input, getState, loadFiles) {
   }
 
   list.onmousedown = e => e.preventDefault();
+  input.addEventListener('compositionstart', close);
   input.addEventListener('input', event => event.isComposing ? close() : refresh());
   input.addEventListener('compositionend', refresh);
+  input.addEventListener('focus', refresh);
   input.addEventListener('click', refresh);
   input.addEventListener('keyup', event => {
-    if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key) && !event.isComposing) refresh();
+    if (!event.isComposing && (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)
+        || ((session?.replacement || optimizing) && ['ArrowUp', 'ArrowDown'].includes(event.key)))) refresh();
   });
   input.addEventListener('blur', close);
   window.addEventListener('resize', position);
   window.visualViewport?.addEventListener('resize', position);
-  return { close, handleKey };
+  return { close, handleKey, refresh, fillImagePrompt };
 }

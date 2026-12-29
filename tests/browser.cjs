@@ -6,6 +6,264 @@ const { join } = require('node:path');
 const { createInterface } = require('node:readline');
 const { chromium } = require('playwright-core');
 
+let serverCode;
+async function visit(page, url) {
+  await page.goto(url);
+  const code = page.locator('#code');
+  if (!await code.count()) return;
+  await code.fill(serverCode);
+  await code.press('Enter');
+  await page.locator('#effort-toggle:enabled').waitFor();
+}
+
+async function checkContext(browser, url) {
+  const page = await browser.newPage({viewport: {width: 1160, height: 790}, reducedMotion: 'reduce'});
+  const errors = [];
+  page.setDefaultTimeout(5500);
+  page.on('pageerror', error => errors.push(error.message));
+  try {
+    await visit(page, url);
+    const ring = page.locator('#context-ring'), tooltip = page.locator('#context-tokens');
+    const picker = page.locator('#effort-toggle'), draft = page.locator('#prompt');
+    await ring.waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    for (const width of [1160, 375, 320]) {
+      await page.setViewportSize({width, height: 790});
+      await ring.hover();
+      await tooltip.waitFor();
+      const meter = await ring.boundingBox(), button = await picker.boundingBox(), tip = await tooltip.boundingBox();
+      assert.ok(meter.x + meter.width <= button.x && Math.abs(meter.y - button.y) < 1);
+      assert.ok(tip.x >= 0 && tip.x + tip.width <= width);
+      assert.equal(await tooltip.innerText(), '0k / 1024k');
+      assert.equal(await page.locator('#context-percent').innerText(), '0%');
+      await picker.click();
+      const menu = await page.locator('#effort-panel').boundingBox();
+      assert.ok(menu.x >= 0 && menu.x + menu.width <= width && menu.y >= 0);
+      assert.ok(menu.width <= 216 && menu.height <= 144);
+      assert.deepEqual(await page.locator('#model-options button').allTextContents(), ['DeepSeek-V4.1-Flash-1214', 'DeepSeek-V4-Pro-0813']);
+      await page.keyboard.press('Escape');
+    }
+    await page.setViewportSize({width: 1160, height: 790});
+    await draft.fill('那价格上，速度上呢');
+    await draft.press('Enter');
+    await page.waitForFunction(() => document.querySelector('#context-percent').textContent === '25%');
+    await ring.hover();
+    assert.equal(await tooltip.innerText(), '256k / 1024k');
+    const reply = page.locator('.assistant').last();
+    await reply.getByText('价格和速度可以分开比较。').waitFor();
+    assert.doesNotMatch(await reply.innerText(), /历史回答的来源|example.org/);
+    const summary = reply.locator('.source-list summary');
+    await summary.waitFor();
+    assert.equal(await reply.locator('.source-page:visible').count(), 0);
+    assert.equal(await reply.locator('.source-page').count(), 19);
+    await summary.click();
+    assert.equal(await reply.locator('.source-page').last().getAttribute('href'), 'https://example.org/article/19');
+    await summary.click();
+    const saved = await ring.getAttribute('aria-valuetext');
+    for (const width of [1160, 375, 320]) {
+      await page.setViewportSize({width, height: 790});
+      const meter = await ring.boundingBox(), button = await picker.boundingBox();
+      const form = await page.locator('#form').boundingBox();
+      assert.ok(meter.y >= form.y + form.height && Math.abs(meter.y - button.y) < 1);
+      assert.ok(Math.abs(meter.x - form.x - (form.x + form.width - button.x - button.width)) < 1);
+      assert.ok(meter.x + meter.width <= button.x && meter.y + meter.height <= 790);
+    }
+    await page.reload();
+    await summary.waitFor();
+    assert.equal(await ring.getAttribute('aria-valuetext'), saved);
+    await draft.fill('查看多来源');
+    await draft.press('Enter');
+    await reply.getByRole('button', {name: '查看另外 2 个来源'}).click();
+    assert.equal(await reply.locator('.citation:visible').count(), 3);
+    await draft.fill('/clear');
+    await draft.press('Enter');
+    await page.locator('#greeting').waitFor();
+    assert.equal(await ring.getAttribute('aria-valuenow'), '0.000');
+    assert.deepEqual(errors, []);
+  } finally { await page.close(); }
+}
+
+async function checkMeterLayout(browser,url) {
+  const page=await browser.newPage({reducedMotion:'reduce'});
+  page.setDefaultTimeout(6000);
+  try {
+    await visit(page,url);
+    await page.locator('#effort-toggle:enabled').waitFor();
+    await page.evaluate(()=>document.fonts.ready);
+    const sizes=[320,335,360,375,390,408,439,450,475,476,480,540,575,576,590,640,760,761,767,800,996,1024,1160,1366,1600,1920];
+    const overlaps=[];
+    for (const state of ['welcome','answer']) {
+      if(state==='answer') {
+        await page.fill('#prompt','查看多来源');
+        await page.press('#prompt','Enter');
+        await page.locator('.assistant.reply-done').waitFor();
+      }
+      await page.evaluate(()=>{
+        document.querySelector('#context-percent').textContent='99.9%';
+        document.querySelector('#context-tokens').textContent='1023.4k / 1024k';
+      });
+      for(const width of sizes) {
+        await page.setViewportSize({width,height:width<500?630:760});
+        const problem=await page.evaluate(()=>{
+          const byId=id=>document.getElementById(id);
+          const rect=id=>byId(id).getBoundingClientRect();
+          const ring=rect('context-ring'), token=rect('context-tokens'), pct=rect('context-percent');
+          const model=rect('effort-toggle'),input=rect('form'),send=rect('send'), more=rect('more-toggle');
+          const chat=document.body.classList.contains('talking');
+          const hit=document.elementFromPoint(pct.x+pct.width/2,pct.y+pct.height/2);
+          const inline=getComputedStyle(byId('context-tokens')).visibility==='visible';
+          const failures=[
+            !byId('context-ring').contains(hit) && 'occluded', ring.right>model.x+.5 && 'picker',
+            ring.x<input.x-.1 && 'left', model.right>input.right+.1 && 'right',ring.bottom>innerHeight+.1 && 'bottom',
+            !chat && (ring.x<more.right-.1||model.right>send.x+.1) && 'buttons',
+            byId('effort-toggle').scrollWidth>model.width+1 && 'model-overflow',
+            inline && (token.height>20||Math.abs(token.y-pct.y)>2) && 'wrap',
+            document.documentElement.scrollWidth>innerWidth && 'viewport'
+          ].filter(Boolean);
+          return failures.join(',');
+        });
+        if(problem)overlaps.push([state,width,problem]);
+      }
+    }
+    assert.deepEqual(overlaps,[]);
+  } finally {await page.close();}
+}
+
+async function checkLongActivity(browser, url) {
+  for (const hasTouch of [false, true]) {
+    const page = await browser.newPage({hasTouch, viewport: {width: hasTouch ? 390 : 1180, height: 833}});
+    page.setDefaultTimeout(6500);
+    try {
+      await visit(page, url);
+      await page.fill('#prompt', '长操作列表');
+      await page.press('#prompt', 'Enter');
+      await page.getByText('已核对图源。').waitFor();
+      await page.locator('.activity-toggle').click();
+      const log = page.locator('.activity-list');
+      await log.locator('.failed').scrollIntoViewIfNeeded();
+      assert.match(await log.locator('.failed summary').innerText(), /图源拒绝访问/);
+      const gap = await log.evaluate(node => {
+        node.scrollTop = node.scrollHeight;
+        const top = node.getBoundingClientRect().top;
+        const rows = [...node.querySelectorAll('.activity-step')];
+        return Math.min(...rows.map(row => Math.abs(row.getBoundingClientRect().top - top)));
+      });
+      assert.ok(gap < 2, 'Top operation row clipped by ' + gap + 'px');
+    } finally { await page.close(); }
+  }
+}
+
+async function checkMathAndPictures(browser, url) {
+  const page = await browser.newPage({ viewport: {width: 1120, height: 840} });
+  page.setDefaultTimeout(7000);
+  try {
+    await page.goto(url);
+    assert.ok(await page.locator('#prompt').isHidden());
+    assert.equal(await page.locator('main img').evaluate(async img => { await img.decode(); return img.naturalWidth; }), 192);
+    const code = page.locator('#code');
+    await code.fill('0000');
+    await code.press('Enter');
+    await page.locator('#error').getByText(/验证码无效/).waitFor();
+    await code.fill(serverCode);
+    await code.press('Enter');
+    await page.locator('#effort-toggle:enabled').waitFor();
+    assert.equal(new URL(page.url()).pathname + new URL(page.url()).search + new URL(page.url()).hash, '/');
+    await page.locator('#prompt').fill('图文与公式');
+    await page.locator('#prompt').press('Enter');
+    const reply = page.locator('.assistant').last();
+    const pictures = reply.locator('.image-gallery img');
+    const check = async () => {
+      await reply.locator('pre code').waitFor();
+      assert.equal(await reply.locator('math[display=block]').count(), 2);
+      assert.equal(await reply.locator('math mfrac').count(), 3);
+      assert.equal(await reply.locator('math msub').count(), 7);
+      assert.match(await reply.innerText(), /价格 \$8 和 \$40/);
+      assert.equal(await reply.locator('p code').innerText(), '\\(V_G\\)');
+      assert.equal(await reply.locator('code math').count(), 0);
+      assert.equal(await pictures.count(), 2);
+      const unavailable = reply.locator('.picture-unavailable');
+      assert.match(await unavailable.innerText(), /第三张配图 · 图源拒绝访问（403）/);
+      assert.equal(await unavailable.locator('a').getAttribute('href'), 'https://example.org/file');
+      await pictures.evaluateAll(images => Promise.all(images.map(img => img.decode())));
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    };
+    await check();
+    assert.equal((await pictures.nth(0).boundingBox()).y, (await pictures.nth(1).boundingBox()).y);
+    await pictures.first().click();
+    await page.locator('#image-viewer[open] img').evaluate(img => img.decode());
+    await page.keyboard.press('Escape');
+    await page.setViewportSize({width: 375, height: 812});
+    // 加载公式脚本慢时仍可读正文。脚本抵达后自动排版当前回答。
+    let resume;
+    const waiting = new Promise(resolve => { resume = resolve; });
+    await page.route('**/katex.js', async route => { await waiting; await route.continue(); });
+    await page.reload({waitUntil: 'domcontentloaded'});
+    await reply.locator('pre code').waitFor();
+    assert.equal(await reply.locator('math').count(), 0);
+    resume();
+    await reply.locator('math').first().waitFor();
+    await check();
+    assert.equal((await pictures.nth(0).boundingBox()).y, (await pictures.nth(1).boundingBox()).y);
+  } finally {
+    await page.close();
+  }
+}
+
+async function checkWebPictures(browser, url) {
+  const page = await browser.newPage({viewport: {width: 1120, height: 840}});
+  page.setDefaultTimeout(7000);
+  try {
+    await visit(page, url);
+    const reply = page.locator('.assistant').last();
+    const thumbnails = reply.locator('.web-pictures .image-thumb');
+    async function submit(prompt) {
+      await page.fill('#prompt', prompt);
+      await page.press('#prompt', 'Enter');
+      await page.locator('.user-text').filter({hasText: prompt}).waitFor();
+      await reply.getByText('配图展示完毕。').waitFor();
+    }
+    async function checkSquares(count) {
+      assert.equal(await thumbnails.count(), count);
+      await thumbnails.locator('img').evaluateAll(images => Promise.all(images.map(img => img.decode())));
+      assert.ok(await thumbnails.evaluateAll(buttons => buttons.every(button => {
+        const bounds = button.getBoundingClientRect();
+        const img = button.querySelector('img');
+        return bounds.width <= 148 && Math.abs(bounds.width - bounds.height) < 1 &&
+          getComputedStyle(img).objectFit === 'cover' && bounds.right <= innerWidth &&
+          button.nextElementSibling.getBoundingClientRect().top >= bounds.bottom;
+      })));
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    }
+    await submit('网络配图');
+    await checkSquares(4);
+    assert.equal((await thumbnails.first().boundingBox()).y, (await thumbnails.last().boundingBox()).y);
+    assert.deepEqual(await reply.locator('.picture-caption').allTextContents(),
+      ['田野全景', '田间小路', '大豆幼苗', '挥手的小豆芽']);
+    const source = reply.locator('figcaption a').first();
+    assert.equal(await source.innerText(), 'example.org');
+    assert.equal(await source.getAttribute('href'), 'https://example.org/pattern-1.png');
+    await thumbnails.first().click();
+    const viewer = page.locator('#image-viewer[open] img');
+    await viewer.evaluate(img => img.decode());
+    const full = await viewer.boundingBox();
+    assert.ok(full.width > full.height && full.width > 148);
+    await page.keyboard.press('Escape');
+    await page.setViewportSize({width: 320, height: 740});
+    await page.reload();
+    await thumbnails.first().waitFor();
+    await checkSquares(4);
+    assert.equal((await thumbnails.first().boundingBox()).y, (await thumbnails.nth(1).boundingBox()).y);
+    assert.ok((await thumbnails.first().boundingBox()).y < (await thumbnails.nth(2).boundingBox()).y);
+    await submit('混合图片');
+    await checkSquares(1);
+    const local = reply.locator('.local-pictures img');
+    await local.evaluate(img => img.decode());
+    const box = await local.boundingBox();
+    assert.ok(box.width > 148 && box.width > box.height);
+    assert.equal(await local.evaluate(img => getComputedStyle(img).objectFit), 'contain');
+  } finally { await page.close(); }
+}
+
 async function checkFonts(page) {
   await page.evaluate(() => document.fonts.ready);
   for (const [selector, sample, family] of [
@@ -29,10 +287,15 @@ async function checkWelcome(browser, url) {
   page.setDefaultTimeout(7000);
   const errors = [];
   page.on('pageerror', error => errors.push(error.stack || error.message));
-  await page.goto(url);
+  await page.clock.setFixedTime(new Date('2026-12-28T09:20:00+08:00'));
+  await visit(page, url);
   await page.locator('#effort-toggle:enabled').waitFor();
   const greeting = page.locator('#greeting');
-  assert.equal(await greeting.innerText(), '今天想聊点什么？');
+  assert.equal(await greeting.innerText(), '上午好，今天研究什么？');
+  const pet = page.locator('#chat-pet'), input = page.locator('#prompt');
+  const tabs = page.locator('[data-topic]'), questions = page.locator('#topic-questions button');
+  assert.deepEqual(await tabs.allTextContents(), ['育种', '栽培', '植保']);
+  assert.equal(await questions.count(), 0);
   // 语音输入功能已移除，输入框不再提供麦克风按钮。
   assert.equal(await page.locator('#voice-input').count(), 0);
   assert.equal(await page.locator('#voice-bar').count(), 0);
@@ -42,9 +305,97 @@ async function checkWelcome(browser, url) {
     const effort = await page.locator('#effort-toggle').boundingBox();
     const arrow = await send.boundingBox();
     assert.ok(effort.x + effort.width <= arrow.x && arrow.x + arrow.width <= width);
+    assert.equal((await pet.boundingBox()).width, width <= 760 ? 56 : 72);
+    const first = await tabs.first().boundingBox(), last = await tabs.last().boundingBox();
+    assert.ok(first.y > arrow.y + arrow.height && first.y === last.y && last.x + last.width <= width);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
   }
+  const requests = [];
+  page.on('request', req => { if (req.url().endsWith('/chat')) requests.push(req); });
+  for (const [i, action, hint] of [[0, 'dna', '亲本'], [1, 'water', '品种'], [2, 'bug', '病虫害']]) {
+    await tabs.nth(i).click();
+    assert.equal(await pet.getAttribute('data-pose'), action);
+    assert.ok((await input.getAttribute('placeholder')).includes(hint));
+    const batch = await questions.allTextContents();
+    assert.equal(new Set(batch).size, 3);
+    await page.locator('#more-questions').click();
+    assert.equal(await pet.getAttribute('data-pose'), 'book');
+    assert.ok((await questions.allTextContents()).every(text => !batch.includes(text)));
+    await tabs.nth(i).click();
+    assert.equal(await questions.count(), 0);
+  }
+  await input.fill('我的田间记录');
+  await tabs.first().press('Enter');
+  const text = await questions.first().textContent();
+  await questions.first().press('Enter');
+  assert.equal(await input.inputValue(), '我的田间记录\n' + text);
+  assert.equal(await input.evaluate(el => el === document.activeElement), true);
+  assert.equal(await pet.getAttribute('data-pose'), 'nod');
+  assert.equal(requests.length, 0);
+  await page.clock.setFixedTime(new Date('2026-12-07T14:00:00+08:00'));
+  await page.reload();
+  await page.locator('#topics').waitFor();
+  assert.match(await greeting.innerText(), /大雪/);
+  assert.ok(await page.locator('#season-field').isHidden());
+  await page.emulateMedia({reducedMotion: 'no-preference'});
+  await page.locator('#season-field:visible').waitFor();
+  await input.fill('草稿');
+  assert.equal(await page.locator('#season-field i').count(), 0);
+  await input.fill('');
+  assert.equal(await pet.getAttribute('data-pose'), 'peek');
+  await pet.click({clickCount: 3});
+  assert.equal(await pet.getAttribute('data-pose'), 'festival');
+  const terms = await page.evaluate(async () => {
+    const {solarTerm} = await import('/solar.js');
+    return Array.from({length: 365}, (_, i) => solarTerm(new Date(2026, 0, 1 + i))?.[0]).filter(Boolean);
+  });
+  assert.equal(new Set(terms).size, 24);
   assert.deepEqual(errors, []);
   await page.close();
+}
+
+async function checkHomePet(browser, url) {
+  const page = await browser.newPage({deviceScaleFactor: 3, timezoneId: 'Asia/Shanghai', reducedMotion: 'no-preference'});
+  const pet = page.locator('#chat-pet'), input = page.locator('#prompt');
+  async function checkAfter(ms, pose) {
+    await page.clock.runFor(ms);
+    assert.equal(await pet.getAttribute('data-pose'), pose);
+  }
+  try {
+    const rain = new Date('2026-04-20T08:25:00+08:00');
+    await page.clock.install({time: rain});
+    await page.clock.pauseAt(new Date(+rain + 1000));
+    await visit(page, url);
+    await page.locator('#topics').waitFor();
+    await page.locator('#chat-pet canvas').waitFor();
+    assert.ok(await pet.locator('canvas').evaluate(canvas =>
+      canvas.width >= canvas.getBoundingClientRect().width * devicePixelRatio));
+    await checkAfter(600, 'emerge');
+    await checkAfter(1000, 'umbrella');
+    await checkAfter(3500, 'wave');
+    await checkAfter(21000, 'perch');
+    await checkAfter(17500, 'yawn');
+    await checkAfter(2000, 'sleep');
+    await input.click();
+    await checkAfter(0, 'peek');
+    await input.fill('@试验数据.xlsx ');
+    await checkAfter(0, 'draw');
+    await input.fill('@"试验 报告.pdf" ');
+    await checkAfter(0, 'book');
+    await input.fill('保留草稿');
+    await page.locator('#form').evaluate(form => {
+      const dataTransfer = new DataTransfer();
+      dataTransfer.items.add(new File(['abc'], '田间调查.xlsx'));
+      form.dispatchEvent(new DragEvent('drop', {dataTransfer, bubbles: true, cancelable: true}));
+    });
+    await checkAfter(0, 'draw');
+    assert.equal(await input.inputValue(), '保留草稿');
+    assert.match(await page.locator('#toast').innerText(), /尚未添加/);
+    await page.locator('#image-files').setInputFiles(join(__dirname, 'fixtures/pattern-0.png'));
+    await checkAfter(0, 'photo');
+  } finally {
+    await page.close();
+  }
 }
 
 async function checkCodeBlocks(page, fallback) {
@@ -143,12 +494,176 @@ async function checkEditDialog(page) {
 async function checkPluginTabs(page, skillCount) {
   const visible = page.locator('#toolbox [data-tab]:visible');
   assert.deepEqual(await visible.evaluateAll(tabs => tabs.map(tab => tab.dataset.tab)),
-    skillCount ? ['mcp', 'skills', 'local'] : ['mcp', 'local']);
-  if (skillCount) {
-    assert.equal(await page.locator('[data-tab=skills] span').innerText(), String(skillCount));
-  } else {
-    assert.ok(await page.locator('#tools-skills').isHidden());
+    ['mcp', 'skills', 'local']);
+  assert.equal(await page.locator('[data-tab=skills] span').innerText(), String(skillCount));
+}
+
+async function checkIconCenters(rows, icon, label) {
+  const deltas = await rows.evaluateAll((nodes, selectors) => nodes.map(node => {
+    function center(selector) {
+      const box = node.querySelector(selector).getBoundingClientRect();
+      return box.y + box.height / 2;
+    }
+    return Math.abs(center(selectors.icon) - center(selectors.label));
+  }), {icon, label});
+  assert.ok(deltas.length && deltas.every(delta => delta <= 0.5), JSON.stringify(deltas));
+}
+
+async function checkSettings(page) {
+  const button = page.locator('#providers-toggle');
+  assert.ok(await button.locator('[data-icon=account] svg').isVisible());
+  await checkIconCenters(button, '[data-icon=account] svg', '.providers-label');
+  const rail = await page.locator('#sidebar').boundingBox(), box = await button.boundingBox();
+  assert.ok(rail.y + rail.height - box.y - box.height < 18);
+  await button.click();
+  const panel = page.locator('#providers');
+  await panel.getByText('DeepSeek-V4.1-Flash-1214').waitFor();
+  await panel.getByText('Ming-Image-0.2-Design').waitFor();
+  const logos = panel.locator('img');
+  assert.equal(await logos.count(), 2);
+  await logos.evaluateAll(images => Promise.all(images.map(img => img.decode())));
+  const viewport = page.viewportSize();
+  for (const width of [viewport.width, 375, 320]) {
+    await page.setViewportSize({width, height:viewport.height});
+    await checkIconCenters(panel.locator('.provider-head'), 'img', 'h3');
+    await checkIconCenters(panel.locator('.provider-head'), 'img', '.tool-status');
+    await checkIconCenters(panel.locator('.provider-model'), 'span', 'bdi');
+    const positions = await panel.locator('.provider-model bdi').evaluateAll(rows => rows.map(row => row.getBoundingClientRect().x));
+    assert.equal(positions[0], positions[1]);
+    assert.ok(await panel.evaluate(el => el.scrollWidth <= el.clientWidth));
   }
+  await page.setViewportSize(viewport);
+  const key = panel.locator('input').first();
+  assert.equal(await key.inputValue(), '');
+  assert.equal(await key.getAttribute('type'), 'password');
+  await panel.getByRole('heading', {name: 'DeepSeek'}).waitFor();
+  assert.doesNotMatch(await panel.innerText(), /千问/);
+  await panel.getByText('DeepSeek-V4-Pro-0813').waitFor();
+  async function keyPage(parent, name, url) {
+    const link = parent.getByRole('link', {name: '获取 ' + name + ' API Key'});
+    assert.equal(await link.getAttribute('href'), url);
+    assert.equal(await link.getAttribute('target'), '_blank');
+    assert.equal(await link.getAttribute('rel'), 'noopener noreferrer');
+  }
+  await keyPage(panel, 'DeepSeek', 'https://platform.deepseek.com/api_keys');
+  await keyPage(panel, '百灵', 'https://chat.ant-ling.com/platform/api');
+  await key.fill('sk-sp-test-private');
+  await key.press('Enter');
+  await panel.getByText(/请填写 DeepSeek 开放平台/).waitFor();
+  await key.fill('sk-test-deepseek-private');
+  await key.press('Enter');
+  await panel.getByText(/已保存/).waitFor();
+  assert.equal(await key.inputValue(), '');
+  await page.keyboard.press('Escape');
+  await button.click();
+  await panel.locator('input').first().waitFor();
+  assert.ok(await panel.locator('input').evaluateAll(fields => fields.every(input => !input.value)));
+  await page.click('#providers-close');
+
+  await page.click('#tools-toggle');
+  const mcp = page.locator('#tools-mcp');
+  const detail = page.locator('#tools-detail');
+  assert.equal(await mcp.locator('img').count(), 3);
+  await mcp.locator('img').evaluateAll(images => Promise.all(images.map(img => img.decode())));
+  await checkIconCenters(mcp.locator('.tool-group'), 'img', '.tool-name');
+  const service = page.locator('#search-service');
+  const exa = mcp.locator('.tool-group').filter({hasText:'Exa'});
+  await exa.getByText('使用中').waitFor();
+  assert.equal(await service.inputValue(), 'exa');
+  assert.equal(await page.getByRole('switch').count(), 0);
+  async function checkWebTools() {
+    assert.deepEqual(await detail.locator('li').allTextContents(), ['网页搜索', '读取网页']);
+    assert.equal(await detail.locator('code, .tool-filter').count(), 0);
+  }
+  await checkWebTools();
+  await keyPage(detail, 'Exa', 'https://dashboard.exa.ai/api-keys');
+  await detail.getByLabel('Exa API Key', {exact:true}).fill('test-exa-private');
+  await detail.getByRole('button', {name:'保存'}).click();
+  await detail.getByText(/已保存/).waitFor();
+  const tavily = mcp.locator('button').filter({hasText: 'Tavily'});
+  await tavily.click();
+  await checkWebTools();
+  assert.ok(await service.locator('option[value=tavily]').isDisabled());
+  await keyPage(detail, 'Tavily', 'https://app.tavily.com/home');
+  const input = detail.getByLabel('Tavily API Key', {exact:true});
+  await input.fill('bad-key-value');
+  await input.press('Enter');
+  await detail.getByText(/应以 tvly-/).waitFor();
+  await input.fill('tvly-test-private');
+  await input.press('Enter');
+  await tavily.getByText('已配置').waitFor();
+  assert.equal(await service.inputValue(), 'exa');
+  await service.selectOption('tavily');
+  await tavily.getByText('使用中').waitFor();
+  await exa.getByText('已配置').waitFor();
+  assert.equal(await input.inputValue(), '');
+  const anysearch = mcp.locator('.tool-group').filter({hasText: 'AnySearch'});
+  await anysearch.click();
+  await checkWebTools();
+  await keyPage(detail, 'AnySearch', 'https://www.anysearch.com/console/api-keys');
+  await service.selectOption('anysearch');
+  await anysearch.getByText('使用中').waitFor();
+  await tavily.getByText('已配置').waitFor();
+  assert.ok(!await page.evaluate(() => JSON.stringify(localStorage).includes('-private')));
+  assert.doesNotMatch(await mcp.innerText(), /Notion/);
+  await page.click('#tools-close');
+  await page.click('#tools-toggle');
+  await anysearch.getByText('使用中').waitFor();
+  assert.equal(await service.inputValue(), 'anysearch');
+  await service.selectOption('');
+  await anysearch.getByText('免密钥').waitFor();
+  assert.equal(await service.inputValue(), '');
+  await service.selectOption('exa');
+  await exa.getByText('使用中').waitFor();
+
+  await page.click('[data-tab=skills]');
+  await checkIconCenters(page.locator('#tools-skills .tool-group'), 'svg', '.tool-name');
+  const choosing = page.waitForEvent('filechooser');
+  await page.getByRole('button', {name:'导入技能'}).click();
+  const file = {name: 'SKILL.md', mimeType: 'text/markdown',
+    buffer: Buffer.from('---\nname: field-notes\ntitle: 田间笔记\ndescription: 整理调查记录\n---\n按日期排列记录。')};
+  await (await choosing).setFiles(file);
+  await detail.getByText('按日期排列记录。').waitFor();
+  await checkPluginTabs(page, 3);
+  await page.locator('.skill-import input').setInputFiles(file);
+  await page.getByText(/已存在同名技能/).waitFor();
+  await detail.getByText('使用此技能').click();
+  assert.equal(await page.inputValue('#prompt'), '$field-notes ');
+  await page.fill('#prompt','');
+}
+
+async function checkSkillCreator(page) {
+  await page.locator('#new:visible, #new-mobile:visible').first().click();
+  await page.locator('#greeting').waitFor();
+  await page.click('#tools-toggle');
+  await page.click('[data-tab=skills]');
+  await page.locator('#tools-skills').getByText('创建技能', {exact: true}).click();
+  const detail = page.locator('#tools-detail');
+  await detail.getByText('查看技能说明').click();
+  await detail.getByText(/试着说/).waitFor();
+  await detail.locator('.skill-starters button').first().click();
+  assert.match(await page.inputValue('#prompt'), /^\$skill-creator .*育种目标/);
+  await page.fill('#prompt', '');
+  await page.click('#tools-toggle');
+  await page.click('[data-tab=skills]');
+  await detail.getByText('使用此技能').click();
+  assert.equal(await page.inputValue('#prompt'), '$skill-creator ');
+  const source = '---\nname: survey-review\ntitle: 田间复核\ndescription: 复查田间调查数据\n---\n列出缺失值。\n';
+  await page.fill('#prompt', '代码示例\n```skill\n' + source + '```');
+  await page.click('#send');
+  const actions = page.locator('.reply-done .skill-actions');
+  const downloading = page.waitForEvent('download');
+  await actions.getByRole('button', {name:'下载 SKILL.md'}).click();
+  const download = await downloading;
+  assert.equal(download.suggestedFilename(), 'SKILL.md');
+  assert.equal(readFileSync(await download.path(), 'utf8'), source);
+  await actions.getByText('导入技能').click();
+  await actions.getByText('已导入').waitFor();
+  await page.click('#tools-toggle');
+  await page.click('[data-tab=skills]');
+  await page.locator('#tools-skills').getByText('田间复核').click();
+  await detail.getByText('列出缺失值。').waitFor();
+  await page.click('#tools-close');
 }
 
 async function checkExit(browser, host, lanUrl, errors) {
@@ -162,7 +677,7 @@ async function checkExit(browser, host, lanUrl, errors) {
     // Exercise browsers that do not allow a script to close a user-opened tab.
     await page.addInitScript(() => { window.close = () => {}; });
     const index = page.waitForResponse(r => r.url().endsWith('/api/index'));
-    await page.goto(lanUrl);
+    await visit(page, lanUrl);
     await page.locator('#effort-toggle:enabled').waitFor();
     return (await index).json();
   }
@@ -178,18 +693,18 @@ async function checkExit(browser, host, lanUrl, errors) {
   assert.equal(await guest.locator('#completions').getByText('/help').count(), 0);
   await guest.keyboard.press('Escape');
   await guest.locator('#tools-toggle').click();
-  await checkPluginTabs(guest, 0);
+  await checkPluginTabs(guest, 1);
   const mode = await guest.locator('#tools-mode').innerText();
   assert.ok(mode.includes(first.user_no) && !mode.includes(third.user_no));
   await guest.keyboard.press('Escape');
   const leaving = guest.waitForRequest(r => r.url().endsWith('/api/leave'));
-  guest.on('request', r => { if (r.url().endsWith('/api/quit')) errors.push('局域网页面请求关服'); });
+  guest.on('request', r => { if (r.url().endsWith('/api/quit')) errors.push('局域网访问请求关服'); });
   await prompt.fill('/QUIT');
   await prompt.press('Enter');
   assert.equal((await leaving).postDataJSON().page, first.page);
   assert.match(await guest.locator('#closed').innerText(), /已退出当前页面/);
   assert.equal(await guest.title(), 'SoyBuddy · 已退出');
-  assert.equal(await guest.evaluate(() => sessionStorage.getItem('soyagent02.access')), null);
+  assert.equal(await guest.evaluate(() => localStorage.getItem('soyagent02.access')), null);
   await guest.setViewportSize({width: 375, height: 812});
   await guest.keyboard.press('Escape');
   for (const page of [sibling, other]) {
@@ -233,7 +748,7 @@ async function checkLibrary(page) {
   await cards.nth(2).waitFor();
   assert.deepEqual(await cards.evaluateAll(nodes => nodes.map(node => node.dataset.kind)),
     ['image', 'video', 'image']);
-  assert.equal(await library.locator('[data-kind=model]').count(), 0);
+  assert.deepEqual(await library.locator('#library-filters button').allTextContents(), ['全部', '图片']);
   assert.ok(await library.evaluate(el => el.scrollWidth <= el.clientWidth && el.clientWidth <= innerWidth));
   const accentText = await page.locator('#effort-value').evaluate(el => getComputedStyle(el).color);
   const activeFilter = library.locator('#library-filters [aria-pressed="true"]');
@@ -263,9 +778,13 @@ async function checkLibrary(page) {
   await page.keyboard.press('Escape');
   await page.locator('#library-back').click();
   await search.fill('');
-  await library.locator('#library-filters [data-kind="video"]').click();
+  await library.locator('#library-filters [data-kind="image"]').click();
   assert.equal(await activeFilter.evaluate(el => getComputedStyle(el).color), accentText);
+  assert.deepEqual(await cards.evaluateAll(nodes => nodes.map(node => node.dataset.kind)), ['image', 'image']);
+  await library.locator('#library-filters [data-kind="all"]').click();
+  await search.fill('历史视频示例');
   assert.equal(await cards.count(), 1);
+  assert.equal(await cards.first().getAttribute('data-kind'), 'video');
   const videoRatio = await coverAspect(cards.first());
   await cards.first().click();
   await preview.locator('video').evaluate(v => v.play());
@@ -295,13 +814,295 @@ async function checkLibrary(page) {
   await page.setViewportSize({width: 320, height: 640});
 }
 
+async function checkSkating(browser, url) {
+  const page = await browser.newPage({viewport: {width: 1220, height: 780}, reducedMotion: 'no-preference'});
+  page.setDefaultTimeout(7000);
+  const pet = page.locator('#chat-pet'), input = page.locator('#prompt');
+  const distance = () => pet.evaluate(el =>
+    el.parentElement.getBoundingClientRect().right - el.getBoundingClientRect().right);
+  const advance = async ms => {
+    await page.clock.runFor(ms);
+    return distance();
+  };
+  try {
+    await page.clock.install();
+    await visit(page, url);
+    await page.locator('#effort-toggle:enabled').waitFor();
+    await input.fill('追加问题滑板');
+    await page.clock.pauseAt(new Date(Date.now() + 500));
+    await input.press('Enter');
+    await page.locator('#chat-pet[data-skating]').waitFor();
+    assert.ok(await page.locator('#topics').isHidden());
+
+    // Compare equal intervals before foot contact, after push-off, and late in the glide.
+    const before = await advance(750);
+    const slow = await advance(500) - before;
+    const pushed = await advance(300);
+    const fast = await advance(500) - pushed;
+    const coasting = await advance(1000);
+    const late = await advance(500) - coasting;
+    assert.ok(slow > 0 && fast > slow * 1.3 && late < fast * 0.85 && late > 0);
+
+    await input.fill('继续');
+    const returning = await advance(850);
+    assert.ok(returning > 0 && returning < coasting + late, '小豆芽应滑回右侧');
+    await input.fill('继续打字');
+    assert.equal(await advance(1200), 0);
+    assert.equal(await pet.getAttribute('data-pose'), 'listen');
+    assert.equal(await input.evaluate(el => el === document.activeElement), true);
+    await input.fill('');
+    assert.ok(await advance(600) > 0);
+    await input.fill('临时草稿');
+    await advance(150);
+    await input.fill('');
+    assert.ok(await advance(1200) > 0, '清空草稿应取消停靠');
+    await input.fill('减少动态效果');
+    await page.emulateMedia({reducedMotion: 'reduce'});
+    await page.locator('#chat-pet[data-pose="listen"]').waitFor();
+    assert.equal(await distance(), 0);
+    await input.fill('');
+    assert.equal(await advance(2000), 0);
+    assert.equal(await pet.getAttribute('data-pose'), 'skate');
+
+    const pose = () => pet.getAttribute('data-pose');
+    const deck = () => pet.getAttribute('data-board');
+    const frame = () => pet.locator('canvas').evaluate(canvas => canvas.toDataURL());
+    const tap = () => pet.evaluate(button => button.click());
+    // A complete rotation includes the rare 360 flip, even in still mode.
+    const tricks = new Set();
+    for (let i = 0; i < 8; ++i) {
+      await tap();
+      tricks.add(await pose());
+      const still = await frame();
+      await advance(1100);
+      assert.ok(await frame() === still);
+      assert.equal(await distance(), 0);
+    }
+    for (const trick of ['ollie', 'kickflip', 'shoveIt', 'manual', 'indy', 'treFlip']) {
+      assert.ok(tricks.has(trick), trick);
+    }
+    await advance(2500);
+    assert.equal(await deck(), 'bolt');
+    for (const skin of ['bean', 'sakura', 'night', 'bolt']) {
+      const previous = await frame();
+      await pet.press('s');
+      assert.equal(await deck(), skin);
+      assert.ok(await frame() !== previous);
+    }
+    await page.emulateMedia({reducedMotion: 'no-preference'});
+    await input.fill('恢复动画');
+    await input.fill('');
+    await advance(250);
+    const box = await pet.boundingBox();
+    await page.mouse.move(box.x + 28, box.y + 28);
+    const beforePress = await frame();
+    await page.mouse.down();
+    assert.ok(await frame() !== beforePress, '按下时立即眨眼');
+    await advance(600);
+    await page.mouse.up();
+    assert.equal(await deck(), 'bean');
+    assert.equal(await pose(), 'kickflip');
+    assert.equal(await page.evaluate(() => localStorage.getItem('soyagent02.skateboard')), 'bean');
+    await advance(1800);
+    assert.equal(await pose(), 'skate', '长按松开后不应追加单击招式');
+    // Trigger the blossom while the rear foot is planted, without interrupting the stride.
+    await advance(1200);
+    assert.equal(await pose(), 'skate');
+    const planted = await frame();
+    await tap();
+    assert.ok(await frame() !== planted);
+    await tap();
+    await tap();
+    await advance(900);
+    assert.equal(await pose(), 'flowerJump');
+    await advance(2500);
+    await page.clock.fastForward(25000);
+    await advance(5000);
+    assert.equal(await pose(), 'sit');
+    assert.equal(await distance(), 0);
+    await page.clock.fastForward(20000);
+    assert.equal(await pose(), 'nap');
+    await input.fill('醒醒');
+    await advance(3000);
+    assert.equal(await pose(), 'listen');
+    await input.fill('');
+    assert.ok(await advance(600) > 0);
+    await page.reload();
+    await page.locator('#chat-pet[data-skating]').waitFor();
+    assert.equal(await deck(), 'bean');
+  } finally {
+    await page.close();
+  }
+}
+
+async function checkJumpLatest(browser, url) {
+  const page = await browser.newPage({viewport: {width: 1160, height: 760}, locale: 'zh-CN'});
+  page.setDefaultTimeout(6500);
+  const button = page.getByRole('button', {name: '跳到最新消息'});
+  const input = page.locator('#prompt');
+  const atBottom = () => page.waitForFunction(() =>
+    scrollY > 0 && document.documentElement.scrollHeight - innerHeight - scrollY <= 1);
+  async function readEarlier() {
+    await page.evaluate(() => window.scrollTo(0, 140));
+    await button.waitFor();
+    const arrow = await button.boundingBox(), form = await page.locator('#form').boundingBox();
+    assert.ok(Math.abs(arrow.x + arrow.width / 2 - form.x - form.width / 2) < 1);
+    assert.ok(arrow.width === arrow.height && arrow.y + arrow.height < form.y);
+    assert.ok(await button.evaluate(el => {
+      const b = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2));
+    }));
+  }
+  try {
+    await visit(page, url);
+    await page.locator('#effort-toggle:enabled').waitFor();
+    assert.ok(await button.isHidden());
+    await input.fill('连续输出巡田记录');
+    await input.press('Enter');
+    await page.getByText('田间调查记录', {exact:true}).waitFor();
+    await atBottom();
+    assert.ok(await button.isHidden());
+    await readEarlier();
+    await page.waitForFunction(() => document.querySelector('#conversation').innerText.includes('第 5 组记录已整理'));
+    assert.ok(Math.abs(await page.evaluate(() => scrollY) - 140) <= 1, '流式更新时保留阅读位置');
+    await button.click();
+    await atBottom();
+    await page.getByText('巡田记录已全部整理。', {exact:true}).waitFor();
+    await atBottom();
+    assert.ok(await button.isHidden());
+    await page.emulateMedia({reducedMotion:'reduce'});
+    await page.setViewportSize({width:375, height:700});
+    await atBottom();
+    await readEarlier();
+    await page.locator('#chat-pet[data-pose="sit"]').waitFor();
+    await input.fill('保留草稿\n第二行');
+    await readEarlier();
+    await button.press('Enter');
+    await atBottom();
+    assert.ok(await button.isHidden());
+    assert.equal(await input.inputValue(), '保留草稿\n第二行');
+    await readEarlier();
+    await page.click('#new-mobile');
+    await page.locator('#greeting').waitFor();
+    assert.ok(await button.isHidden());
+  } finally {
+    await page.close();
+  }
+}
+
+async function checkTaskPanel(browser, url) {
+  const page = await browser.newPage({viewport: {width: 1200, height: 820}, locale: 'zh-CN', reducedMotion: 'reduce'});
+  page.setDefaultTimeout(7000);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const send = async text => { await page.fill('#prompt', text); await page.press('#prompt', 'Enter'); };
+  const toggle = page.locator('#todo-toggle'), plan = page.locator('#todo');
+  const timer = page.locator('.thinking-time');
+  const change = async () => { await page.click('#more-toggle'); await page.click('#pause'); };
+  try {
+    await visit(page, url);
+    await page.locator('#effort-toggle:enabled').waitFor();
+    assert.deepEqual(await page.evaluate(async () => {
+      const {duration} = await import('/tasks.js');
+      return [0, 59999, 60000, 61000, 3599999, 3600000, 3660000, 7200000].map(duration);
+    }), ['0 秒', '59 秒', '1 分钟', '1 分钟 1 秒', '59 分钟 59 秒', '1 小时', '1 小时 1 分钟', '2 小时']);
+    await send('核对三块试验田的记录，整理复查建议。');
+    await plan.waitFor();
+    assert.equal(await page.locator('#todo-count').textContent(), '1 / 3');
+    assert.equal(await plan.locator('s').evaluate(n => getComputedStyle(n).textDecorationLine), 'line-through');
+    assert.match(await plan.locator('.in_progress').innerText(), /出苗率/);
+    assert.equal(await page.locator('.agent-panel,.work-pulse').count(), 0);
+    assert.ok(await page.evaluate(() => {
+      const style = selector => getComputedStyle(document.querySelector(selector));
+      const accent = style(':root').accentColor;
+      const done = style('#todo .completed .todo-marker');
+      const ctx = document.createElement('canvas').getContext('2d');
+      ctx.fillStyle = style('#todo').backgroundColor;
+      ctx.fillRect(0, 0, 1, 1);
+      const alpha = ctx.getImageData(0, 0, 1, 1).data[3] / 255;
+      return done.backgroundColor === accent && done.borderTopColor === accent &&
+        done.color === style(':root').backgroundColor &&
+        style('#todo-track span').backgroundColor === accent &&
+        style('#todo .in_progress .todo-marker').borderTopColor === accent &&
+        style('#todo .pending .todo-marker').borderTopColor === style('#todo-count').color &&
+        Math.abs(alpha - .6) < .005 && style('#todo').opacity === '1' &&
+        style('#todo-list').opacity === '1' && style('.input-area').backgroundColor === 'rgba(0, 0, 0, 0)';
+    }), '清单图标、进度条和浮窗应跟随聊天主题');
+    await toggle.click();
+    assert.ok(await page.locator('#todo-list').isHidden());
+    await toggle.click();
+    for (const width of [1200, 390, 320, 1200]) {
+      await page.setViewportSize({width, height: width === 320 ? 690 : 820});
+      assert.ok(await page.evaluate(() => {
+        const rect = sel => document.querySelector(sel).getBoundingClientRect();
+        return document.documentElement.scrollWidth <= innerWidth &&
+          rect('#todo').bottom <= rect('#form').top && rect('#form').bottom <= innerHeight &&
+          [...document.querySelectorAll('#todo-list, #form')].every(n => n.scrollWidth <= n.clientWidth + 1);
+      }), '任务面板错位，宽度 ' + width);
+    }
+    await page.click('#new');
+    await plan.waitFor({state:'hidden'});
+    await page.locator('#history button').filter({hasText:'核对三块'}).first().click();
+    await plan.waitFor();
+    await change();
+    const pause = page.locator('.reply-note').filter({hasText:'已暂停'});
+    await pause.waitFor();
+    const paused = await timer.innerText();
+    await page.reload();
+    await plan.waitFor();
+    await pause.waitFor();
+    assert.equal(await timer.innerText(), paused);
+    await change();
+    await page.locator('.phase-status').filter({hasText:'思考中'}).waitFor();
+    await page.evaluate(() => {
+      const now = Date.now;
+      Date.now = () => now() + 3600000;
+    });
+    await page.locator('.thinking-time').filter({hasText: '1 小时'}).waitFor();
+    assert.equal(await page.locator('.agent-panel,.work-pulse').count(), 0);
+    await page.click('#stop');
+    await plan.waitFor({state:'hidden'});
+    await page.click('#new');
+    await page.locator('#greeting').waitFor();
+    await send('更新任务清单');
+    await page.locator('#todo-count').filter({hasText:'2 / 3'}).waitFor();
+    assert.equal(await plan.locator('s').count(), 2);
+    await plan.waitFor({state:'hidden'});
+    await page.getByText('已复查三块试验田。').waitFor();
+    await page.reload();
+    await page.getByText('已复查三块试验田。').waitFor();
+    assert.ok(await plan.isHidden());
+    await page.click('#new');
+    await page.locator('#greeting').waitFor();
+    await page.setViewportSize({width: 320, height: 690});
+    await send('长清单');
+    await plan.waitFor();
+    await page.reload();
+    await plan.waitFor();
+    const list = page.locator('#todo-list');
+    assert.equal(await list.locator('s').count(), 20);
+    assert.equal(await list.locator('.todo-text span').count(), 0);
+    assert.ok(await list.evaluate(n => n.scrollTop > 0 && n.scrollWidth <= n.clientWidth + 1));
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await list.evaluate(n => n.scrollTop = 0);
+    await page.waitForResponse('**/api/open');
+    await page.waitForTimeout(100);
+    assert.equal(await list.evaluate(n => n.scrollTop), 0);
+    await page.click('#stop');
+    await plan.waitFor({state:'hidden'});
+    assert.deepEqual(errors, []);
+  } finally {
+    await page.close();
+  }
+}
+
 async function checkQuestionQueue(browser, url) {
   const page = await browser.newPage({viewport: {width: 1150, height: 860}, locale: 'zh-CN', reducedMotion: 'reduce'});
   page.setDefaultTimeout(7000);
   const input = page.locator('#prompt'), rows = page.locator('.queued-question');
   const send = async text => { await input.fill(text); await input.press('Enter'); };
   try {
-    await page.goto(url);
+    await visit(page, url);
     await page.locator('#effort-toggle:enabled').waitFor();
     await send('请整理试验进展');
     await page.locator('#stop:enabled').waitFor();
@@ -378,6 +1179,364 @@ async function checkQuestionQueue(browser, url) {
   }
 }
 
+async function checkPredictionSpace(browser, url) {
+  const prediction = '请详细说明。';
+  for (const mobile of [true, false]) {
+    const page = await browser.newPage({
+      viewport: {width: mobile ? 390 : 1200, height: 800}, isMobile: mobile, hasTouch: mobile,
+    });
+    page.setDefaultTimeout(5000);
+    const input = page.locator('#prompt');
+    let posts = 0;
+    page.on('request', r => { if (r.url().endsWith('/chat')) posts++; });
+    await page.route('**/api/predict', route => route.fulfill({json: {message: prediction}}));
+    async function suggest() {
+      await input.fill('表格示例');
+      await input.press('Enter');
+      await page.locator('#prompt.predicting').waitFor();
+      await input.focus();
+    }
+    try {
+      await visit(page, url);
+      await page.locator('#effort-toggle:enabled').waitFor();
+      await suggest();
+      if (!mobile) {
+        assert.equal(await input.getAttribute('aria-keyshortcuts'), 'Tab');
+        await page.setViewportSize({width: 600, height: 800});
+        await input.press('Space');
+        assert.equal(await input.inputValue(), ' ');
+        await input.fill('');
+        await input.press('Tab');
+        assert.equal(await input.inputValue(), prediction);
+        continue;
+      }
+      assert.equal(await page.locator('#fill-prediction').count(), 0);
+      assert.match(await input.getAttribute('aria-keyshortcuts'), /Space/);
+      await input.dispatchEvent('compositionstart');
+      await page.keyboard.insertText(' ');
+      assert.equal(await input.inputValue(), ' ');
+      await input.dispatchEvent('compositionend');
+      await input.fill('已有草稿');
+      await input.press('Space');
+      assert.equal(await input.inputValue(), '已有草稿 ');
+      await input.fill('');
+      await input.press('Space');
+      assert.equal(await input.inputValue(), prediction);
+      assert.equal(posts, 1);
+      await suggest();
+      // Text insertion without a keydown, as on a software keyboard.
+      await page.keyboard.insertText(' ');
+      assert.equal(await input.inputValue(), prediction);
+      assert.ok(await input.evaluate(el => el.selectionStart === el.value.length));
+      assert.equal(posts, 2);
+      await suggest();
+      await input.evaluate(el => {
+        const init = {inputType:'insertText', data:' ', bubbles:true, cancelable:false};
+        el.dispatchEvent(new InputEvent('beforeinput', init));
+        el.value = ' ';
+        el.dispatchEvent(new InputEvent('input', init));
+      });
+      assert.equal(await input.inputValue(), prediction);
+      assert.equal(posts, 3);
+      await input.fill('');
+      await input.press('Space');
+      assert.equal(await input.inputValue(), ' ');
+    } finally {
+      await page.close();
+    }
+  }
+}
+
+async function checkPredictions(browser, url) {
+  const page = await browser.newPage({viewport: {width: 375, height: 750}, isMobile: true, hasTouch: true, reducedMotion: 'reduce'});
+  page.setDefaultTimeout(5000);
+  const errors = [], submissions = [], requests = [];
+  const prediction = '请解释上表中各地块的单产差异，并列出下一次巡田应该重点观察的项目。';
+  const followup = '请保留豆苗的形态，用更柔和的侧光突出叶脉。';
+  const input = page.locator('#prompt'), ghost = page.locator('#prompt.predicting');
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('request', r => { if (r.url().endsWith('/chat')) submissions.push(r.postDataJSON()); });
+  let release;
+  const delayed = new Promise(resolve => { release = resolve; });
+  await page.route('**/api/predict', async route => {
+    const count = requests.push(route.request().postDataJSON());
+    if (count === 3) await delayed;
+    await route.fulfill({json: {message: count === 2 ? followup : prediction}});
+  });
+  async function send(prompt) {
+    await input.fill(prompt);
+    await input.press('Enter');
+  }
+  try {
+    await visit(page, url);
+    await page.locator('#effort-toggle:enabled').waitFor();
+    await input.fill('表格示例');
+    assert.equal(requests.length, 0);
+    assert.equal(await ghost.count(), 0);
+    await input.press('Enter');
+    await ghost.waitFor();
+    assert.equal(await input.getAttribute('placeholder'), prediction);
+    assert.deepEqual(await page.locator('.reply-controls button:visible').evaluateAll(buttons => buttons.map(b => b.id)), ['send']);
+    assert.equal(await input.inputValue(), '');
+    assert.ok(await page.locator('#send').isDisabled());
+    assert.equal(requests.length, 1);
+    assert.deepEqual(Object.keys(requests[0]).sort(), ['chat', 'message']);
+    assert.equal(requests[0].chat, submissions[0].chat);
+    assert.equal(await input.evaluate(el => getComputedStyle(el, '::placeholder').color), 'rgb(170, 169, 164)');
+    assert.ok(await input.evaluate(el => el.scrollHeight <= el.clientHeight + 1));
+    await input.tap();
+    await input.press('Enter');
+    await input.press('Shift+Tab');
+    assert.equal(await input.inputValue(), '');
+    assert.equal(submissions.length, 1);
+    await input.tap();
+    await input.press('Space');
+    assert.ok(await input.evaluate(el => el === document.activeElement && el.selectionStart === el.value.length));
+    assert.equal(await input.inputValue(), prediction);
+    assert.equal(submissions.length, 1);
+    assert.ok(await page.locator('#send').isEnabled());
+    assert.equal(await ghost.count(), 0);
+    await input.fill('');
+    assert.equal(await ghost.count(), 0, '采纳后清空不再显示');
+    await send('画一张豆苗插画');
+    await ghost.waitFor();
+    assert.equal(await input.getAttribute('placeholder'), followup);
+    assert.equal(await input.inputValue(), '');
+    await input.press('Escape');
+    assert.equal(await input.getAttribute('placeholder'), '输入消息…');
+    const next = page.waitForRequest('**/api/predict');
+    await send('表格示例');
+    await next;
+    await input.fill('我自己的草稿');
+    release();
+    await input.press('Tab');
+    assert.equal(await input.inputValue(), '我自己的草稿');
+    assert.equal(await ghost.count(), 0);
+    await input.fill('');
+    await ghost.waitFor();
+    assert.equal(await input.getAttribute('placeholder'), prediction);
+    assert.equal(requests.length, 3);
+    await send('表格示例');
+    await ghost.waitFor();
+    await input.fill('直接打字');
+    assert.equal(await input.inputValue(), '直接打字');
+    assert.equal(await ghost.count(), 0);
+    await input.fill('');
+    await ghost.waitFor();
+    await input.dispatchEvent('compositionstart');
+    assert.equal(await ghost.count(), 0);
+    await input.dispatchEvent('compositionend');
+    await ghost.waitFor();
+    assert.equal(await input.getAttribute('placeholder'), prediction);
+    assert.equal(await input.inputValue(), '');
+    assert.ok(await page.locator('#send').isDisabled());
+    await input.press('Tab');
+    assert.equal(await input.inputValue(), prediction);
+    assert.equal(requests.length, 4);
+    assert.equal(submissions.length, 4);
+    await send('表格示例');
+    await ghost.waitFor();
+    await page.locator('#image-files').setInputFiles(join(__dirname, 'fixtures/pattern-0.png'));
+    assert.equal(await ghost.count(), 0);
+    await input.press('Tab');
+    assert.equal(await input.inputValue(), '');
+    await page.click('#new-mobile');
+    await page.locator('#topics').waitFor();
+    assert.equal(await ghost.count(), 0);
+    await send('只追问');
+    await page.locator('#clarify:not([inert])').waitFor();
+    assert.equal(await ghost.count(), 0);
+    assert.equal(requests.length, 5);
+    await send('成本');
+    await ghost.waitFor();
+    assert.equal(requests.length, 6);
+    await page.setViewportSize({width: 320, height: 640});
+    await input.fill('/mo');
+    await page.locator('.completion-row').first().tap();
+    assert.equal(await input.inputValue(), '/mode ');
+    await page.route('**/api/image-prompt', route => route.fulfill({json: {prompt: followup}}));
+    const optimized = page.locator('#completions.image-suggestion');
+    const beforeAccept = submissions.length;
+    const draft = '画一张清晨的豆苗插画';
+    await input.fill(draft);
+    await input.press('Space');
+    assert.equal(await input.inputValue(), draft + ' ', '优化稿未出现时保留空格');
+    await input.fill(draft);
+    await optimized.waitFor();
+    assert.equal(await optimized.locator('button').count(), 0);
+    assert.ok(await page.locator('.suggestion-key').isHidden());
+    await input.dispatchEvent('compositionstart');
+    await page.keyboard.insertText(' ');
+    assert.equal(await input.inputValue(), draft + ' ', '中文选词不采纳优化稿');
+    await input.dispatchEvent('compositionend');
+    for (const method of ['keydown', 'insertText', 'input']) {
+      await input.fill('');
+      await input.fill(draft);
+      await optimized.waitFor();
+      assert.equal(await optimized.locator('#completion-note').innerText(), followup);
+      if (method === 'keydown') await input.press('Space');
+      else if (method === 'insertText') await page.keyboard.insertText(' ');
+      else await input.evaluate(el => {
+        const init = {inputType:'insertText', data:' ', bubbles:true, cancelable:false};
+        el.dispatchEvent(new InputEvent('beforeinput', init));
+        el.setRangeText(' ', el.value.length, el.value.length, 'end');
+        el.dispatchEvent(new InputEvent('input', init));
+      });
+      assert.equal(await input.inputValue(), followup, method);
+      assert.ok(await input.evaluate(el => el === document.activeElement && el.selectionStart === el.value.length));
+      assert.ok(await optimized.isHidden());
+      await page.keyboard.insertText(' 水彩画');
+      assert.equal(await input.inputValue(), followup + ' 水彩画');
+      assert.equal(submissions.length, beforeAccept);
+    }
+    assert.deepEqual(errors, []);
+  } finally {
+    release();
+    await page.close();
+  }
+}
+
+async function checkImageSuggestions(browser, url) {
+  const page = await browser.newPage({viewport: {width: 852, height: 720}, reducedMotion: 'reduce'});
+  page.setDefaultTimeout(5000);
+  const errors = [], posts = [], previews = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('request', r => { if (r.url().endsWith('/chat')) posts.push(r); });
+  const input = page.locator('#prompt'), popup = page.locator('#completions.image-suggestion');
+  const detail = popup.locator('#completion-note');
+  const prompt = '生成一张黄豆幼苗的盆栽';
+  const optimized = '画一张黄豆幼苗盆栽，陶盆摆放在窗台，叶片沾着晨露。\n从侧面取景，让阳光穿过嫩叶。';
+  const edit = '把背景换成海边';
+  const single = '将图中的豆芽放在浅色沙滩上，保留原来的轮廓，让海面延伸到远处。';
+  const multiple = '将图1的豆芽放入图2的海边背景，衔接两张图的光线。';
+  const photo = join(__dirname, 'fixtures/pattern-0.png');
+  let release;
+  const delayed = new Promise(resolve => { release = resolve; });
+  await page.route('**/api/image-prompt', async route => {
+    const data = route.request().postDataJSON();
+    previews.push(data);
+    if (data.prompt === '画一张等待中的海报') await delayed;
+    if (data.prompt === '画一张失败的海报') return route.abort();
+    const text = data.prompt === edit ? (data.images.length === 1 ? single : multiple) : optimized;
+    await route.fulfill({json: {prompt: text}});
+  });
+  async function checkAlignment() {
+    await popup.waitFor();
+    const edges = await popup.evaluate(el => [el, el.closest('form')].map(node => {
+      const { left, right } = node.getBoundingClientRect();
+      return [left, right];
+    }));
+    assert.deepEqual(edges[0], edges[1], '提示词浮窗和输入框应左右对齐');
+    return edges[0][1] - edges[0][0];
+  }
+  async function submit() {
+    const request = page.waitForRequest('**/chat');
+    await input.press('Enter');
+    return (await request).postDataJSON();
+  }
+  try {
+    await visit(page, url);
+    await page.locator('#effort-toggle:enabled').waitFor();
+    await input.fill(prompt);
+    const initialWidth = await checkAlignment();
+    await page.click('#sidebar-toggle');
+    await input.focus();
+    assert.ok(await checkAlignment() > initialWidth);
+    assert.equal(await input.inputValue(), prompt);
+    assert.equal(await popup.locator('#completion-title').innerText(), '提示词优化');
+    assert.equal(await popup.locator('kbd').innerText(), 'Tab');
+    assert.equal(await popup.locator('button').count(), 0);
+    assert.equal(await popup.evaluate(el => getComputedStyle(el).position), 'absolute');
+    assert.equal(await popup.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(239, 246, 235)');
+    assert.equal(await detail.innerText(), optimized);
+    assert.deepEqual(previews, [{prompt, preset: {image: '2K', ratio: 'auto'}}]);
+    await input.press('Escape');
+    assert.ok(await popup.isHidden());
+    assert.equal(await input.inputValue(), prompt);
+    const stale = page.waitForRequest('**/api/image-prompt');
+    await input.fill('画一张等待中的海报');
+    await stale;
+    await input.fill('请解释如何生成一张插画，只写提示词');
+    release();
+    await page.waitForTimeout(900);
+    assert.ok(await popup.isHidden());
+    assert.equal(previews.length, 2);
+    await input.fill('画一张失败的海报');
+    await page.waitForTimeout(900);
+    assert.ok(await popup.isHidden(), '模型不可用时不显示固定文案');
+    assert.equal(await input.inputValue(), '画一张失败的海报');
+    assert.equal(previews.length, 3);
+    await input.fill(prompt);
+    await popup.waitFor();
+    await input.press('Shift+Tab');
+    assert.equal(await input.inputValue(), prompt);
+    await input.focus();
+    await popup.waitFor();
+    await input.press('ArrowLeft');
+    await popup.waitFor({state: 'hidden'});
+    await input.press('End');
+    assert.equal(await detail.innerText(), optimized);
+    assert.equal(posts.length, 0, '预览不应提交对话');
+    assert.equal(previews.length, 4, '移动光标和重复聚焦不应重新请求同一份预览');
+    await input.press('Tab');
+    assert.equal(await input.inputValue(), optimized, 'Tab 应替换整段草稿');
+    await page.keyboard.insertText('水彩风格');
+    const accepted = optimized + '水彩风格';
+    await input.blur();
+    await input.focus();
+    assert.equal(await input.inputValue(), accepted);
+    await page.waitForTimeout(900);
+    assert.ok(await popup.isHidden());
+    assert.equal(previews.length, 4, '采纳后继续修改草稿不能再触发优化');
+    assert.equal(posts.length, 0, '采纳不应自动提交');
+    const first = await submit();
+    assert.equal(first.prompt, accepted);
+    assert.deepEqual(first.preset, {image:'2K', ratio:'auto'});
+    await page.locator('.generated-media img').first().waitFor();
+    assert.ok((await page.locator('.media-prompt').first().textContent()).includes(accepted));
+    await page.setViewportSize({width: 375, height: 680});
+    const plain = '画一张清晨的豆苗插画';
+    await input.fill(plain);
+    await checkAlignment();
+    assert.equal(await detail.innerText(), optimized);
+    assert.ok(await popup.evaluate(el => {
+      const box = el.getBoundingClientRect();
+      return box.left >= 0 && box.right <= innerWidth && box.top >= 0
+        && box.bottom <= el.closest('form').getBoundingClientRect().top;
+    }));
+    assert.equal((await submit()).prompt, plain, '直接回车只发送原文');
+    await page.locator('.generated-media img').nth(1).waitFor();
+    const picker = page.locator('#image-files');
+    await picker.setInputFiles(photo);
+    await input.fill('分析图片中的内容');
+    await page.waitForTimeout(900);
+    assert.ok(await popup.isHidden());
+    assert.equal(previews.length, 5);
+    await input.fill(edit);
+    await checkAlignment();
+    assert.equal(await detail.innerText(), single);
+    assert.equal(previews.at(-1).images[0].data, readFileSync(photo).toString('base64'));
+    await picker.setInputFiles(photo);
+    assert.equal(await detail.innerText(), multiple);
+    assert.equal(previews.at(-1).images.length, 2);
+    await page.locator('#attachments .draft-image .icon').last().click();
+    assert.equal(await detail.innerText(), single);
+    await input.press('Tab');
+    assert.equal(await input.inputValue(), single);
+    await input.fill('');
+    await input.fill(edit);
+    assert.equal(await detail.innerText(), single, '清空草稿后应允许新的优化');
+    await input.press('Tab');
+    const payload = await submit();
+    assert.equal(payload.prompt, single);
+    assert.deepEqual(payload.images, previews.at(-1).images);
+    assert.deepEqual(errors, []);
+  } finally {
+    release();
+    await page.close();
+  }
+}
+
 async function run() {
   const server = spawn(process.env.PYTHON || 'python', ['-B', join(__dirname, 'browser_fixture.py')], {
     stdio: ['ignore', 'pipe', 'inherit'],
@@ -389,10 +1548,24 @@ async function run() {
     const { value: url } = await links.next();
     const { value: lanUrl } = await links.next();
     assert.ok(url?.startsWith('http://127.0.0.1:'), '本机测试服务未启动');
-    assert.ok(lanUrl?.startsWith('http://127.0.0.1:') && url !== lanUrl);
+    assert.ok(lanUrl?.startsWith('http://localhost:') && !lanUrl.includes('#'));
+    serverCode = (await links.next()).value;
+    assert.match(serverCode, /^[1-9][0-9]{3}$/);
     browser = await chromium.launch(process.env.CHROME_PATH ?
       { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' });
+    await checkContext(browser, lanUrl);
+    await checkMeterLayout(browser, lanUrl);
+    await checkTaskPanel(browser, lanUrl);
+    await checkLongActivity(browser, lanUrl);
+    await checkMathAndPictures(browser, lanUrl);
+    await checkWebPictures(browser, lanUrl);
+    await checkPredictionSpace(browser, lanUrl);
+    await checkPredictions(browser, lanUrl);
+    await checkImageSuggestions(browser, lanUrl);
+    await checkJumpLatest(browser, lanUrl);
     await checkWelcome(browser, lanUrl);
+    await checkHomePet(browser, url);
+    await checkSkating(browser, lanUrl);
     await checkQuestionQueue(browser, lanUrl);
     const page = await browser.newPage({ viewport: { width: 1360, height: 920 }, locale: 'zh-CN', reducedMotion: 'reduce' });
     const errors = [];
@@ -404,8 +1577,12 @@ async function run() {
     });
     // A preference saved by the removed composer switch must not silently disable Exa.
     await page.addInitScript(() => localStorage.setItem('soyagent02.web', 'off'));
-    await page.goto(url);
+    await visit(page, url);
     await page.locator('#effort-toggle:enabled').waitFor();
+    const reopened = await browser.newPage({storageState: await page.context().storageState()});
+    await reopened.goto(new URL(url).origin);
+    await reopened.locator('#effort-toggle:enabled').waitFor({timeout: 5000});
+    await reopened.close();
     await checkFonts(page);
     const tools = page.locator('#tools-toggle');
     const toolbox = page.locator('#toolbox');
@@ -415,7 +1592,7 @@ async function run() {
     const mcp = page.locator('#tools-mcp');
     const sidebar = page.locator('#sidebar');
     const grip = page.getByRole('separator', { name: '调整侧栏宽度' });
-    assert.equal(await sidebar.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(244, 243, 238)');
+    assert.equal(await sidebar.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(239, 246, 235)');
     assert.equal(await sidebar.locator('.brand img, .brand canvas').count(), 0);
     assert.equal(await sidebar.locator('.brand .home-link').innerText(), 'SoyBuddy');
     assert.equal(await page.title(), 'SoyBuddy');
@@ -476,39 +1653,49 @@ async function run() {
     await page.setViewportSize({width: 1360, height: 920});
     await page.waitForFunction(() => document.querySelector('#sidebar').offsetWidth === 412);
     await tools.click();
-    await mcp.getByText('待授权', {exact: true}).waitFor();
+    await mcp.getByText('使用中', {exact: true}).waitFor();
     await checkToolboxLayout();
     assert.equal(await tools.getAttribute('aria-expanded'), 'true');
     assert.equal(await page.locator('#tools-mode').innerText(), '问答模式');
-    await checkPluginTabs(page, 1);
-    assert.deepEqual(await mcp.locator('.tool-name').allTextContents(), ['Exa', 'Notion']);
-    assert.deepEqual(await mcp.locator('.tool-count').allTextContents(), ['2', '4']);
-    await mcp.getByText('Notion', {exact: true}).click();
-    await detail.getByRole('button', {name: '授权 Notion'}).waitFor();
-    assert.equal(await detail.locator('li').count(), 4);
+    await checkPluginTabs(page, 2);
+    assert.deepEqual(await mcp.locator('.tool-name').allTextContents(), ['Exa', 'Tavily', 'AnySearch']);
+    assert.deepEqual(await mcp.locator('.tool-count').allTextContents(), ['2', '2', '2']);
+    assert.equal(await detail.locator('li').count(), 2);
+    assert.equal(await detail.locator('[role=switch], code').count(), 0);
+    assert.deepEqual(await detail.locator('li').allTextContents(), ['网页搜索', '读取网页']);
     const refreshed = page.waitForResponse(response => response.url().endsWith('/api/mcp'));
     await page.locator('#tools-refresh').click();
     assert.equal((await refreshed).status(), 200);
+    assert.ok(!('online' in await (await refreshed).json()));
+    assert.doesNotMatch(await mcp.innerText(), /在线\s*\d+\s*人/);
     await tab('local');
-    assert.equal(await custom.locator('.tool-count').innerText(), '4');
+    assert.equal(await custom.locator('.tool-count').innerText(), '5');
     assert.equal(await custom.locator('.tool-status').innerText(), '可用');
+    assert.match(await detail.locator('.media-presets h4').innerText(), /图片生成预设/);
     assert.equal(await operations.locator('.tool-status').innerText(), '只读');
-    assert.deepEqual(await detail.locator('li:visible code').allTextContents(),
-      ['generate_image', 'generate_video', 'show_table', 'convert_live_photo']);
-    assert.equal(await page.inputValue('#preset-image'), '4K');
-    assert.equal(await page.inputValue('#preset-video'), '480P');
-    assert.equal(await page.inputValue('#preset-duration'), '5');
-    assert.match(await detail.locator('output').innerText(), /¥2[.]00/);
-    await page.selectOption('#preset-duration','10');
-    await page.selectOption('#preset-video','1080P');
-    assert.match(await detail.locator('output').innerText(), /¥15[.]00/);
+    assert.deepEqual(await detail.locator('li:visible').allTextContents(),
+      ['图片生成', '图片展示', '表格展示', '任务清单', '实况照片转换']);
+    assert.match(await detail.innerText(), /任务清单/);
+    assert.doesNotMatch(await detail.innerText(), /子智能体|subagent/);
+    assert.equal(await detail.locator('#preset-video, #preset-duration').count(), 0);
+    assert.equal(await detail.locator('#preset-image :checked').inputValue(), '2K');
+    assert.equal(await detail.locator('#preset-ratio :checked').inputValue(), 'auto');
+    assert.equal(await detail.locator('#preset-ratio input').count(), 8);
+    assert.equal(await detail.locator('#preset-style, .preset-styles').count(), 0);
+    await detail.locator('#preset-image [value="1K"]').check();
+    await detail.locator('#preset-ratio [value="9:16"]').check();
+    assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('soyagent02.ming'))),
+      {image: '1K', ratio: '9:16'});
+    // An older browser may still have a saved style. Keep only the dimensions on reload.
+    await page.evaluate(() => localStorage.setItem('soyagent02.ming',
+      JSON.stringify({image: '1K', ratio: '9:16', style: '手绘科普'})));
     await operations.click();
-    assert.deepEqual(await detail.locator('li:visible code').allTextContents(),
-      ['ls', 'read', 'find', 'grep', 'write', 'edit', 'bash']);
+    assert.deepEqual(await detail.locator('li:visible').allTextContents(),
+      ['查看目录', '读取文件', '查找文件', '搜索文件', '写入文件', '编辑文件', '执行命令']);
     assert.equal(await detail.getByText(/查询天气|计算/).count(), 0);
     assert.equal(await custom.getAttribute('aria-expanded'), 'false');
     assert.match(await detail.locator('.tool-hint').innerText(), /完全控制/);
-    assert.deepEqual(await detail.locator('.restricted code').allTextContents(), ['write', 'edit', 'bash']);
+    assert.deepEqual(await detail.locator('.restricted').allTextContents(), ['写入文件', '编辑文件', '执行命令']);
     await tab('skills');
     await toolbox.locator('#tools-skills').getByText('记录整理', {exact: true}).click();
     await detail.getByText('按议题提取负责人。').waitFor();
@@ -526,18 +1713,24 @@ async function run() {
     await grip.dblclick();
     assert.equal((await sidebar.boundingBox()).width, 232);
     await page.click('#more-toggle');
-    await page.click('#media-settings');
-    assert.equal(await page.inputValue('#preset-duration'), '10');
-    assert.equal(await page.inputValue('#preset-video'), '1080P');
-    await page.selectOption('#preset-duration','5');
-    await page.selectOption('#preset-video','480P');
+    assert.deepEqual(await page.locator('#more-panel button:visible').allTextContents(), ['添加图片', '引用本地文件']);
+    assert.equal(await page.locator('#media-settings').count(), 0);
+    await page.click('#more-toggle');
+    await tools.click();
+    await tab('local');
+    assert.equal(await detail.locator('#preset-image :checked').inputValue(), '1K');
+    assert.equal(await detail.locator('#preset-ratio :checked').inputValue(), '9:16');
+    assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('soyagent02.ming'))),
+      {image: '1K', ratio: '9:16'});
+    await detail.locator('#preset-image [value="2K"]').check();
+    await detail.locator('#preset-ratio [value="auto"]').check();
     await page.click('#tools-close');
     assert.equal(await page.locator('#web-toggle, #form [data-icon="globe"]').count(), 0);
     await tools.click();
     const exa = mcp.locator('.tool-group').filter({hasText: 'Exa'});
-    await exa.getByText('已配置', {exact:true}).waitFor();
+    await exa.getByText('使用中', {exact:true}).waitFor();
     await exa.press('ArrowRight');
-    assert.deepEqual(await detail.locator('li:visible code').allTextContents(), ['web_search_exa', 'web_fetch_exa']);
+    assert.deepEqual(await detail.locator('li:visible').allTextContents(), ['网页搜索', '读取网页']);
     await page.keyboard.press('ArrowLeft');
     assert.ok(await exa.evaluate(el => document.activeElement === el));
     await page.keyboard.press('Escape');
@@ -568,7 +1761,7 @@ async function run() {
     await toggleSidebar(true);
     await tools.click();
     assert.ok(await sidebar.isHidden());
-    await checkPluginTabs(page, 1);
+    await checkPluginTabs(page, 2);
     await tab('local');
     await operations.click();
     await checkToolboxLayout();
@@ -576,7 +1769,7 @@ async function run() {
     await custom.click();
     await page.keyboard.press('Escape');
     await tab('mcp');
-    await mcp.getByText('Exa').click();
+    await mcp.locator('.tool-name').filter({hasText:'Exa'}).click();
     await checkToolboxLayout();
     await page.setViewportSize({ width: 660, height: 350 });
     await page.locator('#tools-back').waitFor({state: 'hidden'});
@@ -597,9 +1790,10 @@ async function run() {
     await page.keyboard.press('Escape');
     assert.equal(await tools.isVisible(), false);
     await page.setViewportSize({ width: 1360, height: 920 });
+    await checkSettings(page);
     const model = page.locator('#model'), effort = page.locator('#effort');
     assert.equal(await page.locator('#model-toggle, #model-panel').count(), 0);
-    assert.equal(await model.textContent(), 'DeepSeek-V4.1-Flash');
+    assert.equal(await model.textContent(), 'DeepSeek-V4.1-Flash-1214');
     assert.equal(await page.locator('#effort-value').textContent(), 'High');
     async function checkEfforts(levels) {
       await page.locator('#effort-toggle').click();
@@ -613,22 +1807,28 @@ async function run() {
       assert.equal(await page.locator('#effort-value').textContent(), levels.at(-1));
     }
     await checkEfforts(['Off', 'Low', 'High', 'Max']);
-    await page.evaluate(() => {
-      localStorage.setItem('soyagent02.model', 'qwen4-35b-a3b');
-      localStorage.setItem('soyagent02.effort.deepseek-v4.1-flash-1214', 'max');
-    });
+    await page.click('#effort-toggle');
+    await page.click('[data-model=deepseek-v4-pro]');
+    assert.equal(await model.textContent(), 'DeepSeek-V4-Pro-0813');
+    assert.equal(await page.locator('#effort-value').textContent(), 'High');
+    await runCommand('/effort low');
     await page.reload();
     await page.locator('#effort-toggle:enabled').waitFor();
-    assert.equal(await model.textContent(), 'DeepSeek-V4.1-Flash');
-    assert.equal(await page.evaluate(() => localStorage.getItem('soyagent02.model')), null);
+    assert.equal(await model.textContent(), 'DeepSeek-V4-Pro-0813');
+    assert.equal(await page.locator('#effort-value').textContent(), 'Low');
+    await runCommand('/model DeepSeek-V4.1-Flash-1214');
+    assert.equal(await model.textContent(), 'DeepSeek-V4.1-Flash-1214');
     assert.equal(await page.locator('#effort-value').textContent(), 'Max');
+    await page.evaluate(() => localStorage.setItem('soyagent02.model', 'qwen4-35b-a3b'));
+    await page.reload();
+    await page.locator('#effort-toggle:enabled').waitFor();
+    assert.equal(await page.evaluate(() => localStorage.getItem('soyagent02.model')), 'deepseek-flash');
     await page.setViewportSize({ width: 375, height: 800 });
-    assert.ok(await model.evaluate(n => n.scrollWidth <= n.clientWidth + 1));
+    assert.equal(await page.locator('#model-short').innerText(), 'V4.1 Flash');
     await page.setViewportSize({ width: 1140, height: 920 });
-    await page.locator('#prompt').fill('/model Qwen4-35B-A3B');
-    await page.locator('#prompt').press('Enter');
-    assert.equal(await model.textContent(), 'DeepSeek-V4.1-Flash');
-    assert.equal(await page.locator('#toast').innerText(), '可选值为 DeepSeek-V4.1-Flash');
+    await runCommand('/model unavailable');
+    assert.equal(await model.textContent(), 'DeepSeek-V4.1-Flash-1214');
+    assert.match(await page.locator('#toast').innerText(), /可选值为 DeepSeek-V4.1-Flash-1214 \| DeepSeek-V4-Pro-0813/);
 
     const input = page.locator('#prompt');
     const completions = page.locator('#completions');
@@ -636,7 +1836,7 @@ async function run() {
     await input.fill('/');
     await completions.waitFor();
     assert.deepEqual(await options.locator('.completion-name').allTextContents(),
-      ['/mode', '/clear', '/quit']);
+      ['/mode', '/model', '/effort', '/clear', '/quit']);
     assert.equal(await page.locator('#commands').count(), 0);
     assert.ok(await options.getByText('清空当前对话记录').isVisible());
     assert.ok(await options.getByText('关闭服务并退出所有页面').isVisible());
@@ -664,10 +1864,10 @@ async function run() {
     await input.fill('/q');
     await input.press('Tab');
     assert.equal(await input.inputValue(), '/quit');
-    await input.fill('/effort');
-    assert.equal(await completions.isVisible(), false);
-    await input.fill('/model');
-    assert.equal(await completions.isVisible(), false);
+    await input.fill('/effort ');
+    assert.deepEqual(await options.locator('.completion-name').allTextContents(), ['off','low','high','max']);
+    await input.fill('/model ');
+    assert.deepEqual(await options.locator('.completion-name').allTextContents(), ['DeepSeek-V4.1-Flash-1214','DeepSeek-V4-Pro-0813']);
     await input.fill('/工具');
     assert.ok(await completions.isHidden());
     await input.fill('联系 foo@example.com');
@@ -720,33 +1920,55 @@ async function run() {
     assert.equal(await page.locator('#context-toggle, #context-picker, #compact').count(), 0);
     await input.fill('豆'.repeat(37000));
     assert.equal((await input.inputValue()).length, 37000);
+    await page.locator('#context-ring').hover();
+    assert.equal(await page.locator('#context-percent').innerText(), '2.1%');
+    assert.match(await page.locator('#context-tokens').innerText(), /21\.7k \/ 1024k/);
     await input.fill('');
-    // Use the server's LAN credential and a fresh browser session, without overriding the catalog.
+    // 通过服务器终端下发的四位验证码进入访客会话。
     const lan = await browser.newPage({viewport: {width: 375, height: 812}, locale: 'zh-CN', reducedMotion: 'reduce'});
     lan.setDefaultTimeout(7000);
     lan.on('pageerror', error => errors.push(error.stack || error.message));
-    await lan.goto(lanUrl);
+    await visit(lan, lanUrl);
     await lan.locator('#effort-toggle:enabled').waitFor();
     await checkFonts(lan);
+    await lan.click('#more-toggle');
+    assert.deepEqual(await lan.locator('#more-panel button:visible').allTextContents(), ['添加图片']);
+    await lan.click('#more-toggle');
+    await lan.evaluate(() => localStorage.setItem('soyagent02.kling', JSON.stringify({image:'8K', video:'480P', duration:5})));
+    await lan.reload();
+    await lan.locator('#effort-toggle:enabled').waitFor();
     await lan.getByRole('button', {name: '打开侧栏'}).click();
     await lan.locator('#tools-toggle').click();
-    await checkPluginTabs(lan, 0);
+    await checkPluginTabs(lan, 1);
+    assert.ok(await lan.locator('#providers-toggle').isHidden());
+    await lan.click('[data-tab=skills]');
+    assert.equal(await lan.locator('#tools-skills .tool-name').innerText(), '创建技能');
+    assert.equal(await lan.locator('.skill-import').count(), 0);
+    await lan.click('[data-tab=mcp]');
+    await lan.locator('#tools-mcp .tool-group').first().click();
+    assert.equal(await lan.locator('.key-editor').count(), 0);
+    await lan.click('#tools-back');
     assert.ok(await lan.locator('#tools-detail').isHidden());
     await lan.click('[data-tab=local]');
     assert.equal(await lan.locator('#tools-local .tool-group').count(), 1);
     await lan.locator('#tools-local .tool-group').click();
-    assert.deepEqual(await lan.locator('#tools-detail code').allTextContents(),
-      ['generate_image', 'generate_video', 'show_table', 'convert_live_photo']);
+    assert.deepEqual(await lan.locator('#tools-detail li').allTextContents(),
+      ['图片生成', '图片展示', '表格展示', '任务清单', '实况照片转换']);
+    assert.equal(await lan.locator('#preset-image :checked').inputValue(), '2K');
+    assert.equal(await lan.locator('#preset-style, .preset-styles').count(), 0);
+    assert.ok(await lan.locator('#tools-detail .tools-scroll').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
     await lan.locator('#tools-back').click();
     await lan.click('[data-tab=mcp]');
-    await lan.locator('#tools-mcp .tool-group').filter({hasText: 'Notion'}).click();
+    assert.deepEqual(await lan.locator('#tools-mcp .tool-name').allTextContents(), ['Exa', 'Tavily', 'AnySearch']);
+    await lan.locator('#tools-mcp .tool-group').filter({hasText: 'Exa'}).click();
     assert.equal(await lan.locator('.notion-login').count(), 0);
-    assert.deepEqual(await lan.locator('#tools-detail code').allTextContents(), ['notion-search', 'notion-fetch']);
+    assert.equal(await lan.getByRole('switch').count(), 0);
+    assert.deepEqual(await lan.locator('#tools-detail li').allTextContents(), ['网页搜索', '读取网页']);
     await lan.keyboard.press('Escape');
     await lan.keyboard.press('Escape');
     await lan.keyboard.press('Escape');
     assert.equal(await lan.locator('#starters, #media-dialog').count(), 0);
-    for (const [prompt, tag, label] of [['画一张豆荚', 'img', '下载图片'], ['生成一段视频', 'video', '下载视频']]) {
+    for (const [prompt, tag, label] of [['画一张豆荚', 'img', '下载图片'], ['历史视频示例', 'video', '下载视频']]) {
       if (tag === 'video') {
         await lan.locator('#new-mobile').click();
         await lan.locator('#greeting').waitFor();
@@ -756,7 +1978,7 @@ async function run() {
       const output = lan.locator('.generated-media ' + tag);
       await output.waitFor();
       assert.equal(await lan.locator('.generated-media figcaption span').innerText(),
-        tag === 'img' ? 'Kling Image 4' : 'Kling 4.5 Preview');
+        tag === 'img' ? 'Ming-Image-0.2-Design' : 'Kling 4.5 Preview');
       if (tag === 'img') await output.evaluate(img => img.decode());
       else {
         await output.evaluate(video => video.play());
@@ -928,11 +2150,11 @@ async function run() {
     await pending.waitFor();
     await input.fill('@');
     assert.equal(await completions.isVisible(), false);
-    assert.equal(await page.locator('#starters').isVisible(), false);
+    assert.equal(await page.locator('#topics').isVisible(), false);
     await aligned();
     const payload = (await chat).postDataJSON();
     assert.equal(Object.hasOwn(payload, 'web'), false);
-    assert.equal(payload.model, 'deepseek-v4.1-flash-1214');
+    assert.equal(payload.model, 'deepseek-flash');
     assert.equal(payload.effort, 'max');
     await submit('一号田');
     await body.getByText('叶片正常，暂时不用处理。').waitFor();
@@ -1030,7 +2252,7 @@ async function run() {
     assert.equal(createRequests, 2);
     assert.equal(await threads.count(), 2);
     await input.fill('大豆品种草稿');
-    await page.locator('#image-files').setInputFiles(join(__dirname, '../docs/assets/soybean.png'));
+    await page.locator('#image-files').setInputFiles(join(__dirname, 'fixtures/pattern-0.png'));
     const draftImage = page.locator('#attachments .draft-image');
     await draftImage.waitFor();
     await page.setViewportSize({ width: 1140, height: 920 });
@@ -1068,6 +2290,7 @@ async function run() {
     const followUp = page.waitForRequest(r => r.url().endsWith('/chat'));
     await submit('画一张清晨大豆幼苗的水彩插画。');
     assert.equal((await followUp).postDataJSON().chat, payload.chat);
+    assert.deepEqual((await followUp).postDataJSON().preset, {image:'2K', ratio:'auto'});
     const picture = page.locator('.generated-media img');
     const player = page.locator('.generated-media video');
     await picture.waitFor();
@@ -1082,7 +2305,7 @@ async function run() {
     await picture.click();
     await page.locator('#image-viewer[open] img').evaluate(img => img.decode());
     await page.keyboard.press('Escape');
-    await submit('生成一段大豆幼苗随风摇曳的 5 秒视频。');
+    await submit('历史视频示例');
     await player.waitFor();
     await player.evaluate(video => video.play());
     await page.waitForFunction(() => document.querySelector('.generated-media video').currentTime > 0.1);
@@ -1100,6 +2323,7 @@ async function run() {
       assert.equal(await download.failure(), null);
     }
     await submit('画一张黄豆插画');
+    await page.locator('.activity-title[role=status]').filter({hasText:'百灵服务繁忙，自动重试 1 次'}).waitFor();
     await picture.nth(1).waitFor();
     await page.reload();
     await picture.first().evaluate(img => img.decode());
@@ -1177,6 +2401,7 @@ async function run() {
     assert.deepEqual(await values.allTextContents(), ['9.5','5.2','11']);
     await checkCodeBlocks(page, false);
     await checkEditDialog(page);
+    await checkSkillCreator(page);
     await checkExit(browser, page, lanUrl, errors);
     assert.deepEqual(errors, []);
     console.log('Chrome checks passed for greetings, fonts, completions, context, the toolbox, chat, code highlighting and copy, iPhone photos, media downloads, playback, library and history.');

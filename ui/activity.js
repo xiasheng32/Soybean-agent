@@ -1,18 +1,23 @@
 import { el, icon } from './ui.js';
 
 export const actions = {
+  todo: '更新任务清单',
   load_skill: '加载技能', load_tools: '加载工具', read: '读取文件', ls: '查看目录', find: '查找文件', grep: '搜索文件',
   write: '写入文件', edit: '编辑文件', bash: '执行命令',
-  web_search_exa: '搜索网页', web_fetch_exa: '读取页面',
+  web_search_exa: '搜索网页', web_fetch_exa: '读取网页',
+  search: '搜索网页', extract: '读取网页',
+  tavily_search: '搜索网页', tavily_extract: '读取网页',
   generate_image: '生成图片', generate_video: '生成视频',
-  show_table: '展示表格',
+  show_table: '展示表格', show_images: '展示图片',
   convert_live_photo: '转换照片',
-  'notion-search': '搜索 Notion', 'notion-fetch': '读取 Notion',
-  'notion-create-pages': '新建 Notion 页面', 'notion-update-page': '更新 Notion 页面',
 };
 
 // Retired tools can still appear in stored conversation logs.
 const historyLabels = {
+  batch_search: '批量搜索', get_sub_domains: '查询搜索分类', score: '提交评分',
+  web_search_advanced_exa: '高级搜索', agent_run: '启动研究', agent_run_status: '查询研究进度',
+  tavily_crawl: '抓取网站', tavily_map: '网站地图', tavily_research: '深度研究',
+  webSearch: '网页搜索',
   get_weather: '查询天气', calculate: '计算',
   maps_weather: '查询天气', maps_geo: '查询地址', maps_text_search: '搜索地点',
   maps_around_search: '查询周边', maps_direction_driving: '规划路线',
@@ -30,7 +35,7 @@ function describe(block) {
   const subject = !block.subject && ['read', 'ls', 'write', 'edit'].includes(name)
     ? arg.split('/').at(-1) || arg : arg;
   const action = actions[name] || historyLabels[name];
-  return [action || '调用工具', subject || (action ? '' : name)];
+  return [action || '调用工具', subject];
 }
 
 function stepLabel(node, action, subject, offset) {
@@ -105,13 +110,15 @@ class Activity {
     } else this.counts.set(action, (this.counts.get(action) || 0) + 1);
     const row = el('details', 'activity-step' + (block.failed ? ' failed' : ''));
     const summary = el('summary');
-    const detail = el('div', 'tool-log', block.label);
+    // 旧记录在摘要前保存了原始函数签名。参数和标题已由上方中文摘要展示。
+    const log = (block.label || '').replace(/^[\w-]+(?:\(.*?\))? · (\d+(?:\.\d+)?)s\s+/, '用时 $1 秒 · ');
+    const detail = el('div', 'tool-log', block.name === 'load_tools' && !block.failed ? '工具已就绪' : log);
     if (block.prompt) {
       detail.append(el('strong', 'prompt-heading', '实际提示词'), el('p', 'media-prompt', block.prompt));
     }
     const pages = (block.sourceIds || []).map(id => this.sources.get(id)).filter(Boolean);
-    if (!block.failed && block.name === 'web_fetch_exa' && pages.length === 1) {
-      summary.append(el('span', 'step-action', '已读取页面'), pageLink(pages[0]));
+    if (!block.failed && ['web_fetch_exa', 'tavily_extract', 'extract'].includes(block.name) && pages.length === 1) {
+      summary.append(el('span', 'step-action', '已读取网页'), pageLink(pages[0]));
     } else {
       stepLabel(summary, block.failed ? action + '失败' : '已' + action, subject, block.offset);
       for (const page of pages) detail.append(pageLink(page));
@@ -135,7 +142,10 @@ class Activity {
   liveTitle() {
     const running = this.running;
     this.pending.replaceChildren();
-    if (running.name) {
+    if (this.body.inert && running.name === 'generate_image' && this.latest?.type === 'progress'
+        && this.latest.name === running.name) {
+      this.title.textContent = this.latest.text;
+    } else if (running.name) {
       const [action, subject] = describe(running);
       this.title.textContent = this.body.inert ? '' : '正在调用工具';
       stepLabel(this.body.inert ? this.title : this.pending, '正在' + action, subject, running.offset);

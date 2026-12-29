@@ -16,14 +16,19 @@ function languageName(tag) {
   return labels.get(id) || (name?.includes(',') ? id.toUpperCase() : name) || tag || '代码';
 }
 
-export function setupCodeBlocks(md, conversation) {
+export function setupCodeBlocks(md, conversation, getImportSkill) {
   const fence = md.renderer.rules.fence, indented = md.renderer.rules.code_block;
   const codeIcon = icon('code').outerHTML, copyIcon = icon('copy').outerHTML;
   function block(markup, tag = '') {
-    const label = md.utils.escapeHtml(languageName(tag));
+    const skill = /^(skill|skill[.]md)$/i.test(tag);
+    const label = skill ? 'SKILL.md' : md.utils.escapeHtml(languageName(tag));
+    const actions = skill ? '<span class="skill-actions">' +
+      (getImportSkill() ? '<button class="import-generated" type="button" title="核对内容后导入本机">导入技能</button>' : '') +
+      '<button class="icon download-skill" type="button" title="下载 SKILL.md" aria-label="下载 SKILL.md">' +
+      icon('download').outerHTML + '</button></span>' : '';
     return (
       '<div class="code-block"><div class="code-header">' + codeIcon +
-      '<span class="code-language">' + label + '</span>' +
+      '<span class="code-language">' + label + '</span>' + actions +
       '<button type="button" class="code-copy" title="复制代码" aria-label="复制代码" aria-live="polite">' +
       copyIcon + '</button></div>' + markup + '</div>\n'
     );
@@ -36,6 +41,25 @@ export function setupCodeBlocks(md, conversation) {
   conversation.addEventListener('click', event => {
     const button = event.target.closest('.code-copy');
     if (button) copyCode(button);
+    const action = event.target.closest('.reply-done .skill-actions button');
+    if (!action) return;
+    const source = action.closest('.code-block').querySelector('pre > code').textContent;
+    if (action.classList.contains('download-skill')) {
+      const link = el('a');
+      link.href = URL.createObjectURL(new Blob([source], {type: 'text/markdown;charset=utf-8'}));
+      link.download = 'SKILL.md';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+    } else {
+      action.disabled = true;
+      getImportSkill()(source).then(skill => {
+        action.textContent = '已导入';
+        toast('已导入「' + skill.title + '」，可在插件的 Skills 中使用。');
+      }).catch(error => {
+        action.disabled = false;
+        toast(error.message);
+      });
+    }
   });
 }
 

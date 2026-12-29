@@ -12,21 +12,31 @@ IMAGE_FORMATS = {"JPEG": "image/jpeg", "PNG": "image/png", "GIF": "image/gif", "
 # Allow for base64 padding, file names and the prompt.
 MAX_CHAT_BYTES = 4 * ((MAX_IMAGE_BYTES + 2) // 3) + 256 * 1024
 FILES = {
+    **{f"/assets/{name}.svg": (f"vendor/brands/{name}.svg", "image/svg+xml")
+       for name in ("deepseek", "ling", "exa", "tavily")},
+    "/assets/anysearch.ico": ("vendor/brands/anysearch.ico", "image/x-icon"),
     "/assets/soybean.png": ("../docs/assets/soybean.png", "image/png"),
     "/assets/soybean-32.png": ("../docs/assets/soybean-32.png", "image/png"),
     "/assets/soybean-wave.png": ("../docs/assets/soybean-wave.png", "image/apng"),
     "/assets/JetBrainsMono.woff2": ("../docs/assets/JetBrainsMono.woff2", "font/woff2"),
     "/assets/NotoSansSC.woff2": ("vendor/NotoSansSC.woff2", "font/woff2"),
     "/assets/NotoSansSC-Latin.woff2": ("vendor/NotoSansSC-Latin.woff2", "font/woff2"),
+    "/assets/field-050.webp": ("../docs/assets/field-050.webp", "image/webp"),
     "/assets/palette.css": ("../docs/assets/palette.css", "text/css"),
     "/chat.css": ("chat.css", "text/css"),
     "/pet.js": ("../docs/assets/pet.js", "text/javascript"),
+    "/verify.js": ("verify.js", "text/javascript"),
+    "/home.js": ("home.js", "text/javascript"),
+    "/solar.js": ("solar.js", "text/javascript"),
     "/attachments.js": ("attachments.js", "text/javascript"),
     "/library.js": ("library.js", "text/javascript"),
     "/data-table.js": ("data-table.js", "text/javascript"),
     "/code.js": ("code.js", "text/javascript"),
     "/completions.js": ("completions.js", "text/javascript"),
+    "/image-suggestions.js": ("image-suggestions.js", "text/javascript"),
     "/activity.js": ("activity.js", "text/javascript"),
+    "/tasks.js": ("tasks.js", "text/javascript"),
+    "/settings.js": ("settings.js", "text/javascript"),
     "/toolbox.js": ("toolbox.js", "text/javascript"),
     "/clarification.js": ("clarification.js", "text/javascript"),
     "/citations.js": ("citations.js", "text/javascript"),
@@ -34,7 +44,7 @@ FILES = {
     "/markdown-it.js": ("vendor/markdown-it.min.js", "text/javascript"),
     "/highlight.js": ("vendor/highlight.min.js", "text/javascript"),
     "/katex.js": ("vendor/katex.min.js", "text/javascript"),
-    "/auto-render.js": ("vendor/auto-render.min.js", "text/javascript"),
+    "/math.js": ("math.js", "text/javascript"),
 }
 PAGE_CSP = (
     "default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; "
