@@ -1,4 +1,4 @@
-import { el, icon, tool, toast, setupPicker } from './ui.js';
+import { el, icon, tool, toast, setupPicker, modeInfo } from './ui.js';
 import { imageGallery, generatedMedia, imagePayload, messageImages, setupImages, showDraftImages } from './attachments.js';
 import { answerText, saveDraft, syncClarification } from './clarification.js';
 import { linkCitations, rememberSources, showSourceFallback } from './citations.js';
@@ -48,6 +48,65 @@ md.renderer.rules.link_open = (tokens, i, options, env, self) => {
 };
 setupMath(md);
 for (const b of document.querySelectorAll('[data-icon]')) b.prepend(icon(b.dataset.icon));
+
+function setMode(id) {
+  mode = id;
+  const toggle = $('mode-toggle');
+  const { icon: shape, description } = modeInfo[id];
+  toggle.replaceChildren(icon(shape), config.modes[id]);
+  toggle.title = description;
+  toggle.setAttribute('aria-label', '权限模式 ' + config.modes[id] + '，' + description);
+  for (const option of $('mode-panel').children) {
+    option.setAttribute('aria-pressed', String(option.dataset.mode === id));
+  }
+  plugins?.refreshMode();
+  completions.refresh();
+}
+
+function setupModes() {
+  const allModes = config.modes;
+  const panel = $('mode-panel'), toggle = $('mode-toggle'), picker = $('mode-picker');
+  const { open, close } = setupPicker('mode', () => {
+    panel.querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
+  });
+  picker.addEventListener('keydown', event => {
+    if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key) || toggle.disabled) return;
+    event.preventDefault();
+    if (panel.inert) return open();
+    const buttons = [...panel.children];
+    const next = buttons.indexOf(document.activeElement) + (event.key === 'ArrowUp' ? -1 : 1);
+    const index = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1
+      : (next + buttons.length) % buttons.length;
+    buttons[index].focus({ preventScroll: true });
+  });
+  function sync() {
+    if (closed) return;
+    close();
+    config.modes = narrow.matches || mobileKeyboard.matches ? {qa: allModes.qa} : allModes;
+    const fixed = Object.keys(config.modes).length === 1;
+    toggle.disabled = fixed;
+    panel.replaceChildren();
+    if (!fixed) for (const [id, name] of Object.entries(config.modes)) {
+      const option = el('button');
+      option.type = 'button';
+      option.dataset.mode = id;
+      option.title = modeInfo[id].description;
+      option.append(icon(modeInfo[id].icon), name, icon('check'));
+      option.onclick = () => {
+        setMode(id);
+        close(true);
+      };
+      panel.append(option);
+    }
+    // 切到窄屏后降为 Ask。恢复宽屏时不自动重新授予写权限。
+    setMode(Object.hasOwn(config.modes, mode) ? mode : 'qa');
+    picker.hidden = false;
+  }
+  mode = config.mode;
+  sync();
+  narrow.addEventListener('change', sync);
+  mobileKeyboard.addEventListener('change', sync);
+}
 
 let selectedModel, selectedEffort, chooseEffort, chooseModel;
 function setupModel() {
@@ -936,7 +995,7 @@ input.addEventListener('input', event => {
   homepage.reactToReference();
 });
 const completions = setupCompletions(input, () => ({
-  config, model: selectedModel, draft: activeDraft(), preset: plugins?.preset, disabled: composing || !!current?.clarifyDraft,
+  config, mode, model: selectedModel, draft: activeDraft(), preset: plugins?.preset, disabled: composing || !!current?.clarifyDraft,
 }), prefix => api('files', { prefix }), loadImagePrompt);
 
 function fillPrediction(spaceInserted = false) {
@@ -1423,9 +1482,11 @@ async function command(question) {
   }
   if (name === '/clear') return clearChat(current);
   if (name === '/mode') {
-    const selected = Object.keys(config.modes).find(id => id === value || config.modes[id] === value);
+    const aliases = { '问答模式': 'qa', '完全控制': 'full' };
+    const selected = Object.keys(config.modes).find(id =>
+      id === value || id === aliases[value] || config.modes[id].toLowerCase() === value);
     if (value && (!selected || extra.length)) throw Error('此设备不支持该权限模式。');
-    mode = selected || mode;
+    if (selected) setMode(selected);
     toast('当前权限模式 ' + config.modes[mode]);
     return;
   }
@@ -1494,7 +1555,7 @@ async function start() {
   }
   if (closed) return;
   $('library-open').disabled = false;
-  mode = data.mode;
+  setupModes();
   watchShutdown();
   if (data.mcp) {
     try {

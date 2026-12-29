@@ -1280,6 +1280,45 @@ textarea::placeholder {
   font: 500 12px/1.5 var(--reading);
   color: var(--secondary);
 }
+#context-controls {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 9px;
+}
+#mode-toggle {
+  gap: 5px;
+  border-radius: 12px;
+  color: var(--accent-ink);
+  font-weight: 550;
+  white-space: nowrap;
+}
+#mode-toggle .i, #mode-panel .i { width: 16px; height: 16px }
+#mode-toggle:disabled { opacity: 1; background: none; padding: 0; cursor: default }
+#mode-panel {
+  left: 0;
+  right: auto;
+  width: 130px;
+  padding: 4px;
+  transform-origin: bottom left;
+  max-height: min(140px, 55dvh);
+  overflow-y: auto;
+}
+#mode-panel button {
+  width: 100%;
+  justify-content: start;
+  gap: 8px;
+  padding: 7px 9px;
+  font-size: 12px;
+  font-weight: 500;
+}
+#mode-panel button[aria-pressed="true"] { background: var(--bubble); color: var(--accent-deep) }
+/* 首页上方紧邻问候语，展开时给小豆芽留出空间。 */
+body:not(.talking) #mode-panel { bottom: calc(100% + 3px) }
+body:not(.talking) #mode-panel button { padding-block: 4px }
+#mode-panel button:focus-visible { outline-offset: -2px }
+#mode-panel .i:last-child { width: 14px; margin-left: auto; color: var(--accent-ink) }
+#mode-panel button[aria-pressed="false"] .i:last-child { visibility: hidden }
 /* 常驻单行。窄容器保留百分比，悬停、触摸或键盘聚焦时展开用量。 */
 #context-ring {
   position: relative;
@@ -1299,13 +1338,16 @@ textarea::placeholder {
 #context-percent { font-weight: 550 }
 #context-tokens { color: var(--muted) }
 #context-tokens::before { content: '· '; color: var(--accent-line) }
-@container (max-width: 575px) {
+@container (max-width: 674px) {
   body:not(.talking) #model { display: none }
   body:not(.talking) #model-short { display: block; white-space: nowrap }
 }
-@container (max-width: 475px) {
+@container (max-width: 582px) {
   #model { display: none }
   #model-short { display: block; white-space: nowrap; font-size: 11px }
+  #context-controls { gap: 6px }
+}
+@container (max-width: 562px) {
   #context-ring { cursor: help; gap: 3px }
   #context-tokens {
     position: absolute;
@@ -1324,6 +1366,8 @@ textarea::placeholder {
   .talking #context-ring #context-tokens { bottom: calc(100% + 8px) }
 }
 @container (max-width: 359px) {
+  body:not(.talking) #effort-value { display: none }
+  #mode-toggle { gap: 3px; font-size: 11px }
   #effort-toggle { gap: 3px; font-size: 11px }
   #context-ring svg { width: 14px; height: 14px }
 }
@@ -1686,13 +1730,13 @@ body:not(.talking) #jump-latest,
     padding-inline: 8px;
   }
 }
-.talking :is(#context-ring, #effort-picker) {
+.talking :is(#context-controls, #effort-picker) {
   position: absolute;
   top: calc(100% + 2px);
 }
-.talking #context-ring { left: 7px; margin-right: 0 }
+.talking #context-controls { left: 7px }
 .talking #effort-picker { right: 7px; max-width: calc(100% - 86px) }
-.talking #effort-panel { bottom: calc(100% + 4px) }
+.talking :is(#mode-panel, #effort-panel) { bottom: calc(100% + 4px) }
 #conversation {
   width: 100%;
   margin-inline: auto;

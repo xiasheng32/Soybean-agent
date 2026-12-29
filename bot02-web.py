@@ -57,9 +57,17 @@ MAX_QUEUE_BYTES = 64 * 1024 * 1024
 REMOTE_GROUPS = {"图片生成", "图片展示", "表格展示"} | WEB_GROUPS
 WEB_HINT = r"""
 结合上下文判断意图。缺少会改变答案或操作的关键信息时，先单独调用 ask_clarification，等待用户补充再继续。
-每次只问一件事，给出 2–4 个简短选项或用空数组让用户填写。不要重复询问，意图明确或用户允许自行选择时直接做。
+每次只问一件事，给出 2–4 个简短选项或用空数组让用户填写。不要重复询问，意图明确或用户允许自行选择时，在当前模式允许的范围内直接处理。
 界面自动显示进度，不逐步播报，不输出内部推理。用 Markdown，行内公式用 \( ... \)，独立公式用 \[ ... \]。
 """
+
+
+def permission_modes(request, local):
+    # 局域网始终只开放 Ask。本机用移动浏览器访问时同样收窄，不能靠修改请求体切换。
+    if (not local or request.headers.get("sec-ch-ua-mobile") == "?1"
+            or re.search(r"Android|iPhone|iPad|iPod|Mobile", request.headers.get("user-agent", ""), re.I)):
+        return {"qa": MODES["qa"]}
+    return MODES
 
 
 def available(mode, local, web=True, settings=None):
@@ -857,7 +865,7 @@ class Web:
             models = [dict(id=m, label=bot.MODEL_LABELS[m], efforts=bot.EFFORT_LEVELS[m], effort=bot.load_effort(m),
                            context_window=CONTEXT_WINDOW, vision=m == bot.VISION_MODEL)
                       for m in bot.MODELS]
-            modes = MODES if local else {"qa": MODES["qa"]}
+            modes = permission_modes(request, local)
             automatic = {label: (tool.__name__,) for label, tool in INPUT_TOOLS.items()}
             tools = {m: available(m, local) | automatic for m in modes}
             visible = {name for names in tools.get("full", tools["qa"]).values() for name in names}
@@ -866,7 +874,7 @@ class Web:
                 db.index(), models=models, model=bot.load_choice("model", bot.MODELS, bot.DEFAULT_MODEL),
                 user_no=user_no, page=page,
                 context=usage([]),
-                efforts=bot.EFFORT_LEVELS, mode=bot.load_choice("mode", modes, "qa") if local else "qa",
+                efforts=bot.EFFORT_LEVELS, mode=bot.load_choice("mode", modes, "qa") if len(modes) > 1 else "qa",
                 modes=modes, local=local, settings=local, tools=tools, mcp=mcp_catalog(local),
                 skills=[s.metadata() for s in self.skills[local].values()], media=media_catalog(),
                 custom_tools=[name for name in CUSTOM_TOOLS if name in visible],
@@ -1029,7 +1037,10 @@ class Web:
         mode, web = data.get("mode", "qa"), data.get("web", True)
         if effort not in bot.EFFORT_LEVELS.get(model, ()):
             raise RequestError("模型或推理强度不受支持。")
-        if mode not in ("qa", "full") or (not local and mode != "qa") or not isinstance(web, bool):
+        modes = permission_modes(request, local)
+        if isinstance(mode, str):
+            mode = next((key for key, label in modes.items() if mode.lower() in (key, label.lower())), None)
+        if not isinstance(mode, str) or mode not in modes or not isinstance(web, bool):
             raise RequestError("权限模式或联网选项无效。", 403)
         try:
             preset = media_preset(data.get("preset"))

@@ -25,6 +25,9 @@ async def generate(job):
         job.emit(dict(type="text", text="已收到照片。"))
         return
     prompt = job.user["blocks"][0]["text"]
+    if prompt == "核对本轮权限":
+        job.write(f"服务端本轮权限为 {web.MODES[job.mode]}。")
+        return
     if prompt in ("核对三块试验田的记录，整理复查建议。", "更新任务清单", "长清单"):
         plan = [dict(content=name, status=status) for name, status in [
             ("整理三块试验田的巡田记录", "completed"), ("核对各地块的出苗率和缺苗位置", "in_progress"),

@@ -1,9 +1,9 @@
-import { el, icon } from './ui.js';
+import { el, icon, modeInfo } from './ui.js';
 import { isImageRequest } from './image-suggestions.js';
 
 function commands(config) {
   return [
-    ['/mode', '查看或切换权限模式'],
+    ['/mode', config.modes.full ? '查看或切换权限模式' : '查看权限模式'],
     ['/model', '切换对话模型'],
     ['/effort', '调整推理强度'],
     ['/clear', '清空当前对话记录'],
@@ -76,6 +76,7 @@ export function setupCompletions(input, getState, loadFiles, loadImagePrompt) {
       const label = session.labels?.[name] || name;
       row.title = label;
       if (session.file) row.append(icon(folder ? 'folder' : 'page'));
+      else if (session.modes) row.append(icon(modeInfo[name].icon));
       row.append(el('span', 'completion-name', label));
       if (description) row.append(el('span', 'completion-description', description));
       row.onclick = () => accept(i);
@@ -110,7 +111,7 @@ export function setupCompletions(input, getState, loadFiles, loadImagePrompt) {
 
   function atDraftEnd({value, draft, images, preset}, suffix = '') {
     const state = getState();
-    return !state.disabled && state.draft === draft && !draft.imageSuggestion?.accepted
+    return !state.disabled && state.mode !== 'plan' && state.draft === draft && !draft.imageSuggestion?.accepted
       && draft.images === images && preset === JSON.stringify(state.preset) && input.value === value + suffix
       && document.activeElement === input && input.selectionStart === input.value.length && input.selectionEnd === input.value.length;
   }
@@ -165,7 +166,7 @@ export function setupCompletions(input, getState, loadFiles, loadImagePrompt) {
       if (argument && name === '/mode') {
         title = '权限模式';
         labels = config.modes;
-        options = Object.keys(labels).map(key => [key, key === 'qa' ? '只读查询与创作' : '允许写入和执行命令']);
+        options = Object.keys(labels).map(key => [key, modeInfo[key].description]);
       } else if (argument && name === '/model') {
         title = '对话模型';
         labels = Object.fromEntries(config.models.map(m => [m.id, m.label]));
@@ -178,14 +179,14 @@ export function setupCompletions(input, getState, loadFiles, loadImagePrompt) {
       const items = options.filter(([key, description]) => key.toLowerCase().startsWith(prefix)
         || (argument ? labels?.[key].toLowerCase().startsWith(prefix) : description.includes(prefix.slice(1))));
       if (items.length) {
-        session = { start: cursor - prefix.length, end: cursor, prefix, labels };
+        session = { start: cursor - prefix.length, end: cursor, prefix, labels, modes: argument && name === '/mode' };
         show(title, items);
         return;
       }
     }
     const file = config.local && fileToken(before);
     if (!file) {
-      if (!after && before.trim()) offerImagePrompt(before, state);
+      if (state.mode !== 'plan' && !after && before.trim()) offerImagePrompt(before, state);
       return;
     }
     const suffix = file.quoted ? after.match(/^[^"\n]*"/)?.[0] : file.prefix && after.match(/^[^\s"@]*/)[0];

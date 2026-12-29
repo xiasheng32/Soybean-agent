@@ -97,7 +97,9 @@ def load_choice(key: str, options, default: str) -> str:
     """读取模型或权限模式等单值设置，缺失或无效时回退到默认值。"""
     try:
         value = _read_settings().get(key, default)
-        if value in options:
+        if key == "mode" and isinstance(options, dict) and isinstance(value, str):
+            value = next((k for k, label in options.items() if label.lower() == value.lower()), value)
+        if isinstance(value, str) and value in options:
             return value
         if key == "model":  # 静默迁移已下线的模型，不覆盖本机的其他设置。
             return default

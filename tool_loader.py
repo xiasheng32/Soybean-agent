@@ -55,22 +55,29 @@ SEARCH_HINT = (
     "无编号用 [标题](完整网址)。不编造链接、编号或题录，不沿用历史编号，不重复列来源或输出内部标记。"
 )
 
-# 会改动环境的分类只在完全控制模式下提供，问答模式下模型看不到也调不到。
+# 沿用 qa、full 存储值，避免旧版设置和队列失效。Plan 只调研和规划。
 WRITE_GROUPS = frozenset({"写入与编辑文件", "执行命令"})
-MODES = {"qa": "问答模式", "full": "完全控制"}
+MODES = {"qa": "Ask", "plan": "Plan", "full": "Build"}
 MODE_HINTS = {
-    "qa": "当前为问答模式：本地操作只允许查询和读取，不能写入、编辑用户文件或执行命令。",
-    "full": "当前为完全控制模式：写入、编辑文件和执行命令会直接执行，无需用户确认。",
+    "qa": "当前为 Ask 问答模式：本地操作只允许查询和读取，不能写入、编辑用户文件或执行命令。",
+    "plan": (
+        "当前为 Plan 模式。先只读核对需求和现有资料，必要时澄清关键问题。"
+        "给出可执行的分步方案、风险和验收方法，区分计划与已核实的事实。"
+        "不执行方案、不写入或编辑文件、不运行命令、不生成或修改图片。"
+        "需要实际落地时，由用户切换到 Build 后再执行。"
+    ),
+    "full": "当前为 Build 模式：写入、编辑文件和执行命令会直接执行，无需用户确认。",
 }
 
 
 def groups_for(mode: str) -> dict:
-    """按权限模式返回可见分类，问答模式剔除所有会改动环境的分类。"""
+    """在注册工具前按模式过滤，同时限制后续动态加载。"""
     if mode not in MODES:
         raise ValueError(f"未知权限模式：{mode}")
     if mode == "full":
         return dict(GROUPS)
-    return {name: value for name, value in GROUPS.items() if name not in WRITE_GROUPS}
+    blocked = WRITE_GROUPS | {"图片生成"} if mode == "plan" else WRITE_GROUPS
+    return {name: value for name, value in GROUPS.items() if name not in blocked}
 
 
 async def prepare_search(pool, groups, prompt):

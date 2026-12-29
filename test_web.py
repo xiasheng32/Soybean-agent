@@ -420,12 +420,66 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(result.json(), dict(message=""))
                 self.assertFalse(self.director_calls)
 
+    async def test_plan_mode_reads_but_never_acts(self):
+        chat = await self.new(self.local)
+        config = (await self.local.post("/api/index", json={})).json()
+        blocked = {"write", "edit", "bash", "generate_image"}
+        planned = {name for group in config["tools"]["plan"].values() for name in group}
+        self.assertTrue({"read", "find", "grep", "todo", "show_table"}.issubset(planned))
+        self.assertFalse(planned & blocked)
+        self.answers = [("load_tools", dict(group="执行命令")), ("load_tools", dict(group="图片生成")),
+                        ("load_tools", dict(group="写入与编辑文件")), "先检查，再实施。"]
+        result = await self.chat(self.local, chat, "为这份试验拟个计划", mode="Plan")
+        self.assertEqual(result[-1]["type"], "done")
+        for body in self.calls:
+            self.assertIn("Plan 模式", body["instructions"])
+            self.assertIn("不执行方案", body["instructions"])
+            self.assertFalse(blocked & {t["name"] for t in body["tools"]})
+        self.assertEqual(sum(e.get("failed", False) for e in result), 3)
+        self.assertFalse(self.director_calls)
+        for label, can_write in (("Build", True), ("ask", False), ("full", True), ("qa", False)):
+            self.answers = ["完成"]
+            result = await self.chat(self.local, chat, "复核操作范围", mode=label)
+            self.assertEqual(result[-1]["type"], "done")
+            self.assertEqual("bash" in {tool["name"] for tool in self.calls[-1]["tools"]}, can_write)
+
+    async def test_mode_change_controls_file_writes_in_same_chat(self):
+        chat = await self.new(self.local)
+        target = self.server.data / "新建田块记录.txt"
+        target.write_text("取样点 18")
+        with patch.object(web, "DEFAULT_WORKSPACE", target.parent):
+            for mode in ("Ask", "Plan", "Build", "Ask"):
+                original = target.read_text()
+                self.answers = [("read", dict(path=target.name, offset=1, limit=10)),
+                                ("write", dict(path=target.name, content=original + " 已核对")), "完成。"]
+                reply = await self.chat(self.local, chat, "读取并更新取样点记录", mode=mode)
+                self.assertEqual(reply[-1]["type"], "done", reply[-1])
+                self.assertIn(original, self.calls[-2]["input"][-1]["output"])
+                self.assertEqual(target.read_text(), original + (" 已核对" if mode == "Build" else ""))
+                self.assertEqual(any(e.get("name") == "write" for e in reply), mode == "Build")
+
+    async def test_mobile_and_lan_only_receive_ask_even_when_default_is_build(self):
+        web.bot.SETTINGS_FILE.write_text('{"mode":"Build"}')
+        self.assertEqual((await self.local.post("/api/index", json={})).json()["mode"], "full")
+        for client, headers in ((self.lan, {}), (self.local, {"User-Agent": "iPhone Mobile"}),
+                                (self.local, {"Sec-CH-UA-Mobile": "?1"})):
+            chat = await self.new(client)
+            config = (await client.post("/api/index", headers=headers, json={})).json()
+            self.assertEqual(config["mode"], "qa")
+            self.assertEqual(config["modes"], {"qa": "Ask"})
+            self.assertEqual(list(config["tools"]), ["qa"])
+            for mode in ("full", "Build", "plan", "Plan", [], None):
+                payload = dict(chat=chat, prompt="执行", model=web.bot.DEFAULT_MODEL, effort="high", mode=mode)
+                for route in ("/chat", "/api/enqueue"):
+                    self.assertEqual((await client.post(route, headers=headers, json=payload)).status_code, 403)
+        self.assertFalse(self.calls)
+
     async def test_tool_catalog_is_scoped_and_does_not_connect(self):
         with patch.object(web.MCPPool, "get", side_effect=AssertionError):
             local = (await self.local.post("/api/index", json={})).json()
             lan = (await self.lan.post("/api/index", json={})).json()
-            self.assertEqual(local["modes"], {"qa": "问答模式", "full": "完全控制"})
-            self.assertEqual(lan["modes"], {"qa": "问答模式"})
+            self.assertEqual(local["modes"], {"qa": "Ask", "plan": "Plan", "full": "Build"})
+            self.assertEqual(lan["modes"], {"qa": "Ask"})
             self.assertEqual(list(local["mcp"]), ["exa", "tavily", "anysearch"])
             self.assertEqual(list(lan["mcp"]), ["exa", "tavily", "anysearch"])
             self.assertNotIn("notion", str(lan["mcp"]))
@@ -444,8 +498,11 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
             for config in (local, lan):
                 self.assertEqual(set(config["media"]), {"defaults", "image", "imageName", "ratios"})
                 self.assertEqual(config["media"]["defaults"], {"image": "2K", "ratio": "auto"})
-                for groups in config["tools"].values():
-                    self.assertEqual(groups["图片生成"], ["generate_image"])
+                for mode, groups in config["tools"].items():
+                    if mode == "plan":
+                        self.assertNotIn("图片生成", groups)
+                    else:
+                        self.assertEqual(groups["图片生成"], ["generate_image"])
                     self.assertNotIn("文生图", groups)
                     self.assertNotIn("文生视频", groups)
                     names = {name for group in groups.values() for name in group}
@@ -2511,7 +2568,7 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
         data = (await guest.post("/api/index", headers={"X-Soybean": self.server.local_key}, json={})).json()
         self.assertFalse(data["local"])
         self.assertFalse(data["settings"])
-        self.assertEqual(data["modes"], {"qa": "问答模式"})
+        self.assertEqual(data["modes"], {"qa": "Ask"})
         second = await self.browser(False, login=False)
         self.assertEqual((await second.post("/api/verify", json={"code": code})).status_code, 200)
         self.assertNotEqual(guest.cookies["soy02"], second.cookies["soy02"])

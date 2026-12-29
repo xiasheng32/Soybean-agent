@@ -6,7 +6,7 @@ const states = {
   available: ['可用', 'ready'],
   restricted: ['受限', 'muted'],
   readOnly: ['只读', 'muted'],
-  fullAccess: ['完全控制', 'ready'],
+  fullAccess: ['可读写', 'ready'],
   checking: ['检查中', 'muted'],
   configured: ['已配置', 'ready'],
   unconfigured: ['未配置', 'muted'],
@@ -172,7 +172,8 @@ export function setupToolbox(config, getMode, api, prepareDialog, applySkill) {
       status.textContent = text;
       status.dataset.tone = tone;
       hint.textContent = note || '';
-      if (restricted) hint.textContent = '灰色项仅在「完全控制」模式下可用。';
+      if (restricted) hint.textContent = key === 'custom' ? 'Plan 只制定方案，切换到 Ask 或 Build 后可生成图片。'
+        : config.modes.full ? '灰色项仅在 Build 模式下可用。' : '当前设备仅支持 Ask，本地文件只读。';
       if (state === 'unconfigured') {
         hint.textContent = config.settings ? '保存密钥后，即可选择此服务。' : '请在本机配置此服务。';
       }
@@ -326,7 +327,7 @@ export function setupToolbox(config, getMode, api, prepareDialog, applySkill) {
   window.addEventListener('online', render);
   window.addEventListener('offline', render);
   toggle.disabled = false;
-  return { preset, importSkill: config.settings ? importSkill : null };
+  return { preset, refreshMode: render, importSkill: config.settings ? importSkill : null };
 }
 
 const presetKey = 'soyagent02.ming';

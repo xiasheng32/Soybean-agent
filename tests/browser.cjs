@@ -63,9 +63,10 @@ async function checkContext(browser, url) {
     for (const width of [1160, 375, 320]) {
       await page.setViewportSize({width, height: 790});
       const meter = await ring.boundingBox(), button = await picker.boundingBox();
+      const modes = await page.locator('#mode-toggle').boundingBox();
       const form = await page.locator('#form').boundingBox();
       assert.ok(meter.y >= form.y + form.height && Math.abs(meter.y - button.y) < 1);
-      assert.ok(Math.abs(meter.x - form.x - (form.x + form.width - button.x - button.width)) < 1);
+      assert.ok(Math.abs(modes.x - form.x - (form.x + form.width - button.x - button.width)) < 1);
       assert.ok(meter.x + meter.width <= button.x && meter.y + meter.height <= 790);
     }
     await page.reload();
@@ -80,6 +81,73 @@ async function checkContext(browser, url) {
     await page.locator('#greeting').waitFor();
     assert.equal(await ring.getAttribute('aria-valuenow'), '0.000');
     assert.deepEqual(errors, []);
+  } finally { await page.close(); }
+}
+
+async function checkModes(browser, url) {
+  const page = await browser.newPage({viewport: {width: 1240, height: 800}, reducedMotion: 'reduce'});
+  page.setDefaultTimeout(6000);
+  try {
+    await visit(page, url);
+    const toggle = page.locator('#mode-toggle'), input = page.locator('#prompt');
+    const panel = page.locator('#mode-panel'), options = panel.locator('button');
+    const requests = [];
+    page.on('request', request => {
+      if (request.url().endsWith('/chat')) requests.push(request.postDataJSON().mode);
+    });
+    await page.locator('#effort-toggle:enabled').waitFor();
+    await toggle.click();
+    assert.deepEqual(await options.allTextContents(), ['Ask', 'Plan', 'Build']);
+    const paths = await options.evaluateAll(nodes => nodes.map(n => n.querySelector('svg:first-child path').getAttribute('d')));
+    assert.equal(new Set(paths).size, 3);
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    assert.equal(await toggle.innerText(), 'Plan');
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+    await page.click('#tools-toggle');
+    assert.equal(await page.locator('#tools-mode').innerText(), 'Plan');
+    await page.click('[data-tab="local"]');
+    await page.locator('#tools-local .tool-group').first().click();
+    assert.deepEqual(await page.locator('#tools-detail .restricted').allTextContents(), ['图片生成']);
+    await page.click('#tools-close');
+    await page.click('#new');
+    await page.locator('#greeting').waitFor();
+    async function verifyTurn(label) {
+      await input.fill('核对本轮权限');
+      await input.press('Enter');
+      await page.locator('.assistant.reply-done').getByText('服务端本轮权限为 ' + label + '。').waitFor();
+    }
+    await verifyTurn('Plan');
+    assert.deepEqual(requests, ['plan']);
+    await toggle.click();
+    await options.last().click();
+    assert.equal(await toggle.innerText(), 'Build');
+    await verifyTurn('Build');
+    await toggle.click();
+    await page.keyboard.press('Escape');
+    assert.equal(await toggle.innerText(), 'Build');
+    await page.setViewportSize({width: 784, height: 708});
+    await page.evaluate(() => {
+      document.getElementById('context-percent').textContent = '99.9%';
+      document.getElementById('context-tokens').textContent = '1023.4k / 1024k';
+    });
+    const ring = await page.locator('#context-ring').boundingBox();
+    assert.ok(ring.x + ring.width <= (await page.locator('#effort-toggle').boundingBox()).x);
+    await toggle.click();
+    await page.setViewportSize({width: 390, height: 844});
+    await page.locator('#mode-toggle:disabled').waitFor();
+    assert.equal(await toggle.innerText(), 'Ask');
+    assert.equal(await options.count(), 0);
+    await input.fill('/mode ');
+    assert.deepEqual(await page.locator('.completion-name').allTextContents(), ['Ask']);
+    await input.fill('/mode Build');
+    await input.press('Enter');
+    assert.match(await page.locator('#toast').innerText(), /不支持/);
+    await verifyTurn('Ask');
+    assert.deepEqual(requests, ['plan', 'full', 'qa']);
+    await page.setViewportSize({width: 1280, height: 800});
+    await page.locator('#mode-toggle:enabled').waitFor();
+    assert.equal(await toggle.innerText(), 'Ask');
   } finally { await page.close(); }
 }
 
@@ -107,15 +175,16 @@ async function checkMeterLayout(browser,url) {
         const problem=await page.evaluate(()=>{
           const byId=id=>document.getElementById(id);
           const rect=id=>byId(id).getBoundingClientRect();
-          const ring=rect('context-ring'), token=rect('context-tokens'), pct=rect('context-percent');
+          const mode=rect('mode-toggle'), ring=rect('context-ring'), token=rect('context-tokens'), pct=rect('context-percent');
           const model=rect('effort-toggle'),input=rect('form'),send=rect('send'), more=rect('more-toggle');
           const chat=document.body.classList.contains('talking');
           const hit=document.elementFromPoint(pct.x+pct.width/2,pct.y+pct.height/2);
           const inline=getComputedStyle(byId('context-tokens')).visibility==='visible';
           const failures=[
             !byId('context-ring').contains(hit) && 'occluded', ring.right>model.x+.5 && 'picker',
-            ring.x<input.x-.1 && 'left', model.right>input.right+.1 && 'right',ring.bottom>innerHeight+.1 && 'bottom',
-            !chat && (ring.x<more.right-.1||model.right>send.x+.1) && 'buttons',
+            mode.x<input.x-.1 && 'left', (mode.right>ring.x || Math.abs(mode.y-ring.y)>.5) && 'mode',
+             model.right>input.right+.1 && 'right',ring.bottom>innerHeight+.1 && 'bottom',
+            !chat && (mode.x<more.right-.1||model.right>send.x+.1) && 'buttons',
             byId('effort-toggle').scrollWidth>model.width+1 && 'model-overflow',
             inline && (token.height>20||Math.abs(token.y-pct.y)>2) && 'wrap',
             document.documentElement.scrollWidth>innerWidth && 'viewport'
@@ -1656,7 +1725,7 @@ async function run() {
     await mcp.getByText('使用中', {exact: true}).waitFor();
     await checkToolboxLayout();
     assert.equal(await tools.getAttribute('aria-expanded'), 'true');
-    assert.equal(await page.locator('#tools-mode').innerText(), '问答模式');
+    assert.equal(await page.locator('#tools-mode').innerText(), 'Ask');
     await checkPluginTabs(page, 2);
     assert.deepEqual(await mcp.locator('.tool-name').allTextContents(), ['Exa', 'Tavily', 'AnySearch']);
     assert.deepEqual(await mcp.locator('.tool-count').allTextContents(), ['2', '2', '2']);
@@ -1694,7 +1763,7 @@ async function run() {
       ['查看目录', '读取文件', '查找文件', '搜索文件', '写入文件', '编辑文件', '执行命令']);
     assert.equal(await detail.getByText(/查询天气|计算/).count(), 0);
     assert.equal(await custom.getAttribute('aria-expanded'), 'false');
-    assert.match(await detail.locator('.tool-hint').innerText(), /完全控制/);
+    assert.match(await detail.locator('.tool-hint').innerText(), /Build/);
     assert.deepEqual(await detail.locator('.restricted').allTextContents(), ['写入文件', '编辑文件', '执行命令']);
     await tab('skills');
     await toolbox.locator('#tools-skills').getByText('记录整理', {exact: true}).click();
@@ -1746,9 +1815,9 @@ async function run() {
     await page.locator('#prompt').fill('');
     await tools.click();
     await toolbox.waitFor();
-    assert.equal(await page.locator('#tools-mode').innerText(), '完全控制');
+    assert.equal(await page.locator('#tools-mode').innerText(), 'Build');
     await tab('local');
-    assert.equal(await operations.locator('.tool-status').innerText(), '完全控制');
+    assert.equal(await operations.locator('.tool-status').innerText(), '可读写');
     await operations.click();
     await checkToolboxLayout();
     assert.equal(await toolbox.locator('.restricted').count(), 0);
@@ -1850,17 +1919,17 @@ async function run() {
     await input.fill('/m');
     await options.first().click();
     assert.equal(await input.inputValue(), '/mode ');
-    assert.deepEqual(await options.locator('.completion-name').allTextContents(), ['问答模式', '完全控制']);
+    assert.deepEqual(await options.locator('.completion-name').allTextContents(), ['Ask', 'Plan', 'Build']);
     await input.press('ArrowUp');
     await input.press('Enter');
-    assert.equal(await input.inputValue(), '/mode 完全控制');
+    assert.equal(await input.inputValue(), '/mode Build');
     await input.press('Enter');
-    assert.equal(await page.locator('#toast').innerText(), '当前权限模式 完全控制');
-    await input.fill('/mode 问');
+    assert.equal(await page.locator('#toast').innerText(), '当前权限模式 Build');
+    await input.fill('/mode as');
     await input.press('Tab');
-    assert.equal(await input.inputValue(), '/mode 问答模式');
+    assert.equal(await input.inputValue(), '/mode Ask');
     await input.press('Enter');
-    assert.equal(await page.locator('#toast').innerText(), '当前权限模式 问答模式');
+    assert.equal(await page.locator('#toast').innerText(), '当前权限模式 Ask');
     await input.fill('/q');
     await input.press('Tab');
     assert.equal(await input.inputValue(), '/quit');
@@ -1931,6 +2000,8 @@ async function run() {
     await visit(lan, lanUrl);
     await lan.locator('#effort-toggle:enabled').waitFor();
     await checkFonts(lan);
+    assert.equal(await lan.locator('#mode-toggle:disabled').innerText(), 'Ask');
+    assert.equal(await lan.locator('#mode-panel button').count(), 0);
     await lan.click('#more-toggle');
     assert.deepEqual(await lan.locator('#more-panel button:visible').allTextContents(), ['添加图片']);
     await lan.click('#more-toggle');
@@ -2402,9 +2473,10 @@ async function run() {
     await checkCodeBlocks(page, false);
     await checkEditDialog(page);
     await checkSkillCreator(page);
+    await checkModes(browser, url);
     await checkExit(browser, page, lanUrl, errors);
     assert.deepEqual(errors, []);
-    console.log('Chrome checks passed for greetings, fonts, completions, context, the toolbox, chat, code highlighting and copy, iPhone photos, media downloads, playback, library and history.');
+    console.log('Chrome checks passed for greetings, fonts, completions, permissions, context, the toolbox, chat, code highlighting and copy, iPhone photos, media downloads, playback, library and history.');
   } finally {
     await browser?.close();
     server.kill();
