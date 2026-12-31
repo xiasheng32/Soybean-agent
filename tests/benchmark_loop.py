@@ -12,7 +12,8 @@ from agents.mcp import MCPServerStreamableHttp
 from mcp.types import CallToolResult, TextContent, Tool
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from test_web import WebTests, web
+from soybuddy.integrations.mcp_servers import MCPPool
+from tests.test_web import WebTests, web
 
 
 class LoopBenchmark(WebTests):
@@ -59,7 +60,7 @@ class LoopBenchmark(WebTests):
             ("联网对比", "联网查询试验结果并对比", 1, True),
             ("重复搜索", "核实试验结果", 2, False),
         ]
-        with patch.object(web.MCPPool, "get", AsyncMock(return_value=server)), \
+        with patch.object(MCPPool, "get", AsyncMock(return_value=server)), \
                 patch.object(self.transport, "handler", respond):
             for name, prompt, searches, show_table in cases:
                 times = []

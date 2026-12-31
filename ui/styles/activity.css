@@ -1,0 +1,138 @@
+.assistant > .markdown:not(:last-child) { margin-bottom: 12px }
+.activity,
+.wait.phase-status {
+  color: var(--muted);
+  font: 14px/1.6 var(--reading);
+}
+.activity:not(:last-child) { margin-bottom: 14px }
+.activity-toggle,
+.wait.phase-status {
+  padding: 4px 0;
+  min-height: 32px;
+}
+.activity-toggle,
+.activity-step > summary,
+.activity-pending,
+.activity-title:has(.step-action) {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 7px;
+}
+.activity-toggle {
+  max-width: 100%;
+  gap: 5px;
+  text-align: left;
+}
+.activity-toggle:hover, .activity-toggle[aria-expanded="true"] {
+  background: transparent;
+  color: var(--secondary);
+}
+.activity-title,
+.step-subject {
+  display: block;
+  min-width: 0;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.step-offset { font-size: 12px; white-space: nowrap }
+.step-action, .activity-warning { flex: none }
+.step-subject { color: var(--ink) }
+.activity a.step-subject {
+  color: var(--accent-ink);
+  text-underline-offset: 3px;
+  text-decoration-color: var(--accent-line);
+}
+.tool-log a { display: block; margin-top: 4px }
+.activity-warning:empty,
+.activity-pending:empty,
+.activity-step > summary::-webkit-details-marker { display: none }
+.activity-warning,
+.activity-step.failed .step-action { color: var(--error) }
+.activity-toggle .i,
+.activity-step > summary .i {
+  width: 14px;
+  height: 14px;
+  stroke-width: 2;
+  transform: rotate(-90deg);
+  transition: transform 180ms ease;
+}
+.activity-toggle[aria-expanded="true"] .i,
+.activity-step[open] > summary .i { transform: rotate(0) }
+
+/* Frozen rows need no layout or scroll measurements while the answer streams. */
+.activity-body[inert] { display: none }
+.activity-body { margin-top: 6px }
+.activity-list {
+  /* Keep whole collapsed rows visible even when scrolled to the last step. */
+  --step-height: calc(1lh + 17px);
+  max-height: min(54dvh, 520px);
+  max-height: round(down, min(54dvh, 520px), var(--step-height));
+  overflow: auto;
+  scroll-snap-type: y proximity;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+  border-radius: 12px;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.activity-list > * { overflow-wrap: anywhere; scroll-snap-align: start }
+.activity-list > * + * { border-top: 1px solid var(--line) }
+.activity-step > summary, .activity-pending,
+.activity-clarification, .progress-note {
+  padding: 8px 13px;
+}
+.progress-note { white-space: pre-wrap }
+.activity-clarification {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 0;
+}
+.activity-clarification dd {
+  margin: 0;
+  color: var(--ink);
+  white-space: pre-wrap;
+}
+.activity-step > summary {
+  cursor: pointer;
+  list-style: none;
+  transition: color .16s;
+  outline-offset: -3px;
+}
+.activity-step > summary:is(:hover, :focus-visible), .activity-step[open] > summary {
+  color: var(--ink);
+}
+.tool-log {
+  margin: 0 12px 10px;
+  padding: 10px 12px;
+  background: var(--rail);
+  border-radius: 10px;
+  font: 12px/1.65 var(--sans);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.tool-log .prompt-heading { display: block; margin: 9px 0 4px; color: var(--secondary) }
+.tool-log .media-prompt { color: var(--ink); user-select: text }
+.activity-pending { color: var(--accent-ink) }
+.activity-toggle .thinking-time { margin-left: 4px; font-size: inherit }
+.activity-toggle:has(.thinking-time)::before,
+.wait.phase-status::before {
+  content: '';
+  flex: none;
+  width: 4px;
+  height: 4px;
+  margin: 0 16px 0 3px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 9px 0 var(--accent);
+  animation: activity-dots 1.2s ease-in-out infinite;
+}
+@keyframes activity-dots {
+  0%, 100% { box-shadow: 9px 0 var(--accent-line) }
+  50% { background: var(--accent-line); box-shadow: 9px 0 var(--accent) }
+}
+@media (pointer: coarse) {
+  .activity-list { --step-height: max(43px, 1lh + 17px) }
+  .activity-toggle, .activity-step > summary { min-height: 42px }
+}

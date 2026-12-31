@@ -1,0 +1,242 @@
+/* 玻璃只用在固定表面。历史消息使用渐变和内描边，长对话不会累计模糊层。 */
+@property --shine-x {
+  syntax: '<length-percentage>';
+  inherits: false;
+  initial-value: 18%;
+}
+@property --shine-y {
+  syntax: '<length-percentage>';
+  inherits: false;
+  initial-value: 5%;
+}
+:root {
+  --spring: cubic-bezier(.2, .87, .25, 1.19);
+  --glass-line: #ffffffb3;
+  --glass-edge:
+    inset 1px 1px 1px #fffffff5, inset -1px -1px 1px #ffffffa6,
+    inset 0 -3px 6px #34614d12, inset 0 2px 6px #ffffff91, 0 0 0 .5px #19483429;
+  --glass-shadow: 0 14px 34px -14px #173d3240, 0 3px 8px -2px #173d3214;
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='136' height='136'%3E%3Cfilter id='t' color-interpolation-filters='sRGB'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.84' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Cpath d='M0 0h136v136H0z' fill='white' filter='url(%23t)' opacity='.085'/%3E%3C/svg%3E");
+  --glass-wash: var(--grain), linear-gradient(144deg, #fff7, #ffffff10 39%, #d5eee321 74%, #fff5);
+  --frost: blur(18px) saturate(160%);
+  --film: #f9fcf8;
+  --pane: #f6fbf3;
+  --rail-film: var(--rail);
+  --bubble-film: var(--bubble);
+}
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root {
+    --film: #fafffd63;
+    --pane: #f6fcf4b8;
+    --menu-film: #fafffadc;
+    --rail-film: #edfaf067;
+    --bubble-film: #b4e1c083;
+  }
+}
+body.talking {
+  isolation: isolate;
+  background:
+    radial-gradient(ellipse 55% 60% at 0 4%, #d2e9df9e, transparent),
+    radial-gradient(ellipse 48% 54% at 99% 0, #e7efdeb3, transparent),
+    linear-gradient(134deg, #f6fbf8, #fdfdfa 60%, #f0f7ed);
+  background-attachment: fixed;
+}
+/* 聊天区只在边缘透出原有水彩，保持正文底色安静。 */
+body.talking::before {
+  content: '';
+  position: fixed;
+  z-index: -1;
+  inset: 0;
+  pointer-events: none;
+  background: url('/assets/field-050.webp') center bottom / cover no-repeat;
+  mask-image: linear-gradient(to right, #0006, #00000007 33%, #00000007 79%, #0002);
+}
+#sidebar, .talking .top, .composer, .picker-panel, #completions, #menu,
+#jump-latest, .clarify-card, #todo, dialog:not(#image-viewer), .verification {
+  -webkit-backdrop-filter: var(--frost);
+  backdrop-filter: var(--frost);
+}
+#sidebar {
+  border: 1px solid var(--glass-line);
+  border-radius: 26px;
+  background: var(--glass-wash), var(--rail-film);
+  box-shadow: var(--glass-edge), 0 7px 28px -7px #19432e21;
+}
+#sidebar-toggle, #new-mobile { color: var(--secondary) }
+#new-mobile { border-radius: 50% }
+body.talking .top {
+  margin-inline: 12px 0;
+  border-bottom: none;
+  background: linear-gradient(#fcfffb80, #fcfffb40);
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+  mask-image: linear-gradient(black 82%, transparent);
+}
+#chat-title { font: 550 14px/1.5 var(--reading) }
+@media (max-width: 760px) {
+  #sidebar { --rail-film: var(--menu-film, var(--rail)) }
+  body.talking .top { margin-left: 0 }
+  .top { height: 64px; padding-left: 60px }
+}
+@media (min-width: 761px) {
+  .folded .top { padding-left: 57px; height: 64px }
+}
+#sidebar :is(#new, #library-open, #tools-toggle, #providers-toggle), .thread { border-radius: 18px }
+#sidebar :is(#new, #library-open, #tools-toggle, #providers-toggle):hover, .thread:hover {
+  background: #ffffff70;
+}
+body:not(.talking) #new, .thread.current, .tool-group[aria-expanded="true"] {
+  color: var(--accent-deep);
+  background: var(--glass-wash), var(--bubble-film);
+  box-shadow: var(--glass-edge), 0 2px 5px #193d3010;
+}
+.composer {
+  background:
+    radial-gradient(ellipse 170px 75px at var(--shine-x, 18%) var(--shine-y, 5%), #ffffff94, transparent),
+    radial-gradient(ellipse 50% 5px at var(--shine-x, 18%) 0, white, transparent),
+    var(--glass-wash), var(--film);
+  border-color: var(--glass-line);
+  border-radius: 28px;
+  box-shadow: var(--glass-edge), var(--glass-shadow);
+  transition: --shine-x .18s ease-out, --shine-y .18s ease-out, border-color .18s, box-shadow .24s;
+}
+@media (prefers-reduced-transparency: no-preference) and (prefers-contrast: no-preference) {
+  .composer.refracting { backdrop-filter: blur(8px) saturate(155%) url("#glass-lens") }
+}
+.composer:focus-within {
+  border-color: #ffffffed;
+  box-shadow: var(--glass-edge), 0 0 0 1.5px #478b6b80, 0 0 0 5px #3892680c, 0 14px 32px -12px #24523a4d;
+}
+.composer.drag-images { border-color: var(--accent); background: var(--accent-tint) }
+.talking .input-area {
+  background: linear-gradient(transparent, #f8fcf54d 60%, #f7fbf680 calc(100% - 35px));
+}
+.talking .composer { border-radius: 25px; --film: var(--pane) }
+.talking #todo:not([hidden]) ~ .composer::after {
+  inset: auto 0 calc(-40px - env(safe-area-inset-bottom));
+  height: calc(39px + env(safe-area-inset-bottom));
+}
+#jump-latest, .picker-panel, #menu, .clarify-card, #completions {
+  background: var(--glass-wash), var(--film);
+  border-color: var(--glass-line);
+  box-shadow: var(--glass-edge), var(--glass-shadow);
+}
+#more-toggle, .user-actions .icon:is(:hover, :focus-visible) {
+  background: var(--glass-wash), var(--film);
+  box-shadow: var(--glass-edge), 0 3px 9px #173c301a;
+}
+#more-toggle:is(:hover,[aria-expanded=true]) { background: var(--glass-wash), var(--bubble-film) }
+.picker-panel, #menu, #completions {
+  --film: var(--menu-film, var(--paper));
+  border-radius: 18px;
+}
+.picker-panel {
+  transform: translateY(6px) scale(.96, .92);
+  transition: transform .24s var(--spring), opacity .16s, visibility 0s .24s;
+}
+.picker > button[aria-expanded=true] + .picker-panel { transform: none; transition-delay: 0s }
+#model-options button[aria-pressed=true], #mode-panel button[aria-pressed=true] {
+  background: linear-gradient(110deg, #d6edced9, #eef9eae8);
+  box-shadow: inset 0 0 0 1px #7aad811f;
+}
+#effort-stops::after { box-shadow: inset 0 2px 2px white, 0 0 0 1px #54875f45, 0 2px 5px #28553135 }
+#todo { box-shadow: var(--glass-edge), var(--glass-shadow); border-color: var(--glass-line) }
+.user-bubble {
+  background: var(--grain), linear-gradient(155deg, #fffe, #fafffb47 32%, #95d49738), var(--bubble-film);
+  box-shadow: var(--glass-edge), 0 4px 13px -6px #28553526;
+}
+.plan-card {
+  border-color: #fafffa;
+  background: linear-gradient(130deg, #e3f4e1b5, #fffe 50%, #eff9ea9e);
+  box-shadow: var(--glass-edge), var(--glass-shadow);
+}
+dialog:not(#image-viewer), .verification {
+  --frost: blur(28px) saturate(160%);
+  border-radius: 28px;
+  border-color: var(--glass-line);
+  background: var(--glass-wash), var(--pane);
+  box-shadow: var(--glass-edge), 0 28px 80px -12px #1839204d;
+}
+dialog:not(#image-viewer)::backdrop, #shade {
+  background: #19342924;
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+}
+#tools-detail { background: #ffffff59; border-left-color: #92ad951f }
+.provider-card, #tools-detail li:not(.restricted), .library-search, .key-editor input, #search-service {
+  background: linear-gradient(125deg, #ffffffde, #ffffff82);
+  border-color: #fff9;
+  box-shadow: 0 0 0 1px #6c936d29, 0 2px 6px #48664408;
+}
+.provider-card { border-radius: 18px }
+.plugin-filters, #library-filters {
+  position: relative;
+  isolation: isolate;
+  border-radius: 15px;
+  background: #7598771a;
+  box-shadow: inset 0 1px 3px #345f3d14, 0 1px 1px #fffa;
+}
+.sliding::before {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  z-index: -1;
+  inset: 4px auto 4px 0;
+  width: var(--tab-width);
+  transform: translateX(var(--tab-offset));
+  border-radius: 12px;
+  background: linear-gradient(148deg, white, #fafff9ac);
+  box-shadow: var(--glass-edge), 0 3px 7px #224b3021;
+  transition: transform .29s var(--spring), width .22s var(--spring);
+}
+:is(.plugin-filters, #library-filters).sliding button[aria-pressed=true] {
+  color: var(--accent-ink);
+  background: transparent;
+  box-shadow: none;
+}
+#send, #generation-actions #stop, .plan-card .plan-confirm, #confirm, .verification button,
+#library-use, #library-attach, .edit-actions button[type=submit] {
+  background-image: linear-gradient(155deg, #fff5, #ffffff0d 40%, #073f291c 75%, #95ffc346);
+  box-shadow: inset 0 1px 2px #ffffff75, inset 0 -2px 2px #05371925, 0 2px 5px #113e221c;
+}
+#toast { background: #173e2eed; box-shadow: inset 0 1px 1px #fff4, 0 5px 18px #16392626 }
+@media (prefers-reduced-motion: no-preference) {
+  :is(#send, #generation-actions button, .plan-card button, .icon, #jump-latest, .plugin-filters button, #library-filters button, .verification button) {
+    transition: scale .24s var(--spring), box-shadow .2s, background-color .16s, color .16s;
+  }
+  :is(#send, #generation-actions button, .plan-card button, .icon, #jump-latest, .plugin-filters button, #library-filters button, .verification button):active:enabled {
+    scale: .94 .91;
+  }
+  dialog[open]:not(#image-viewer), #menu:not([hidden]), #completions:not([hidden]) { animation: glass-in .25s var(--spring) }
+  dialog[open]:not(#image-viewer)::backdrop { animation: veil-in .2s ease-out }
+  @keyframes glass-in { from { opacity: 0; transform: translateY(7px) scale(.98) } }
+  @keyframes veil-in { from { opacity: 0 } }
+}
+body:not(.talking) .composer, body:not(.talking) .composer * {
+  animation: none;
+  transition: none;
+}
+@media (max-width: 760px), (pointer: coarse) {
+  :root { --frost: blur(14px) saturate(125%) }
+  dialog:not(#image-viewer) { --frost: blur(18px) saturate(125%) }
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  :root {
+    --film: white;
+    --pane: var(--paper);
+    --rail-film: var(--rail);
+    --menu-film: var(--paper);
+    --bubble-film: var(--bubble);
+    --glass-wash: none;
+    --grain: none;
+  }
+  body.talking::before { display: none }
+  body.talking .top { background: var(--paper); mask-image: none }
+  .user-bubble { background: var(--bubble) }
+  #sidebar, body.talking .top, .composer, .composer.refracting, .picker-panel, #completions, #menu,
+  #jump-latest, .clarify-card, #todo, dialog:not(#image-viewer), .verification, dialog::backdrop, #shade {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  #todo, #menu, .picker-panel, #completions { background: var(--paper) }
+}

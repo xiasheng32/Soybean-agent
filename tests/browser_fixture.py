@@ -1,6 +1,5 @@
 """Local chat server for browser regression tests. All questions and replies are fixtures."""
 import asyncio
-import importlib
 import os
 from pathlib import Path
 import shutil
@@ -14,10 +13,12 @@ import uvicorn
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-web = importlib.import_module("bot02-web")
-from media_options import prompt_selection, MODEL_NAMES, IMAGE
-image = Path(os.environ.get("SOY_TEST_PNG", web.ROOT / "tests/fixtures/pattern-0.png"))
-video = Path(os.environ.get("SOY_TEST_MP4", web.ROOT / "tests/fixtures/clip.mp4"))
+from soybuddy import paths
+from soybuddy.web import server as web
+from soybuddy.media.media_options import prompt_selection, MODEL_NAMES, IMAGE
+fixtures = Path(os.environ.get("SOY_TEST_FIXTURES", web.ROOT / "tests/fixtures"))
+image = Path(os.environ.get("SOY_TEST_PNG", fixtures / "pattern-0.png"))
+video = Path(os.environ.get("SOY_TEST_MP4", fixtures / "clip.mp4"))
 
 
 async def generate(job):
@@ -25,6 +26,23 @@ async def generate(job):
         job.emit(dict(type="text", text="已收到照片。"))
         return
     prompt = job.user["blocks"][0]["text"]
+    if prompt == "整理春播试验记录，生成一份复查清单" and job.mode == "plan":
+        await job.submit_plan(["读取春播记录，核对地块编号、播种数和出苗数。",
+                               "按地块计算出苗率，标记低于 80% 的地块。",
+                               "导出复查清单，逐项核对字段和记录数。"])
+        return
+    if prompt == "先列出两个复查步骤" and job.mode == "plan":
+        job.write("1. 检查试验记录中的空白项。\\n2. 按地块整理复查清单。")
+        return
+    if job.execution:
+        assert job.mode == "full"
+        job.step_progress()
+        for i, summary in enumerate(["已核对 12 个地块的记录，未发现缺失项。", "有 2 个地块的出苗率低于 85%。",
+                                     "复查清单已导出，字段与条目数核对一致。"], 1):
+            await asyncio.sleep(.65)
+            await job.complete_step(i, summary)
+        job.write("建议优先复查北区 03 号和南区 07 号地块。")
+        return
     if prompt == "核对本轮权限":
         job.write(f"服务端本轮权限为 {web.MODES[job.mode]}。")
         return
@@ -64,22 +82,8 @@ async def generate(job):
     if prompt == "长操作列表":
         for i in range(24):
             job.emit(dict(type="tool", name="read", subject=f"资料{i}.md", label="已读取"))
-        job.emit(dict(type="tool", name="show_images", subject="第1张图源拒绝访问（403）", failed=True, label="操作失败"))
-        job.write("已核对图源。")
-        return
-    if prompt in ("网络配图", "混合图片"):
-        files = [web.ROOT / "tests/fixtures" / f"pattern-{n}.png" for n in (1, 2, 3, 0)]
-        ids = job.db.save_gallery(job.chat["id"], [
-            dict(name=f.name, mime="image/" + f.suffix[1:], data=f.read_bytes()) for f in files])
-        items = [dict(id=i, caption=c, link="https://example.org/" + f.name) for i, c, f in
-                 zip(ids, ["田野全景", "田间小路", "大豆幼苗", "挥手的小豆芽"], files)]
-        if prompt == "混合图片":
-            job.emit(dict(type="gallery", items=[items[1], dict(id=ids[0], caption="本机图", link="")]))
-        else:
-            job.emit(dict(type="gallery", items=items))
-            # 旧版历史可能分批返回重复的来源和第五张网络图片。
-            job.emit(dict(type="gallery", items=[items[0], dict(items[1], link="https://example.org/extra")]))
-        job.write("配图展示完毕。")
+        job.emit(dict(type="tool", name="show_images", subject="附图序号超出范围", failed=True, label="操作失败"))
+        job.write("已核对附图。")
         return
     if prompt == "图文与公式":
         job.write("广义遗传力的定义为：\n" + r"\[" + "\n" + r"H^2 = \frac{V_G}{V_P}")
@@ -88,9 +92,8 @@ async def generate(job):
         job.write(r"- \(V_G\) 为遗传方差，$V_E$ 为环境方差。")
         files = [dict(name="配图", mime="image/png", data=image.read_bytes()) for _ in range(2)]
         ids = job.db.save_gallery(job.chat["id"], files)
-        job.emit(dict(type="gallery", items=[dict(id=i, caption=c, link="https://example.org/" + i)
-                                             for i, c in zip(ids, ["第一张配图", "第二张配图"])],
-                      unavailable=[dict(caption="第三张配图", link="https://example.org/file", reason="图源拒绝访问（403）")]))
+        job.emit(dict(type="gallery", items=[dict(id=i, caption=c)
+                                             for i, c in zip(ids, ["第一张附图", "第二张附图"])]))
         job.emit(dict(type="tool", name="show_images", failed=False, label="已展示"))
         job.write("换算示例\n$$\n" + r"\frac{3}{4}=0.75" + "\n$$\n\n")
         job.write(r"价格 $8 和 $40，行内代码 `\(V_G\)`。" + "\n\n" + r"[$技能](https://example.org)" +
@@ -222,7 +225,6 @@ async def generate(job):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as directory, patch.object(web.Reply, "generate", generate), \
             patch.object(web.bot, "predict_message", return_value=""), \
-            patch.object(web.MediaDirector, "suggest", return_value=""), \
             patch.dict(os.environ, TAVILY_API_KEY="", ANYSEARCH_API_KEY="", ANT_LING_API_KEY="test"), \
             patch.object(web, "configuration_status", side_effect=lambda service: {
                 "tavily": "configured" if os.getenv("TAVILY_API_KEY") else "unconfigured",
@@ -232,8 +234,8 @@ if __name__ == "__main__":
             patch.object(web.bot.client, "api_key", "test"), \
             patch.object(web.skill_catalog, "ROOT", Path(directory) / "shared-skills"), \
             patch.object(web.bot, "SETTINGS_FILE", Path(directory) / "settings.json"), \
-            patch.object(web, "DEFAULT_WORKSPACE", Path(directory) / "workspace"):
-        root = web.DEFAULT_WORKSPACE
+            patch.object(paths, "WORKSPACE", Path(directory) / "workspace"):
+        root = paths.WORKSPACE
         (root / "田间 数据").mkdir(parents=True)
         (root / "田间 数据" / "示范记录.txt").write_text("播种日期", encoding="utf-8")
         (root / "binary_search.py").touch()

@@ -1,0 +1,19 @@
+.welcome h1 {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  font: 400 30px/1.4 var(--reading);
+  color: var(--ink);
+  letter-spacing: 0;
+  margin-bottom: 24px;
+}
+#greeting {
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.welcome .brand-logo {
+  width: 72px;
+  height: 72px;
+}
+body:not(.talking) #pet-dock { display: none }

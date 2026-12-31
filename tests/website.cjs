@@ -6,7 +6,7 @@ const {createInterface} = require('node:readline');
 const {join} = require('node:path');
 const {chromium} = require('playwright-core');
 
-const local = readFileSync(join(__dirname, '..', 'web.html'), 'utf8');
+const local = readFileSync(join(__dirname, '..', 'ui', 'web.html'), 'utf8');
 assert.ok(local.includes('<title>SoyBuddy</title>'));
 const version = 'v' + local.match(/name="application-version" content="(\d+\.\d+\.\d+)"/)[1];
 const license = readFileSync(join(__dirname, '..', 'LICENSE'), 'utf8');

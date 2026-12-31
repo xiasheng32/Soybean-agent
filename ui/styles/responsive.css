@@ -1,0 +1,73 @@
+@media (hover: none), (max-width: 760px) {
+  .thread .more {
+    opacity: 1;
+  }
+}
+@media (max-width: 760px) {
+  :root {
+    --sidebar: min(272px, 100vw - 32px);
+    --top-height: 48px;
+  }
+  #sidebar {
+    display: none;
+  }
+  .drawer #sidebar {
+    display: flex;
+  }
+  main {
+    margin-left: 0;
+  }
+  .top {
+    padding: 8px 12px 8px 53px;
+  }
+  #new-mobile {
+    display: inline-flex;
+  }
+  #conversation {
+    padding: 12px 0 5px;
+    gap: 21px;
+  }
+  textarea { font-size: 16px; line-height: 24px }
+  .welcome h1 {
+    font-size: clamp(20px, 6.3vw, 28px);
+    gap: 10px;
+  }
+  .welcome .brand-logo { width: 56px; height: 56px }
+  .composer {
+    padding: 11px;
+  }
+
+  .user {
+    font-size: 14px;
+  }
+}
+@media (max-width: 450px) {
+  .composer-bottom {
+    gap: 5px;
+  }
+  .picker > button {
+    padding: 0 3px;
+  }
+  .effort {
+    margin-left: 0;
+  }
+  .draft-image .image-thumb {
+    width: 56px;
+    height: 56px;
+  }
+}
+@media (max-width: 390px) {
+  .composer-bottom {
+    gap: 3px;
+  }
+  #model {
+    font-size: 11px;
+  }
+  #model { white-space: normal; line-height: 1.18; text-wrap: balance }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}

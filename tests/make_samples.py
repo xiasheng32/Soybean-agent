@@ -10,7 +10,7 @@ import pillow_heif
 def build(folder):
     folder.mkdir(parents=True, exist_ok=True)
     pillow_heif.register_heif_opener()
-    for i, size in enumerate([(256, 256), (720, 288), (216, 384), (384, 256)]):
+    for i, size in enumerate([(256, 256), (720, 288)]):
         w, h = size
         sample = Image.new("RGB", size, "#ecf7e6")
         draw = ImageDraw.Draw(sample)
@@ -26,4 +26,4 @@ def build(folder):
 
 
 if __name__ == "__main__":
-    build(Path(__file__).parent / "fixtures")
+    build(Path(os.environ.get("SOY_TEST_FIXTURES", Path(__file__).parent / "fixtures")))

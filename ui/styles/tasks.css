@@ -1,0 +1,331 @@
+body.talking .top { border-bottom: 1px solid var(--line) }
+body.talking .workspace {
+  width: min(100% - 32px, 962px);
+  padding: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  margin: 0 auto;
+}
+.talking .welcome {
+  display: none;
+}
+.talking .input-area {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  background: linear-gradient(transparent, var(--paper) 58px);
+  /* The skateboard wheels touch the rim at row 46 of the 48-unit sprite. */
+  padding: 54px 0 calc(39px + env(safe-area-inset-bottom));
+}
+.talking .input-area:has(#jump-latest:not([hidden])) {
+  background: var(--paper);
+}
+.talking .input-area:has(#jump-latest:not([hidden]))::before {
+  content: "";
+  position: absolute;
+  inset: -20px 0 100%;
+  background: linear-gradient(transparent, var(--paper));
+  pointer-events: none;
+}
+#jump-latest {
+  position: absolute;
+  top: 27px;
+  left: 50%;
+  translate: -50% -50%;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: white;
+  border: 1px solid #29261c21;
+  box-shadow: 0 2px 5px #29261c0d, 0 5px 16px #29261c16;
+  color: var(--ink);
+}
+#jump-latest .i { width: 21px; height: 21px }
+#jump-latest:hover { background: var(--paper); border-color: #29261c40 }
+#jump-latest:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+#jump-latest:active { background: var(--rail) }
+body:not(.talking) #jump-latest,
+.input-area:has(#completions:not([hidden]), .picker > [aria-expanded="true"]) #jump-latest { display: none }
+@media (pointer: coarse) {
+  #jump-latest { width: 44px; height: 44px }
+}
+/* 主输入框兼顾任务清单、追问和排队。长列表在浮窗内滚动。 */
+/* 清单下方需要透出对话。只在输入框和底栏背后保留不透明的底色。 */
+.talking .input-area:has(> #todo:not([hidden])) {
+  background: linear-gradient(transparent, var(--paper) 85%) top / 100% 54px no-repeat;
+}
+.talking .input-area:has(> #todo:not([hidden]))::before { content: none }
+.talking #todo:not([hidden]) ~ .composer::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: -11px -1px calc(-40px - env(safe-area-inset-bottom));
+  background: var(--paper);
+  pointer-events: none;
+}
+#todo {
+  font: 14px/1.55 var(--reading);
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--paper) 60%, transparent);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  border-radius: 16px;
+  min-width: 0;
+  margin-bottom: 10px;
+  box-shadow: 0 2px 5px color-mix(in srgb, var(--ink) 2%, transparent),
+              0 6px 24px color-mix(in srgb, var(--ink) 5%, transparent);
+  animation: todo-in 180ms ease-out;
+}
+@keyframes todo-in {
+  from { opacity: 0; transform: translateY(5px) }
+}
+#todo-toggle {
+  display: flex;
+  width: 100%;
+  padding: 12px 16px;
+  border-radius: inherit;
+  justify-content: flex-start;
+  white-space: nowrap;
+  font-weight: 580;
+  gap: 9px;
+}
+#todo-toggle:hover { background: transparent; color: var(--accent-ink) }
+#todo-toggle [data-icon="checklist"] { color: var(--accent) }
+#todo-toggle [data-icon="chevron"] {
+  color: var(--muted);
+  transition: transform 160ms ease;
+}
+#todo-toggle[aria-expanded="true"] [data-icon="chevron"] { transform: rotate(180deg) }
+#todo-count {
+  font: 12px/1.6 var(--sans);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  white-space: nowrap;
+}
+#todo-track {
+  width: min(92px, 22%);
+  margin: 0 6px 0 auto;
+  height: 4px;
+  background: var(--bubble);
+  border-radius: 4px;
+}
+#todo-track span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  border-radius: inherit;
+  transition: width 220ms ease;
+}
+#todo-list {
+  position: relative;
+  margin: 0;
+  list-style: none;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--pressed) transparent;
+  padding: 0 16px 11px;
+  max-height: min(22dvh, 191px);
+}
+#todo-list li {
+  display: flex;
+  gap: 11px;
+  padding: 5px 1px;
+  color: var(--secondary);
+  overflow-wrap: anywhere;
+}
+.todo-marker {
+  flex: none;
+  display: grid;
+  place-items: center;
+  margin-top: 3px;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  border: 1.4px solid var(--muted);
+}
+#todo-list .completed { color: var(--muted) }
+.completed .todo-marker { background: var(--accent); border-color: var(--accent); color: var(--paper) }
+.todo-marker .i { width: 11px; height: 11px; stroke-width: 3 }
+#todo-list .in_progress { color: var(--ink); font-weight: 550 }
+.in_progress .todo-marker {
+  border: 2px solid var(--accent);
+  border-right-color: var(--accent-line);
+  border-bottom-color: var(--accent-tint);
+  animation: task-spin 1.2s linear infinite;
+}
+@keyframes task-spin { to { transform: rotate(360deg) } }
+.input-area:has(#pause.resume) .todo-marker { animation-play-state: paused }
+@media (max-width: 600px), (min-width: 761px) and (max-width: 980px) {
+  #todo-toggle { padding-inline: 13px; gap: 7px }
+  #todo-list { padding-inline: 13px; max-height: min(20dvh, 156px) }
+}
+@media (max-height: 500px) {
+  #todo-list { max-height: 16dvh }
+  #todo-toggle { padding-block: 8px }
+}
+/* 追问面板随输入框停靠在底部。自然高度展开，长问题在卡片内滚动。 */
+#clarify,
+#clarify-options {
+  display: grid;
+  grid-template-rows: 1fr;
+  min-width: 0;
+  opacity: 1;
+  transition:
+    grid-template-rows 280ms cubic-bezier(.2,.8,.25,1),
+    transform 280ms cubic-bezier(.2,.8,.25,1),
+    margin-bottom 280ms cubic-bezier(.2,.8,.25,1),
+    opacity 170ms ease;
+}
+#clarify {
+  margin-bottom: 12px;
+  transform-origin: bottom;
+}
+#clarify[inert],
+#clarify-options[inert] {
+  grid-template-rows: 0fr;
+  margin-bottom: 0;
+  opacity: 0;
+  transition-duration: 190ms, 190ms, 190ms, 120ms;
+}
+#clarify[inert] {
+  transform: translateY(14px) scale(.99);
+}
+.clarify-card {
+  min-height: 0;
+  max-height: min(46dvh, 390px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  overflow-wrap: anywhere;
+  border-radius: 18px;
+  background: white;
+  box-shadow: 0 0 0 1px var(--line), 0 5px 22px #2723140d;
+}
+.clarify-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 13px 12px 13px 18px;
+  min-height: 58px;
+}
+.clarify-heading > span {
+  color: var(--accent-ink);
+}
+#clarify-question {
+  white-space: pre-line;
+  font-size: 15px;
+  line-height: 1.6;
+  font-weight: 600;
+  margin-right: auto;
+}
+#clarify-toggle .i {
+  transition: transform 220ms ease;
+}
+#clarify-toggle[aria-expanded="false"] .i {
+  transform: rotate(180deg);
+}
+.clarify-list {
+  min-height: 0;
+  overflow: hidden;
+}
+.clarify-list:not(:empty)::after {
+  content: '';
+  display: block;
+  height: 14px;
+}
+.clarify-list button {
+  width: calc(100% - 28px);
+  margin: 0 14px;
+  text-align: left;
+  justify-content: start;
+  gap: 10px;
+  padding: 10px 12px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  font-size: 14px;
+}
+.clarify-list button + button {
+  margin-top: 7px;
+}
+.clarify-list button::before {
+  content: '';
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1px solid #bdbab2;
+  background: white;
+}
+.clarify-list button:hover {
+  border-color: var(--accent);
+}
+.clarify-list button[aria-pressed="true"] {
+  background: var(--accent-tint);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+.clarify-list button[aria-pressed="true"]::before {
+  background: var(--accent);
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 3px white;
+}
+#clarify:not([inert]) + .composer .reply-controls {
+  gap: 6px;
+}
+#clarify:not([inert]) + .composer textarea {
+  max-height: min(192px, 18dvh);
+}
+#clarify:not([inert]) + .composer #stop {
+  background: var(--rail);
+  color: var(--accent-ink);
+}
+#pet-dock {
+  position: absolute;
+  top: 0;
+  left: 20px;
+  right: 20px;
+  pointer-events: none;
+}
+#pet-dock .brand-logo {
+  margin-left: auto;
+  pointer-events: auto;
+  width: 56px;
+  height: 56px;
+}
+#pet-dock [data-skating] {
+  will-change: transform;
+}
+.talking .composer {
+  display: grid;
+  grid-template-columns: auto minmax(0,1fr) auto;
+  align-items: end;
+  column-gap: 6px;
+  padding: 5px 6px;
+}
+.talking .composer-bottom { display: contents }
+.talking :is(#attachments, #question-queue) { grid-column: 1 / -1; padding: 6px 8px; margin: 0 0 6px }
+.talking #more-picker { grid-column: 1; grid-row: 3 }
+.talking .composer textarea {
+  grid-column: 2;
+  grid-row: 3;
+  min-height: 34px;
+  padding: 5px 0;
+}
+.talking .reply-controls { grid-column: 3; grid-row: 3 }
+@media (any-pointer: coarse), (max-width: 760px) {
+  .talking .long-prediction textarea {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    padding-inline: 8px;
+  }
+}
+.talking :is(#context-controls, #effort-picker) {
+  position: absolute;
+  top: calc(100% + 2px);
+}
+.talking #context-controls { left: 7px }
+.talking #effort-picker { right: 7px; max-width: calc(100% - 86px) }
+.talking :is(#mode-panel, #effort-panel) { bottom: calc(100% + 4px) }

@@ -1,0 +1,411 @@
+.composer-bottom {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  justify-content: flex-end;
+  margin-top: 6px;
+}
+#model {
+  display: block;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--muted);
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.picker {
+  position: relative;
+  min-width: 0;
+  display: flex;
+}
+.effort {
+  flex: 0 1 auto;
+}
+.picker > button {
+  min-width: 0;
+  height: 32px;
+  padding: 0 8px;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.picker > button:hover,
+.picker > button[aria-expanded="true"] {
+  background: var(--rail);
+}
+.picker > button:enabled::after {
+  content: '';
+  flex: none;
+  width: 5px;
+  height: 5px;
+  margin: 0 1px 3px 3px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+  transition: transform 170ms ease;
+}
+.picker > button[aria-expanded="true"]::after {
+  transform: translateY(3px) rotate(225deg);
+}
+.picker-panel {
+  position: absolute;
+  z-index: 1;
+  right: 0;
+  bottom: calc(100% + 6px);
+  padding: 11px 15px 7px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: 0 6px 22px #29231814, 0 2px 5px #29231808;
+  transform-origin: bottom right;
+  transform: translateY(5px) scale(.97);
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 140ms, transform 170ms ease-out, visibility 0s 170ms;
+}
+.picker > button[aria-expanded="true"] + .picker-panel {
+  visibility: visible;
+  opacity: 1;
+  transform: none;
+  transition-delay: 0s;
+}
+#effort-preview {
+  display: block;
+  color: var(--accent-ink);
+  font: 550 13px/1.3 var(--sans);
+  text-align: center;
+}
+.effort-range {
+  display: block;
+  position: relative;
+  margin: 0 9px;
+  height: 34px;
+}
+#effort {
+  appearance: none;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+  touch-action: pan-y;
+}
+#effort::-webkit-slider-thumb {
+  appearance: none;
+  width: 18px;
+  height: 18px;
+}
+#effort::-moz-range-thumb {
+  width: 18px;
+  height: 18px;
+  border: 0;
+}
+.effort-track {
+  pointer-events: none;
+  position: absolute;
+  inset: 10px 0;
+  background: var(--highlight);
+  border-radius: 99px;
+  box-shadow: inset 0 0 0 1px #3f281109;
+}
+#effort:focus-visible + .effort-track {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+}
+#effort-stops {
+  position: absolute;
+  inset: 0 9px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+#effort-stops::before,
+#effort-stops::after {
+  content: '';
+  position: absolute;
+  transition: left 180ms cubic-bezier(.2,.8,.25,1), width 180ms cubic-bezier(.2,.8,.25,1),
+    transform 140ms, box-shadow 140ms;
+}
+#effort-stops::before {
+  left: -9px;
+  height: 100%;
+  width: calc(9px + var(--position));
+  border-radius: 99px 0 0 99px;
+  background: var(--accent);
+}
+#effort-stops i {
+  position: relative;
+  width: 4px;
+  height: 4px;
+  margin: 0 -2px;
+  border-radius: 50%;
+  background: var(--accent-line);
+  transition: background 140ms;
+}
+#effort-stops i.filled {
+  background: #ffffff91;
+}
+#effort-stops::after {
+  left: var(--position);
+  width: 18px;
+  height: 18px;
+  margin-left: -9px;
+  border-radius: 50%;
+  background: white;
+  box-shadow: 0 0 0 1px #49280f1c, 0 1px 4px #3d29182b;
+}
+#effort:active + .effort-track #effort-stops::after {
+  transform: scale(1.1);
+  box-shadow: 0 0 0 3px var(--accent-ring), 0 2px 5px #3d29182b;
+}
+.effort.dragging #effort-stops::before,
+.effort.dragging #effort-stops::after {
+  transition-property: transform, box-shadow;
+}
+#effort-value {
+  font-weight: 550;
+  color: var(--accent-ink);
+  white-space: nowrap;
+}
+.reply-controls {
+  flex: none;
+  height: 34px;
+  display: flex;
+  justify-content: flex-end;
+}
+#question-queue {
+  padding-bottom: 7px;
+  margin: -5px 0 9px;
+  max-height: min(126px, 19dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-bottom: 1px solid var(--line);
+}
+.queued-question {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--secondary);
+  font-size: 13px;
+  min-height: 34px;
+}
+.queued-number {
+  min-width: 21px;
+  padding: 1px 5px;
+  text-align: center;
+  border-radius: 6px;
+  background: var(--rail);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.queued-text {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.queued-question button {
+  font: 500 13px var(--sans);
+  color: var(--accent-ink);
+  padding: 5px 7px;
+  border-radius: 10px;
+}
+.queued-question button:hover { background: var(--rail) }
+.queued-question .queue-dequeue { color: var(--muted); padding: 6px }
+.queue-dequeue .i { width: 15px; height: 15px }
+#more-picker { margin-right: auto; flex: none }
+#more-toggle { width: 34px; height: 34px; border-radius: 50%; color: var(--ink); padding: 0 }
+#more-toggle::after { display: none }
+#more-toggle .i { width: 22px; height: 22px; transition: transform .15s }
+#more-toggle[aria-expanded="true"] .i { transform: rotate(45deg) }
+#more-panel {
+  left: 0;
+  right: auto;
+  width: 198px;
+  max-height: 46dvh;
+  overflow: auto;
+  padding: 6px;
+  transform-origin: bottom left;
+}
+#more-panel button {
+  display: flex;
+  width: 100%;
+  min-height: 38px;
+  padding: 7px 10px;
+  font: 14px var(--reading);
+  gap: 12px;
+  justify-content: start;
+}
+#more-panel button:hover { background: var(--rail) }
+#effort-value { flex: none; color: var(--accent-ink) }
+#effort-toggle { gap: 6px; border-radius: 12px }
+#effort-toggle #model { white-space: nowrap; text-overflow: ellipsis }
+#model-short { display: none }
+#effort-panel {
+  width: min(214px, calc(100vw - 84px));
+  padding: 4px;
+  max-height: min(184px, 55dvh);
+  overflow-y: auto;
+}
+#model-options button {
+  width: 100%;
+  padding: 6px 8px;
+  gap: 4px;
+  justify-content: space-between;
+  white-space: nowrap;
+  font: 500 12px/1.5 var(--reading);
+  letter-spacing: .05px;
+  text-align: left;
+}
+#model-options .i { width: 14px; height: 14px; visibility: hidden; color: var(--accent-ink) }
+#model-options button[aria-pressed="true"] { background: var(--rail) }
+#model-options button[aria-pressed="true"] .i { visibility: visible }
+.effort-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 3px 8px 0;
+  border-top: 1px solid var(--line);
+  padding-top: 6px;
+  font: 500 12px/1.5 var(--reading);
+  color: var(--secondary);
+}
+#context-controls {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 9px;
+}
+#mode-toggle {
+  gap: 5px;
+  border-radius: 12px;
+  color: var(--accent-ink);
+  font-weight: 550;
+  white-space: nowrap;
+}
+#mode-toggle .i, #mode-panel .i { width: 16px; height: 16px }
+#mode-toggle:disabled { opacity: 1; background: none; padding: 0; cursor: default }
+#mode-panel {
+  left: 0;
+  right: auto;
+  width: 130px;
+  padding: 4px;
+  transform-origin: bottom left;
+  max-height: min(140px, 55dvh);
+  overflow-y: auto;
+}
+#mode-panel button {
+  width: 100%;
+  justify-content: start;
+  gap: 8px;
+  padding: 7px 9px;
+  font-size: 12px;
+  font-weight: 500;
+}
+#mode-panel button[aria-pressed="true"] { background: var(--bubble); color: var(--accent-deep) }
+/* 首页上方紧邻问候语，展开时给小豆芽留出空间。 */
+body:not(.talking) #mode-panel { bottom: calc(100% + 3px) }
+body:not(.talking) #mode-panel button { padding-block: 4px }
+#mode-panel button:focus-visible { outline-offset: -2px }
+#mode-panel .i:last-child { width: 14px; margin-left: auto; color: var(--accent-ink) }
+#mode-panel button[aria-pressed="false"] .i:last-child { visibility: hidden }
+/* 常驻单行。窄容器保留百分比，悬停、触摸或键盘聚焦时展开用量。 */
+#context-ring {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  height: 32px;
+  border-radius: 12px;
+  white-space: nowrap;
+  color: var(--accent-ink);
+  font: 11px/1.4 var(--sans);
+  font-variant-numeric: tabular-nums;
+}
+#context-ring svg { transform: rotate(-90deg); fill: none; stroke: #d2dfd2; stroke-width: 2.35 }
+#context-arc { stroke: currentColor; stroke-linecap: round; transition: stroke-dasharray .22s ease-out }
+#context-percent { font-weight: 550 }
+#context-tokens { color: var(--muted) }
+#context-tokens::before { content: '· '; color: var(--accent-line) }
+@container (max-width: 674px) {
+  body:not(.talking) #model { display: none }
+  body:not(.talking) #model-short { display: block; white-space: nowrap }
+}
+@container (max-width: 582px) {
+  #model { display: none }
+  #model-short { display: block; white-space: nowrap; font-size: 11px }
+  #context-controls { gap: 6px }
+}
+@container (max-width: 562px) {
+  #context-ring { cursor: help; gap: 3px }
+  #context-tokens {
+    position: absolute;
+    bottom: calc(100% + 4px);
+    left: 0;
+    z-index: 6;
+    padding: 6px 9px;
+    border-radius: 10px;
+    background: var(--ink);
+    color: white;
+    pointer-events: none;
+    visibility: hidden;
+  }
+  #context-tokens::before { content: none }
+  #context-ring:is(:hover, :focus) #context-tokens { visibility: visible }
+  .talking #context-ring #context-tokens { bottom: calc(100% + 8px) }
+}
+@container (max-width: 359px) {
+  body:not(.talking) #effort-value { display: none }
+  #mode-toggle { gap: 3px; font-size: 11px }
+  #effort-toggle { gap: 3px; font-size: 11px }
+  #context-ring svg { width: 14px; height: 14px }
+}
+.appending #send {
+  width: auto;
+  gap: 4px;
+  padding-inline: 12px 14px;
+  font: 550 13px/1 var(--reading);
+  white-space: nowrap;
+}
+.appending #send .i { width: 16px; height: 16px }
+@media (max-width: 540px) {
+  #question-queue { max-height: 14dvh }
+  .appending #send { padding-inline: 13px }
+  .appending #send .i { display: none }
+}
+#generation-actions {
+  display: flex;
+  gap: 6px;
+}
+#send,
+#generation-actions button {
+  flex: none;
+  background: var(--accent);
+  color: white;
+  width: 34px;
+  height: 34px;
+  /* 发送是正圆，带排队文字的按钮仍保持相同的端部半径。 */
+  border-radius: 17px;
+  transition: transform 130ms, background 150ms;
+}
+#stop .i, #stop-extra .i,
+#pause.resume .i {
+  fill: currentColor;
+  stroke: none;
+}
+#send .i {
+  stroke-width: 2.1;
+  width: 20px;
+  height: 20px;
+}
+#send:hover:not(:disabled),
+#generation-actions #stop:hover:not(:disabled) {
+  background: var(--accent-ink);
+}

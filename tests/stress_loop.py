@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from test_web import WebTests, web
+from tests.test_web import WebTests, web
 
 
 class Storm(WebTests):

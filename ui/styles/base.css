@@ -1,0 +1,132 @@
+@font-face {
+  font-family: 'JetBrains Mono';
+  src: url('/assets/JetBrainsMono.woff2') format('woff2');
+  font-weight: 100 800;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+2000-206F, U+2190-21FF;
+}
+@font-face {
+  font-family: 'Noto Sans SC';
+  src: url('/assets/NotoSansSC-Latin.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+  unicode-range: U+0000-2FFF;
+}
+@font-face {
+  font-family: 'Noto Sans SC';
+  src: url('/assets/NotoSansSC.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+  unicode-range: U+3000-9FFF, U+FE00-FFFF;
+}
+:root {
+  --sidebar: 232px;
+  --top-height: 46px;
+  --reading: 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --sans: 'JetBrains Mono', var(--reading);
+  -webkit-text-size-adjust: 100%;
+  font: 13px/1.5 var(--sans);
+  color: var(--ink);
+  background: var(--paper);
+}
+* {
+  box-sizing: border-box;
+}
+[hidden] {
+  display: none !important;
+}
+body,
+h1,
+h2,
+p {
+  margin: 0;
+}
+button,
+input,
+textarea {
+  color: inherit;
+  font: inherit;
+}
+button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  cursor: pointer;
+  background: none;
+  border: 0;
+  padding: 0;
+  border-radius: 10px;
+  transition:
+    background 0.13s,
+    color 0.13s;
+}
+button:hover {
+  background: var(--highlight);
+}
+button:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+a {
+  color: var(--accent-ink);
+}
+input, textarea {
+  caret-color: var(--accent-ink);
+}
+svg {
+  display: block;
+  flex: none;
+}
+.i {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.icon {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  color: var(--muted);
+}
+.icon:hover {
+  color: var(--ink);
+}
+.brand-logo {
+  display: block;
+  flex: none;
+  width: 36px;
+  height: 36px;
+}
+button.brand-logo {
+  position: relative;
+  overflow: visible;
+  user-select: none;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+}
+button.brand-logo:hover,
+button.brand-logo:disabled {
+  background: none;
+  opacity: 1;
+}
+.brand-logo img {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+/* The canvas extends above the button so jumps don't move the input area. */
+.brand-logo canvas {
+  position: absolute;
+  image-rendering: pixelated;
+  width: 116.667%;
+  height: auto;
+  left: -8.333%;
+  bottom: -2.083%;
+  pointer-events: none;
+}

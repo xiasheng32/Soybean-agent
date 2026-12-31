@@ -1,0 +1,248 @@
+#conversation {
+  width: 100%;
+  margin-inline: auto;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  gap: 38px;
+  padding: 36px 20px 8px;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+body:not(.talking) #conversation {
+  display: none;
+}
+.message {
+  min-width: 0;
+}
+.user {
+  align-self: flex-end;
+  max-width: 85%;
+  font: 15px/1.6 var(--reading);
+  margin-bottom: -16px;
+}
+.user-bubble {
+  width: fit-content;
+  margin-left: auto;
+  max-width: 100%;
+  padding: 11px 16px;
+  background: var(--bubble);
+  border-radius: 20px;
+}
+.user-text { white-space: pre-wrap }
+.user-actions, .edit-actions {
+  display: flex;
+  align-items: center;
+  justify-content: end;
+  gap: 3px;
+  margin-top: 4px;
+}
+/* 保留按钮占位，鼠标从气泡移到按钮时不触发布局变化。 */
+@media (hover: hover) and (pointer: fine) {
+  .user:not(:hover) .user-actions:not(:has(:focus-visible)) {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .user-actions { transition: opacity .14s }
+}
+.user-actions .icon {
+  border-radius: 50%;
+  color: var(--secondary);
+}
+.user-actions .i { width: 18px; height: 18px }
+.user-actions .icon:hover { color: var(--accent-deep) }
+.user.editing { width: min(620px, 100%) }
+.editing .user-bubble { width: 100%; padding: 14px }
+.user-editor {
+  scroll-margin: 90px 0 230px;
+}
+.user-editor textarea {
+  min-height: 58px;
+  max-height: min(34dvh, 320px);
+  padding: 0 2px;
+  font-family: var(--reading);
+}
+.message-images + .user-editor { margin-top: 12px }
+.edit-actions {
+  flex-wrap: wrap;
+  gap: 7px;
+  padding-top: 10px;
+  border-top: 1px solid #47774a33;
+  font-size: 13px;
+}
+.edit-actions span { flex: 1 1 210px; color: var(--secondary); font-size: 12px }
+.edit-actions button { padding: 7px 13px; border-radius: 18px; background: #ffffffb3 }
+.edit-actions button[type=submit] { color: white; background: var(--accent) }
+.edit-actions button:hover { box-shadow: 0 0 0 1px var(--accent-line) }
+@media (max-width: 760px), (pointer: coarse) {
+  .user { margin-bottom: -6px }
+  .user.editing { max-width: 100% }
+  .user-actions .icon { width: 39px; height: 39px }
+}
+.message-images {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.message-images + .user-text {
+  margin-top: 9px;
+}
+.message-images .image-thumb {
+  width: clamp(86px, 30vw, 134px);
+  height: clamp(86px, 30vw, 134px);
+  max-width: 100%;
+}
+.message-images .image-thumb:only-child {
+  width: min(58vw, 260px);
+  height: auto;
+}
+.message-images .image-thumb img {
+  object-fit: contain;
+}
+.message-images .image-thumb:only-child img {
+  height: auto;
+  max-height: 280px;
+}
+.assistant {
+  font: 15px/1.6 var(--reading);
+  color: var(--ink);
+  min-width: 0;
+}
+/* 表格与正文对齐，超宽内容只在表内滚动。 */
+.data-table {
+  margin: 12px 0 16px;
+  min-width: 0;
+  position: relative;
+  font: 13px/1.6 var(--sans);
+}
+.data-table figcaption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font: 14px/1.55 var(--reading);
+}
+.data-table figcaption:has(strong) { margin-bottom: 5px }
+.data-table figcaption:not(:has(strong)) { position: absolute; right: 0; top: -26px; z-index: 2 }
+.data-table figcaption .icon { width: 26px; height: 26px; background: var(--paper) }
+.table-scroll {
+  overflow: auto;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: white;
+  max-height: min(65dvh, 660px);
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  outline-offset: 2px;
+}
+.table-scroll table { width: 100%; border-collapse: separate; border-spacing: 0; font-variant-numeric: tabular-nums }
+.table-scroll :is(th,td) {
+  text-align: left;
+  padding: 10px 12px;
+  white-space: nowrap;
+  overflow-wrap: normal;
+  word-break: normal;
+  vertical-align: middle;
+}
+.table-scroll th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  font: 600 13px/1.5 var(--reading);
+  vertical-align: bottom;
+  background: var(--bubble);
+  border-bottom: 1px solid var(--line);
+  padding-block: 8px;
+}
+.table-scroll td { padding-block: 11px }
+.table-scroll tr + tr td { border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent) }
+.table-scroll .column-unit { display: block; font-size: 12px; font-weight: 400; color: var(--secondary) }
+.table-scroll .cell-wrap { display: block; width: max-content; max-width: min(24em, 74vw); white-space: normal; overflow-wrap: anywhere }
+.table-scroll .numeric { text-align: right }
+.table-scroll .numeric:first-child { text-align: left }
+.table-scroll tbody tr:hover { background: var(--rail) }
+.table-scroll th:has(+ th + th:last-child):first-child { width: 25% }
+.wide :is(th,td) { padding-inline: 9px }
+.sort-column { position: absolute; inset: 0; width: 100%; border-radius: 8px }
+.sort-column:hover { background: transparent }
+.sort-column::after { content: '↕'; color: var(--muted); position: absolute; right: 0; font-size: 12px; opacity: 0 }
+th:last-child .sort-column::after { right: auto; left: 0 }
+th[aria-sort] .sort-column::after { content: '↑'; color: var(--accent-ink); opacity: 1 }
+th[aria-sort=descending] .sort-column::after { content: '↓' }
+.sort-column:is(:hover, :focus-visible)::after { opacity: 1 }
+.sort-column:focus-visible { outline-offset: -3px }
+@media (hover: hover) {
+  .data-table:not(:hover, :focus-within) figcaption .icon { opacity: 0 }
+}
+.image-gallery {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin: 12px 0 18px;
+}
+.image-gallery figure { margin: 0; min-width: 0 }
+.image-gallery figure:only-of-type { grid-column: 1 / -1 }
+.image-gallery .image-thumb {
+  aspect-ratio: 4 / 3;
+  width: 100%;
+  height: auto;
+  background: var(--rail);
+  color: var(--muted);
+}
+.image-gallery .image-thumb img { object-fit: contain }
+.image-gallery figure:only-of-type .image-thumb {
+  width: fit-content;
+  max-width: 100%;
+  aspect-ratio: auto;
+}
+.image-gallery figure:only-of-type img { max-height: min(52dvh, 460px); width: auto; max-width: 100%; height: auto }
+.image-gallery figcaption { margin-top: 7px; color: var(--secondary); font-size: 14px; overflow-wrap: anywhere }
+@container (min-width: 870px) {
+  .image-gallery:has(> figure:nth-of-type(3):last-of-type) { grid-template-columns: repeat(3, minmax(0, 1fr)) }
+}
+@container (max-width: 540px) {
+  .image-gallery { grid-template-columns: minmax(0, 1fr) }
+  .image-gallery .image-thumb { max-height: 42dvh }
+}
+.generated-media {
+  margin: 10px 0 14px;
+  width: fit-content;
+  max-width: 100%;
+}
+.generated-media .image-thumb,
+.generated-media video {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  height: auto;
+  border-radius: 14px;
+}
+.generated-media video,
+.generated-media .image-thumb img {
+  width: auto;
+  max-width: 100%;
+  max-height: min(65dvh, 580px);
+  height: auto;
+  object-fit: contain;
+}
+.generated-media figcaption,
+.generated-media a {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.generated-media figcaption {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  color: var(--muted);
+  font: 13px/1.5 var(--reading);
+  margin-top: 5px;
+}
+.generated-media a {
+  color: var(--accent-ink);
+  text-decoration: none;
+  padding: 5px 0;
+}
+.generated-media a:hover { text-decoration: underline }
+.generated-media a .i { width: 15px; height: 15px }

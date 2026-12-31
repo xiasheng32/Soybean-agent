@@ -1,0 +1,97 @@
+#sidebar {
+  position: fixed;
+  inset: 8px auto 8px 8px;
+  width: var(--sidebar);
+  container-type: inline-size;
+  background: var(--rail);
+  border-right: 1px solid var(--line);
+  font: 14px/1.45 var(--reading);
+  padding: 5px 10px calc(9px + env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  z-index: 8;
+}
+#sidebar-resize {
+  position: absolute;
+  inset: 0 -7px 0 auto;
+  width: 14px;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+  outline: none;
+}
+#sidebar-resize::before,
+#sidebar-resize::after {
+  content: '';
+  position: absolute;
+  border-radius: 4px;
+  transition: background .15s;
+}
+#sidebar-resize::before {
+  inset: 0 6px;
+}
+#sidebar-resize::after {
+  inset: calc(50% - 18px) 5px;
+}
+.resizing-sidebar,
+.resizing-sidebar * {
+  user-select: none;
+  cursor: col-resize !important;
+}
+#sidebar-resize:is(:hover, :focus-visible)::before,
+.resizing-sidebar #sidebar-resize::before {
+  background: #99aa9f;
+}
+#sidebar-resize:is(:hover, :focus-visible)::after,
+.resizing-sidebar #sidebar-resize::after {
+  background: var(--muted);
+}
+@media (pointer: coarse) {
+  #sidebar-resize {
+    width: 24px;
+    right: -12px;
+  }
+  #sidebar-resize::before { inset-inline: 11px }
+  #sidebar-resize::after { inset-inline: 10px }
+}
+#sidebar-toggle {
+  position: fixed;
+  top: 16px;
+  left: 20px;
+  border-radius: 50%;
+  z-index: 9;
+  /* 让图标在侧栏显隐时保持独立渲染，避免线条忽清忽糊。 */
+  transform: translateZ(0);
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+#sidebar-toggle .i { width: 20px; height: 20px }
+.brand {
+  display: flex;
+  align-items: center;
+  padding: 0 3px 0 40px;
+  height: 36px;
+  flex: none;
+}
+.home-link {
+  font: 600 22px/1.15 Georgia, "Times New Roman", serif;
+  letter-spacing: -.55px;
+  color: inherit;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.home-link:hover { color: var(--muted) }
+#new, #library-open, #tools-toggle, #providers-toggle {
+  flex: none;
+  justify-content: flex-start;
+  min-height: 36px;
+  gap: 10px;
+  padding: 6px 11px;
+  font-weight: 500;
+  border-radius: 9px;
+}
+#new { margin: 10px 0 2px }
+body:not(.talking) #new { background: var(--highlight) }
+#sidebar :is(#new, #library-open, #tools-toggle, #providers-toggle):hover { background: var(--pressed) }
+:is(#new, #library-open, #tools-toggle, #providers-toggle) .i { width: 20px; height: 20px }
+#tools-toggle, #providers-toggle { margin-top: 2px }

@@ -1,0 +1,64 @@
+/* 计划由用户确认后才会创建执行轮次。 */
+.plan-card {
+  margin-block: 4px 12px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: 15px 18px;
+  background: linear-gradient(125deg, #eef7ebbf, #ffffffbb 60%);
+  font: 14px/1.7 var(--reading);
+}
+.plan-head, .plan-footer, .plan-actions, .plan-result {
+  display: flex; align-items: center; gap: 8px;
+}
+.plan-head { min-height: 32px }
+.plan-head strong { font-size: 16px; font-weight: 600 }
+.plan-head > .i { width: 20px; height: 20px; color: var(--accent) }
+.plan-state { background: var(--accent-tint); color: var(--accent-ink); font-size: 12px; padding: 1px 9px; border-radius: 99px }
+.plan-list {
+  display: grid;
+  gap: 11px;
+  list-style: none;
+  counter-reset: step;
+  padding: 0;
+  margin: 14px 0 5px;
+}
+.plan-list li { display: flex; gap: 10px; overflow-wrap: anywhere; white-space: pre-wrap }
+.plan-list li::before {
+  content: counter(step);
+  counter-increment: step;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  margin-top: 1px;
+  border-radius: 50%;
+  color: var(--accent-ink);
+  background: var(--bubble);
+  font: 500 12px var(--sans);
+}
+.plan-editor {
+  background: white; border: 1px solid var(--accent-line); border-radius: 12px;
+  padding: 10px 12px; margin-top: 12px; min-height: 116px; max-height: 38dvh;
+  font: 14px/1.85 var(--reading); resize: vertical;
+}
+.plan-editor:focus { box-shadow: 0 0 0 3px var(--accent-ring) }
+.plan-footer { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); flex-wrap: wrap }
+.plan-hint { font-size: 12px; color: var(--muted) }
+.plan-actions, .plan-edit { margin-left: auto }
+.plan-card button { font: 500 13px/1.55 var(--reading); color: var(--secondary); padding: 6px 10px; border-radius: 10px }
+.plan-card button .i { width: 15px; height: 15px }
+.plan-card button:hover { background: var(--bubble) }
+.plan-card .plan-confirm { color: white; background: var(--accent); padding: 7px 14px }
+.plan-card .plan-confirm:hover { background: var(--accent-ink) }
+.plan-card button:disabled { opacity: .6; cursor: default }
+.plan-result { margin: 6px 0 10px; font-size: 14px; align-items: flex-start; line-height: 1.65; overflow-wrap: anywhere }
+.plan-result > .i { flex: none; color: var(--accent); width: 17px; height: 17px; margin-top: 3px }
+.plan-result > span { flex: none; color: var(--accent-ink); font-weight: 500 }
+@media (max-width: 760px), (pointer: coarse) {
+  .plan-edit, .plan-editor, .plan-footer { display: none }
+}
+@media (max-width: 520px) {
+  .plan-card { padding: 12px }
+  .plan-result > span { font-size: 13px }
+}

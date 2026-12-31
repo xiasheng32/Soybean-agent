@@ -1,0 +1,137 @@
+#history {
+  flex: 1;
+  overflow: auto;
+  padding: 3px 0 12px;
+  min-height: 0;
+  scrollbar-width: thin;
+}
+.empty {
+  font-size: 14px;
+  color: var(--muted);
+  padding: 8px 11px;
+}
+.thread {
+  display: flex;
+  align-items: center;
+  border-radius: 10px;
+  position: relative;
+  margin: 2px 0;
+}
+.thread:hover,
+.thread:focus-within {
+  background: var(--bubble);
+}
+.thread.current {
+  background: var(--pressed);
+}
+.thread .select {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  padding: 8px 0 8px 11px;
+  text-align: left;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  background: transparent;
+}
+.thread .more {
+  opacity: 0;
+}
+.thread:hover .more,
+.thread:focus-within .more,
+.thread.current .more {
+  opacity: 1;
+}
+.thread.busy .select:before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  margin: 0 7px 2px 0;
+  animation: pulse 1s alternate infinite;
+}
+.thread.paused .select:before {
+  background: var(--muted);
+  animation: none;
+}
+#menu {
+  position: fixed;
+  width: 130px;
+  z-index: 14;
+  background: white;
+  box-shadow: 0 6px 22px #29231814;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 5px;
+}
+#menu button {
+  display: flex;
+  justify-content: flex-start;
+  padding: 8px 10px;
+  width: 100%;
+  gap: 10px;
+}
+#menu button:last-child {
+  color: var(--accent-deep);
+}
+#shade {
+  position: fixed;
+  inset: 0;
+  background: #26231d40;
+  z-index: 7;
+}
+main {
+  container-type: inline-size;
+  margin-left: var(--sidebar);
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+}
+body:not(.talking) {
+  background: linear-gradient(#f1ffef56, #f9fff31a 65%, #effbed28),
+              url('/assets/field-050.webp') center bottom / cover no-repeat;
+}
+body:not(.talking) .top { background: transparent }
+.top {
+  position: sticky;
+  top: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 20px;
+  height: var(--top-height);
+  z-index: 3;
+  background: var(--paper);
+}
+#chat-title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 500;
+  padding-left: 3px;
+}
+#new-mobile {
+  display: none;
+  margin-left: auto;
+}
+@media (min-width: 761px) {
+  .folded #sidebar {
+    display: none;
+  }
+  .folded main {
+    margin-left: 0;
+  }
+  .folded .top {
+    padding-left: 53px;
+  }
+  .folded #new-mobile {
+    display: inline-flex;
+  }
+}
+.workspace {
+  width: min(100% - 32px, 658px);
+  margin: auto;
+}
