@@ -110,28 +110,20 @@ def tool_error(context, error):
 @asynccontextmanager
 async def open_mcp_servers(*, only):
     logging.getLogger("mcp.client.streamable_http").setLevel(logging.CRITICAL)
+    if only not in ALLOWED_TOOLS or needs_key(only):
+        yield []
+        return
     timeout = 30
-    servers = []
-    async with AsyncExitStack() as stack:
-        for service, allowed in ALLOWED_TOOLS.items():
-            if service != only:
-                continue
-            if needs_key(service):
-                continue
-            url, headers = server_config(service)
-            servers.append(MCPServerStreamableHttp(
-                name=SERVICE_NAMES[service],
-                params={"url": url, "headers": headers, "timeout": 15},
-                client_session_timeout_seconds=timeout,
-                cache_tools_list=True,
-                tool_filter=create_static_tool_filter(allowed_tool_names=list(allowed)),
-                failure_error_function=tool_error,
-            ))
-
-        # 仅发现所选服务的白名单工具，单个服务故障不影响其他服务。
-        manager = await stack.enter_async_context(MCPServerManager(
-            servers, connect_in_parallel=True, connect_timeout_seconds=timeout
-        ))
+    url, headers = server_config(only)
+    server = MCPServerStreamableHttp(
+        name=SERVICE_NAMES[only],
+        params={"url": url, "headers": headers, "timeout": 15},
+        client_session_timeout_seconds=timeout,
+        cache_tools_list=True,
+        tool_filter=create_static_tool_filter(allowed_tool_names=list(ALLOWED_TOOLS[only])),
+        failure_error_function=tool_error,
+    )
+    async with MCPServerManager([server], connect_in_parallel=True, connect_timeout_seconds=timeout) as manager:
         for server in manager.failed_servers:
             print(f"[MCP] {server.name} 连接失败，已跳过。")
         active = []

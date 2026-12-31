@@ -21,15 +21,6 @@ const keyPages = {
   anysearch: ['https://www.anysearch.com/console/api-keys', '可直接使用，密钥可选'],
 };
 
-function officialLink(url, title) {
-  const link = el('a', '', title);
-  link.href = url;
-  link.target = '_blank';
-  link.rel = 'noopener noreferrer';
-  link.append(icon('arrow'));
-  return link;
-}
-
 export function keyEditor(api, service, name, onSave, {search = false} = {}) {
   const form = el('form', 'key-editor');
   form.autocomplete = 'off';
@@ -42,12 +33,15 @@ export function keyEditor(api, service, name, onSave, {search = false} = {}) {
   const save = el('button', '', '保存');
   save.disabled = true;
   const note = feedback();
-  const [url, tip, consoleUrl] = keyPages[service];
+  const [url, tip] = keyPages[service];
   const guide = el('div', 'provider-guide');
-  guide.append(consoleUrl ? officialLink(consoleUrl, tip) : tip);
-  const link = officialLink(url, '获取 API Key');
+  const link = el('a', '', '获取 API Key');
+  link.href = url;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  link.append(icon('arrow'));
   link.setAttribute('aria-label', '获取 ' + name + ' API Key');
-  guide.append(link);
+  guide.append(tip, link);
   form.append(input, save, note, guide);
   function configured(ready) {
     input.placeholder = ready ? '输入新 API Key 以替换' : '输入 API Key';

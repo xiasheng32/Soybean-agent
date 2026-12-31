@@ -56,21 +56,14 @@
   right: 0;
   bottom: calc(100% + 6px);
   padding: 11px 15px 7px;
-  background: var(--paper);
   border: 1px solid var(--line);
-  border-radius: 14px;
-  box-shadow: 0 6px 22px #29231814, 0 2px 5px #29231808;
   transform-origin: bottom right;
-  transform: translateY(5px) scale(.97);
   opacity: 0;
   visibility: hidden;
-  transition: opacity 140ms, transform 170ms ease-out, visibility 0s 170ms;
 }
 .picker > button[aria-expanded="true"] + .picker-panel {
   visibility: visible;
   opacity: 1;
-  transform: none;
-  transition-delay: 0s;
 }
 #effort-preview {
   display: block;
@@ -158,7 +151,6 @@
   margin-left: -9px;
   border-radius: 50%;
   background: white;
-  box-shadow: 0 0 0 1px #49280f1c, 0 1px 4px #3d29182b;
 }
 #effort:active + .effort-track #effort-stops::after {
   transform: scale(1.1);
@@ -169,6 +161,7 @@
   transition-property: transform, box-shadow;
 }
 #effort-value {
+  flex: none;
   font-weight: 550;
   color: var(--accent-ink);
   white-space: nowrap;
@@ -243,7 +236,6 @@
   justify-content: start;
 }
 #more-panel button:hover { background: var(--rail) }
-#effort-value { flex: none; color: var(--accent-ink) }
 #effort-toggle { gap: 6px; border-radius: 12px }
 #effort-toggle #model { white-space: nowrap; text-overflow: ellipsis }
 #model-short { display: none }
@@ -264,7 +256,6 @@
   text-align: left;
 }
 #model-options .i { width: 14px; height: 14px; visibility: hidden; color: var(--accent-ink) }
-#model-options button[aria-pressed="true"] { background: var(--rail) }
 #model-options button[aria-pressed="true"] .i { visibility: visible }
 .effort-label {
   display: flex;
@@ -308,7 +299,7 @@
   font-size: 12px;
   font-weight: 500;
 }
-#mode-panel button[aria-pressed="true"] { background: var(--bubble); color: var(--accent-deep) }
+#mode-panel button[aria-pressed="true"] { color: var(--accent-deep) }
 /* 首页上方紧邻问候语，展开时给小豆芽留出空间。 */
 body:not(.talking) #mode-panel { bottom: calc(100% + 3px) }
 body:not(.talking) #mode-panel button { padding-block: 4px }
@@ -363,8 +354,7 @@ body:not(.talking) #mode-panel button { padding-block: 4px }
 }
 @container (max-width: 359px) {
   body:not(.talking) #effort-value { display: none }
-  #mode-toggle { gap: 3px; font-size: 11px }
-  #effort-toggle { gap: 3px; font-size: 11px }
+  #mode-toggle, #effort-toggle { gap: 3px; font-size: 11px }
   #context-ring svg { width: 14px; height: 14px }
 }
 .appending #send {
@@ -382,7 +372,6 @@ body:not(.talking) #mode-panel button { padding-block: 4px }
 }
 #generation-actions {
   display: flex;
-  gap: 6px;
 }
 #send,
 #generation-actions button {

@@ -86,7 +86,6 @@ export function linkCitations(div, sources) {
   const pages = new Map([...sources.values()].map(item => [item.url.href, item]));
   const titles = new Map();
   for (const link of div.querySelectorAll('a')) {
-    if (link.classList.contains('picture-source')) continue;
     const label = link.textContent.trim();
     const href = link.getAttribute('href');
     const ref = href.match(/^#source-(\d+)$/i);

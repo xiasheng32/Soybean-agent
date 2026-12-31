@@ -48,9 +48,6 @@
   .picker > button {
     padding: 0 3px;
   }
-  .effort {
-    margin-left: 0;
-  }
   .draft-image .image-thumb {
     width: 56px;
     height: 56px;
@@ -62,8 +59,10 @@
   }
   #model {
     font-size: 11px;
+    white-space: normal;
+    line-height: 1.18;
+    text-wrap: balance;
   }
-  #model { white-space: normal; line-height: 1.18; text-wrap: balance }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {

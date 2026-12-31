@@ -75,9 +75,6 @@ const ridingClips = {
   ...trickClips, treFlip: [22, 10], flowerJump: [24, 11], glance: [16, 9], wobble: [18, 7],
 };
 const clips = {
-  emerge: [15, 13], dna: [32, 8], bug: [30, 12], book: [18, 8], nod: [9, 4],
-  peek: [42, 6], umbrella: [32, 8], frost: [28, 7], festival: [28, 12],
-  perch: [38, 18], yawn: [18, 8], waveBack: [12, 5],
   idle: [57, 0], wave: [72, 5], listen: [34, 9], photo: [38, 8],
   think: [36, 14], wait: [24, 10], write: [16, 5], draw: [28, 20],
   inspect: [32, 11], sleep: [32, 16], cheer: [17, 4], oops: [22, 8],
@@ -363,26 +360,6 @@ function paint(ctx, pose, t, direction = 1, turn = null, motion = {}) {
 
   ctx.clearRect(-4, -headroom, 56, 49 + headroom);
   const pen = { rect, stamp, star, line, actor, motion, board: motion.board || boards[0] };
-  if (pose === 'emerge') {
-    const rise = [42, 39, 34, 27, 18, 8, 0, -4, -2, 1, 0, 0, 0, 0, 0][t];
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(-4, -headroom, 56, headroom + 46);
-    ctx.clip();
-    actor(0, rise, { feet: 41 + Math.min(0, rise), tilt: t < 11 ? Math.round(Math.sin(t * 2) * 2) : 0,
-      eyes: t < 5 ? 'closed' : t < 10 ? 'happy' : 'open', mouth: t < 6 ? 'round' : 'happy',
-      left: t < 9 ? 'out' : 'down', right: t < 6 || t === 11 || t === 12 ? 'out' : 'up' });
-    ctx.restore();
-    if (t < 8) soil(pen, 24);
-    if (t >= 4 && t <= 10) {
-      for (const sign of [-1, 1]) {
-        rect('c', 23 + sign * (10 + t), 35 + Math.round((t - 7) ** 2), 3, 2);
-        rect('q', 23 + sign * (13 + t), 30 + Math.round((t - 7) ** 2), 2, 2);
-      }
-    }
-    return;
-  }
-  if (homeScenes[pose]) return homeScenes[pose](pen, t);
   if (pose === 'sit' || pose === 'nap') return rest(pen, t, pose === 'nap');
   if (skating) {
     if (turn) drawTurn(pen, turn);
@@ -397,26 +374,6 @@ function paint(ctx, pose, t, direction = 1, turn = null, motion = {}) {
   if (t === 18 || t === 43) eyes = 'blink';
   if (t % 32 >= 28) tilt = 1;
   switch (pose) {
-    case 'peek':
-      dy = 1;
-      lookY = 2;
-      lookX = 1;
-      tilt = 1;
-      break;
-    case 'nod':
-      dy = [0, 1, 3, 2, 0, -1, 0, 1, 0][t];
-      lookY = Math.max(0, dy - 1);
-      eyes = t < 6 ? 'happy' : 'open';
-      mouth = 'happy';
-      tilt = Math.sign(dy);
-      break;
-    case 'frost':
-      tilt = t % 6 < 3 ? -1 : 1;
-      left = right = 'front';
-      eyes = t % 12 < 3 ? 'closed' : 'open';
-      mouth = 'round';
-      break;
-    case 'waveBack':
     case 'wave':
       if (t < 14) {
         right = t % 6 < 3 ? 'out' : 'up';
@@ -485,7 +442,6 @@ function paint(ctx, pose, t, direction = 1, turn = null, motion = {}) {
       left = lift === 1 ? 'out' : 'up';
       right = lift === 1 ? 'up' : 'out';
       break;
-    case 'festival':
     case 'bloom':
       eyes = t < 6 ? 'closed' : 'happy';
       mouth = t < 6 ? 'round' : 'happy';
@@ -505,10 +461,6 @@ function paint(ctx, pose, t, direction = 1, turn = null, motion = {}) {
       tilt = -1;
       break;
   }
-  if (pose === 'wave' || pose === 'idle') {
-    lookX = motion.lookX || 0;
-    lookY = motion.lookY || 0;
-  }
 
   ctx.save();
   ctx.translate(dx, dy);
@@ -520,112 +472,7 @@ function paint(ctx, pose, t, direction = 1, turn = null, motion = {}) {
   leaves(tilt);
   face(eyes, mouth, lookX, lookY);
   effects();
-  if (pose === 'frost') {
-    stamp(['..zzzzzz..', 'zzwwwwzzzz', 'z..z.....z'], 8, 3 + tilt);
-    stamp(['..zzzz.', 'zzwwwzz'], 31, 8 - tilt);
-    hold(14, 33);
-    if (t % 12 < 8) star(43, 13, 2);
-  }
-  if (pose === 'festival') {
-    const height = Math.max(0, Math.min(12, t * 2, (28 - t) * 2));
-    rect('v', 23, 10 - height, 3, height + 1);
-    stamp(blossom, 19, 3 - height);
-    for (let i = 0; i < 10; ++i) {
-      const age = t - i;
-      if (age < 0 || age > 17) continue;
-      const x = 23 + (i % 2 ? -1 : 1) * Math.round(4 + 19 * Math.sin(Math.PI * age / 23));
-      const y = -6 + Math.round(age * age / 6);
-      if (i % 3 === 0) star(x, y, 1);
-      else stamp(['.f.', 'fpp', '.p.'], x, y);
-    }
-  }
   ctx.restore();
-}
-
-// The welcome screen has room for larger props. Keep these out of the random click rotation.
-const homeScenes = {
-  dna({actor, rect, line, stamp}, t) {
-    actor(-7, 0, {look: 1, left: 'down', tilt: Math.sign(Math.sin(t / 4))});
-    for (const x of [8, 19]) {
-      rect('d', x, 21, 9);
-      rect('d', x, 22, 1, 6);
-      rect('d', x + 8, 22, 1, 6);
-      rect('d', x + 1, 28, 7);
-      rect('w', x + 1, 22, 2);
-    }
-    rect('d', 16, 24, 4);
-    const coil = y => Math.round(6 * Math.cos((y - t / 2) * Math.PI / 12));
-    for (let y = 0; y < 31; y += 3) {
-      const dx = coil(y);
-      line('lilac', 40 - dx, 8 + y, 40 + dx, 8 + y, 2);
-    }
-    for (let y = 0; y < 31; y++) {
-      for (const sign of [-1, 1]) {
-        line(sign < 0 ? 'dusk' : 't', 40 + sign * coil(y), 8 + y, 40 + sign * coil(y + 1), 9 + y, 2);
-      }
-    }
-    stamp(paw, 27, 32, true);
-  },
-  bug({actor, rect, stamp, line, star}, t) {
-    const x = 37 + Math.round(2 * Math.sin(t / 4));
-    actor(-8, 0, {look: 2, lookY: 1, tilt: -1, left: 'down'});
-    stamp(leftLeaf, 30, 31);
-    line('d', x - 4, 30, x - 13, 39, 5);
-    line('q', x - 4, 30, x - 13, 39, 2);
-    stamp(paw, x - 16, 35);
-    for (let y = -10; y <= 10; y++) {
-      const w = Math.round(Math.sqrt(100 - y * y));
-      rect('n', x - w, 24 + y, w * 2 + 1);
-      if (Math.abs(y) <= 8) rect('z', x - w + 2, 24 + y, w * 2 - 3);
-    }
-    stamp(['...dd...', '..dddd..', '.dppppd.', 'dprpdrpd', 'dpppdppd',
-      'dprpdrpd', '.dppppd.', '..dddd..'], x - 4, 20 + Math.round(Math.sin(t / 3)));
-    rect('w', x - 5, 18, 3, 2);
-    if (t > 9 && t < 16) star(x + 7, 17, 2);
-  },
-  book({actor, rect, line, stamp}, t) {
-    actor(0, -2, {lookY: 2, look: t < 9 ? -1 : 1, tilt: t < 9 ? -1 : 1});
-    for (const x of [9, 24]) {
-      rect('c', x, 32, 16, 12);
-      rect('h', x + 1, 31, 14, 11);
-      for (let j = 0; j < 3; j++) rect('q', x + 3, 34 + 2 * j, j < 2 ? 9 : 6);
-    }
-    const angle = Math.PI * Math.min(1, Math.max(0, (t - 2) / 12));
-    const edge = 24 + Math.round(13 * Math.cos(angle));
-    const lift = Math.round(5 * Math.sin(angle));
-    for (let y = 31; y <= 41; y++) line('w', 24, y, edge, y - lift);
-    line('q', 24, 31, edge, 31 - lift);
-    rect('r', 24, 32, 1, 12);
-    stamp(paw, 5, 36);
-    stamp(paw, 36, 36, true);
-  },
-  umbrella({actor, line, rect, stamp}, t) {
-    const dy = Math.round(Math.sin(t / 4));
-    actor(-3, 0, { left: 'down', look: 1, tilt: dy });
-    rect('n', 39, -6 + dy, 2, 44);
-    line('n', 39, 38, 35, 38, 2);
-    stamp(paw, 35, 31, true);
-    for (let x = -21; x <= 21; x++) {
-      const y = dy - Math.round(Math.sqrt(441 - x * x) / 2);
-      const h = 2 + dy - y + Math.round(2 * Math.cos(x * Math.PI / 7));
-      rect('n', 28 + x, y, 1, h);
-      if (h > 2) rect(Math.abs(x) < 8 ? 'j' : 't', 28 + x, y + 1, 1, h - 2);
-    }
-    rect('n', 27, dy - 13, 3, 4);
-    for (const x of [2, 46]) rect('u', x, (t * 4 + x) % 40, 1, 4);
-  },
-  perch(pen, t) { seated(pen, t, false); },
-  yawn(pen, t) { seated(pen, t, true); },
-};
-
-function seated({actor, stamp}, t, yawn) {
-  const stretch = yawn && t >= 3 && t < 14;
-  actor(0, 2, {feet: null, left: stretch ? 'up' : 'down', right: stretch ? 'up' : 'down',
-    tilt: Math.round(Math.sin(t / 4)), eyes: stretch || t % 16 >= 13 ? 'closed' : 'open',
-    mouth: stretch ? 'round' : 'smile', lookY: stretch ? -1 : 1});
-  stamp(shoe, 12, 41);
-  stamp(shoe, 28, 41);
-  if (stretch) stamp(paw, 21, 32);
 }
 
 // Columns of the little globe wrap at the date line. Compress them at the limb.
@@ -1455,7 +1302,6 @@ function animator(button, reduced, dock, {
 } = {}) {
   const track = skateTrack(button, dock, fromLeft);
   const canvas = document.createElement('canvas');
-  // The 48-unit sprite can occupy up to 72 CSS pixels on the welcome screen.
   const scale = Math.max(3, Math.min(6, Math.ceil(1.5 * (window.devicePixelRatio || 1))));
   canvas.width = 56 * scale;
   canvas.height = (49 + headroom) * scale;
@@ -1570,9 +1416,9 @@ function animator(button, reduced, dock, {
     }
     // Skip the holds between blinks instead of redrawing two still faces.
     let step = 1;
-    if (pose === 'idle' || (pose === 'wave' && frame >= 14)) {
-      const next = [18, 19, 28, 32, 43, 44, 60, 64, length].find((n) => n > frame);
-      step = Math.min(next, length) - frame;
+    if (pose === 'idle') {
+      const next = [18, 19, 28, 32, 43, 44, length].find((n) => n > frame);
+      step = next - frame;
     }
     timer = setTimeout(render, step * tick - elapsed % tick);
   }
@@ -1620,15 +1466,6 @@ function animator(button, reduced, dock, {
     queued = 0;
     tapped = performance.now();
     render();
-  }
-  function look(x, y) {
-    if (reduced || base !== 'wave' || (motion.lookX === x && motion.lookY === y)) return;
-    motion.lookX = x;
-    motion.lookY = y;
-    if (!reaction) {
-      lastFrame = null;
-      render();
-    }
   }
   function changeBoard() {
     board = boards[(boards.indexOf(board) + 1) % boards.length];
@@ -1689,19 +1526,11 @@ function animator(button, reduced, dock, {
       // Acknowledge now, even when a push, turn or jump must finish first.
       queued = Math.min(queued + 1, reaction ? 1 : 2);
       render();
-    } else if (button.closest('.welcome')) {
-      const now = performance.now();
-      taps = taps.filter(time => now - time < 1200);
-      taps.push(now);
-      if (taps.length === 3) {
-        taps = [];
-        play('festival');
-      } else play(surprise(base));
     } else play(surprise(base));
   };
   button.onpointerenter = (event) => {
     if (event.pointerType !== 'mouse' || reaction) return;
-    if (base === 'wave' || base === 'idle' || base === 'peek') play('wink');
+    if (base === 'idle') play('wink');
     else if (base === 'skate' && !reduced && !track.turn) hoverAt = performance.now();
   };
   function motionChanged(value, resetTrack = true) {
@@ -1723,44 +1552,29 @@ function animator(button, reduced, dock, {
     render();
   }).observe(button);
   document.addEventListener('visibilitychange', render);
-  return { set, play, motionChanged, look };
+  return { set, play, motionChanged };
 }
 
 export function setupPet(button, dock) {
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const main = animator(button, reduced.matches, dock);
   reduced.addEventListener('change', event => main.motionChanged(event.matches));
-  let pose, restTimer, napTimer, yawnTimer;
-  function wake() {
+  let pose, restTimer, napTimer;
+  function clearTimers() {
     clearTimeout(restTimer);
     clearTimeout(napTimer);
-    clearTimeout(yawnTimer);
+  }
+  function wake() {
+    clearTimers();
     if (pose === 'skate') {
       main.set(pose);
       restTimer = setTimeout(() => main.set('sit'), 25000);
       napTimer = setTimeout(() => main.set('nap'), 45000);
-      return;
+    } else if (['idle', 'listen', 'photo', 'inspect'].includes(pose)) {
+      main.set(pose);
+      napTimer = setTimeout(() => main.set('sleep'), 45000);
     }
-    if (!['idle', 'wave', 'peek', 'listen', 'photo', 'inspect'].includes(pose)) return;
-    main.set(pose);
-    if (pose === 'wave' || pose === 'peek') {
-      restTimer = setTimeout(() => main.set('perch'), 25000);
-      yawnTimer = setTimeout(() => main.set('yawn'), 43200);
-    }
-    napTimer = setTimeout(() => main.set('sleep'), 45000);
   }
-  let gazeFrame;
-  document.addEventListener('pointermove', event => {
-    if (pose !== 'wave' || reduced.matches || event.pointerType !== 'mouse' || gazeFrame) return;
-    gazeFrame = requestAnimationFrame(() => {
-      gazeFrame = null;
-      if (pose !== 'wave') return;
-      const box = button.getBoundingClientRect();
-      const gaze = distance => Math.round(Math.max(-2, Math.min(2, distance / 88)));
-      main.look(gaze(event.clientX - box.left - box.width / 2), gaze(event.clientY - box.top - box.height / 2));
-    });
-  }, {passive: true});
-  document.addEventListener('pointerleave', () => main.look(0, 0));
   for (const event of ['pointerdown', 'keydown', 'input', 'scroll']) {
     document.addEventListener(event, wake, { passive: true, capture: true });
   }
@@ -1779,9 +1593,7 @@ export function setupPet(button, dock) {
     play: main.play,
     reset() {
       pose = null;
-      clearTimeout(restTimer);
-      clearTimeout(napTimer);
-      clearTimeout(yawnTimer);
+      clearTimers();
       main.set(null);
     },
   };

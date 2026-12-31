@@ -101,7 +101,6 @@ export function setupToolbox(config, getMode, api, prepareDialog, applySkill) {
   function addSkill(skill) {
     const item = group('skill', skill.title, []);
     item.skill = skill;
-    item.button.querySelector('.tool-count')?.remove();
     item.button.append(el('span', 'skill-id', '$' + skill.name));
     skillMenu.append(item.button);
     return item;

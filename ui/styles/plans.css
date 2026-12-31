@@ -4,7 +4,6 @@
   border: 1px solid var(--line);
   border-radius: 18px;
   padding: 15px 18px;
-  background: linear-gradient(125deg, #eef7ebbf, #ffffffbb 60%);
   font: 14px/1.7 var(--reading);
 }
 .plan-head, .plan-footer, .plan-actions, .plan-result {

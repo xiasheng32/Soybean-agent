@@ -2,21 +2,9 @@
   position: relative;
   padding: 10px 10px 8px;
   border: 1px solid #cbdcca;
-  box-shadow:
-    0 8px 28px #325d3010,
-    0 2px 5px #325d3008;
-  border-radius: 20px;
-  background: white;
-  transition: border 0.12s;
-}
-.composer:focus-within {
-  border-color: var(--accent-line);
-  box-shadow: 0 6px 26px #285b3715, 0 0 0 3px #3375530b;
 }
 .composer.drag-images {
-  border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-ring);
-  background: var(--paper);
 }
 #completions {
   position: absolute;
@@ -28,9 +16,6 @@
   flex-direction: column;
   padding: 6px;
   border: 1px solid var(--line);
-  border-radius: 15px;
-  background: white;
-  box-shadow: 0 8px 28px #29261914, 0 2px 6px #2926190a;
   font: 13px/1.45 var(--reading);
 }
 #completions.above {
@@ -88,12 +73,8 @@
 .web-wait:not(.unavailable) .i {
   animation: pulse 850ms ease-in-out infinite alternate;
 }
-#attachments,
-.message-images {
-  display: flex;
-  gap: 8px;
-}
 #attachments {
+  display: flex;
   padding: 6px 5px 9px;
   overflow-x: auto;
   overscroll-behavior-x: contain;

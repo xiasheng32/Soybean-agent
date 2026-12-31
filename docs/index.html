@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="only light">
   <meta name="theme-color" content="#f9fbf7">
   <title>SoyBuddy 豆伴 · 大豆种植与研究助手</title>
-  <meta name="description" content="在电脑上用豆伴读田间记录、比较试验数据、检索研究原文。查看 SoyBuddy v0.5.0 桌面实测，下载样表，亲手算一遍亩含油量。">
+  <meta name="description" content="在电脑上用豆伴读田间记录、比较试验数据、检索研究原文。查看 SoyBuddy 桌面实测，下载样表，亲手算一遍亩含油量。">
   <meta property="og:title" content="SoyBuddy 豆伴 · 大豆种植与研究助手">
   <meta property="og:description" content="亩产低了，含油率能补回来吗？看看豆伴如何从一份 CSV 算出答案。">
   <meta property="og:image" content="https://xiasheng32.github.io/Soybean-agent/shots/home-050.webp">
@@ -15,9 +15,9 @@
   <link rel="canonical" href="https://xiasheng32.github.io/Soybean-agent/">
   <link rel="icon" type="image/png" href="assets/soybean-32.png">
   <link rel="preload" as="image" href="assets/field-050.webp">
-  <link rel="stylesheet" href="assets/palette.css?v=0.5.0">
-  <link rel="stylesheet" href="style.css?v=0.5.0">
-  <script type="module" src="main.js?v=0.5.0"></script>
+  <link rel="stylesheet" href="assets/palette.css?v=0.5.1">
+  <link rel="stylesheet" href="style.css?v=0.5.1">
+  <script type="module" src="main.js?v=0.5.1"></script>
 </head>
 <body id="top">
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -48,12 +48,12 @@
     </header>
     <section class="wrap hero" id="preview" aria-label="桌面演示">
       <div class="intro">
-        <a class="release" href="https://github.com/xiasheng32/Soybean-agent/releases/tag/v0.5.0"><span></span>v0.5.0 已发布<svg><use href="#out"/></svg></a>
+        <a class="release" href="https://github.com/xiasheng32/Soybean-agent/releases/tag/v0.5.1"><span></span>v0.5.1 已发布<svg><use href="#out"/></svg></a>
         <h1>豆伴<span>，</span><br>你的大豆研究助手</h1>
         <p>把田间记录交给豆伴。在电脑上对比试验数据，追问每一步计算，查阅研究原文。</p>
         <div class="actions">
           <a class="btn primary" href="#start">快速开始<svg><use href="#down"/></svg></a>
-          <a class="btn plain" href="https://github.com/xiasheng32/Soybean-agent/archive/refs/tags/v0.5.0.zip">下载源码<svg><use href="#out"/></svg></a>
+          <a class="btn plain" href="https://github.com/xiasheng32/Soybean-agent/archive/refs/tags/v0.5.1.zip">下载源码<svg><use href="#out"/></svg></a>
         </div>
       </div>
       <div class="gallery">
@@ -118,14 +118,13 @@
           <div class="kicker"><svg><use href="#book"/></svg>快速开始</div>
           <h2>在电脑上运行豆伴</h2>
           <p>准备 Git 和 Python 3.13 或更高版本。在 macOS 或 Linux 终端运行以下命令，浏览器会打开本机聊天页。</p>
-          <p>点击左下角「模型供应商」，填入 DeepSeek API Key。将样表放进项目的 workspace 文件夹，就能用 @ 引用。</p>
+          <p>点击侧栏「插件系统」下方的「模型供应商」，填入 DeepSeek API Key。将样表放进项目的 workspace 文件夹，就能用 @ 引用。</p>
           <a class="inline" href="https://github.com/xiasheng32/Soybean-agent#快速开始">查看配置说明<svg><use href="#out"/></svg></a>
         </div>
-        <div class="examples">
+        <div>
           <div class="terminal">
-            <div class="between"><span>终端</span><button class="inline" data-copy="install"><svg><use href="#copy"/></svg><span>复制命令</span></button></div>
-            <pre><code id="install">git clone --branch v0.5.0 \
-  https://github.com/xiasheng32/Soybean-agent.git SoyBuddy
+            <div class="between"><span>终端 · main 分支</span><button class="inline" data-copy="install"><svg><use href="#copy"/></svg><span>复制命令</span></button></div>
+            <pre><code id="install">git clone https://github.com/xiasheng32/Soybean-agent.git SoyBuddy
 cd SoyBuddy
 python3 -m venv .venv
 source .venv/bin/activate
@@ -153,7 +152,7 @@ python bot02-web.py --local-only</code></pre>
         </details>
         <details>
           <summary>如何决定什么时候联网？</summary>
-          <p>打开「插件 → 联网」，在 Exa、Tavily、AnySearch 中选择一项，也可以选「不联网」。每家只提供网页搜索和读取网页。只想本轮停用搜索时，在问题里写「不要联网」。</p>
+          <p>打开「插件系统 → 连接器」，在 Exa、Tavily、AnySearch 中选择一项，也可以选「不联网」。每家只提供网页搜索和读取网页。只想本轮停用搜索时，在问题里写「不要联网」。</p>
         </details>
         <details>
           <summary>文件和对话保存在哪里？</summary>
@@ -171,17 +170,17 @@ python bot02-web.py --local-only</code></pre>
     <div class="wrap">
       <a class="brand" href="#top"><img src="assets/soybean.png" width="30" height="30" alt="">SoyBuddy</a>
       <details class="versions">
-        <summary aria-label="切换官网版本">v0.5.0<svg class="icon"><use href="#left"/></svg></summary>
+        <summary aria-label="切换官网版本">v0.5.1<svg><use href="#left"/></svg></summary>
         <div class="popover">
-          <a href="#top" aria-current="page">v0.5.0 <small>当前版本</small></a>
+          <a href="#top" aria-current="page">v0.5.1 <small>当前版本</small></a>
           <a href="v0.2.2/">v0.2.2 <small>旧版官网</small></a>
           <a href="v0.1.0/">v0.1.0 <small>旧版官网</small></a>
         </div>
       </details>
-      <a class="license" href="LICENSE.txt">MIT 许可证</a>
-      <a href="https://github.com/xiasheng32/Soybean-agent/issues" class="feedback">反馈问题</a>
-      <button class="motion round" aria-label="暂停小豆芽动画"><svg class="icon"><use href="#pause"/></svg></button>
-      <a class="up" href="#top" aria-label="回到顶部"><svg class="icon"><use href="#down"/></svg></a>
+      <a href="LICENSE.txt">MIT 许可证</a>
+      <a href="https://github.com/xiasheng32/Soybean-agent/issues">反馈问题</a>
+      <button class="motion round" aria-label="暂停小豆芽动画"><svg><use href="#pause"/></svg></button>
+      <a class="up" href="#top" aria-label="回到顶部"><svg><use href="#down"/></svg></a>
     </div>
   </footer>
 </body>

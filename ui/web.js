@@ -335,7 +335,6 @@ function updateControls() {
   $('stop-extra').hidden = !active || $('send').hidden;
   $('stop-extra').disabled = !msg || !!msg.pendingAction;
   $('mention').hidden = !config?.local || !!msg?.clarification;
-  $('send').parentElement.classList.toggle('busy', active);
   pause.disabled = $('stop').disabled = !msg || !!msg.pendingAction;
   pause.hidden = !active || !!msg?.clarification;
   if (pause.classList.contains('resume') !== paused) {
@@ -870,15 +869,15 @@ function status(c, msg, view) {
     const warning = stopped
       ? el('div', 'reply-note', msg.error || '已打断')
       : el('div', 'problem-box', msg.error || '回答中断。');
-    const retry = el('button', '', stopped ? '重新生成' : '重试');
-    retry.onclick = run(async () => {
-      const original = c.messages[c.messages.indexOf(msg) - 1];
-      if (original?.role !== 'user') return;
-      const { text, images } = userContent(original);
-      await send(c, text, { images });
-    });
     const previous = c.messages[c.messages.indexOf(msg) - 1];
-    if (!previous?.blocks.some(b => b.type === 'execution')) warning.append(retry);
+    if (previous?.role === 'user' && !previous.blocks.some(b => b.type === 'execution')) {
+      const retry = el('button', '', stopped ? '重新生成' : '重试');
+      retry.onclick = run(async () => {
+        const { text, images } = userContent(previous);
+        await send(c, text, { images });
+      });
+      warning.append(retry);
+    }
     view.node.append(warning);
     view.status = warning;
   }

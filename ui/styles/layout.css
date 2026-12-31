@@ -13,16 +13,11 @@
 .thread {
   display: flex;
   align-items: center;
-  border-radius: 10px;
   position: relative;
   margin: 2px 0;
 }
-.thread:hover,
 .thread:focus-within {
   background: var(--bubble);
-}
-.thread.current {
-  background: var(--pressed);
 }
 .thread .select {
   display: block;
@@ -61,10 +56,7 @@
   position: fixed;
   width: 130px;
   z-index: 14;
-  background: white;
-  box-shadow: 0 6px 22px #29231814;
   border: 1px solid var(--line);
-  border-radius: 12px;
   padding: 5px;
 }
 #menu button {
@@ -80,7 +72,6 @@
 #shade {
   position: fixed;
   inset: 0;
-  background: #26231d40;
   z-index: 7;
 }
 main {
@@ -110,7 +101,6 @@ body:not(.talking) .top { background: transparent }
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-weight: 500;
   padding-left: 3px;
 }
 #new-mobile {
@@ -123,9 +113,6 @@ body:not(.talking) .top { background: transparent }
   }
   .folded main {
     margin-left: 0;
-  }
-  .folded .top {
-    padding-left: 53px;
   }
   .folded #new-mobile {
     display: inline-flex;

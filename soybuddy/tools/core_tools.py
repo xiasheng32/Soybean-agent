@@ -54,16 +54,13 @@ def _save(file: Path, content: str) -> str:
         _text(file)
     file.parent.mkdir(parents=True, exist_ok=True)
     # 在同一目录原子替换，避免写入失败时破坏原文件。
-    with NamedTemporaryFile(dir=file.parent, delete=False) as temp:
+    with NamedTemporaryFile(dir=file.parent, delete_on_close=False) as temp:
+        temp.write(data)
+        temp.close()
         tmp = Path(temp.name)
-        try:
-            temp.write(data)
-            temp.close()
-            if file.exists():
-                tmp.chmod(file.stat().st_mode & 0o777)
-            tmp.replace(file)
-        finally:
-            tmp.unlink(missing_ok=True)
+        if file.exists():
+            tmp.chmod(file.stat().st_mode & 0o777)
+        tmp.replace(file)
     return f"已写入 {file}（{len(data)} 字节）。"
 
 

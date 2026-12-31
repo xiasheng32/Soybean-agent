@@ -3,8 +3,6 @@
   inset: 8px auto 8px 8px;
   width: var(--sidebar);
   container-type: inline-size;
-  background: var(--rail);
-  border-right: 1px solid var(--line);
   font: 14px/1.45 var(--reading);
   padding: 5px 10px calc(9px + env(safe-area-inset-bottom));
   display: flex;
@@ -88,10 +86,7 @@
   gap: 10px;
   padding: 6px 11px;
   font-weight: 500;
-  border-radius: 9px;
 }
 #new { margin: 10px 0 2px }
-body:not(.talking) #new { background: var(--highlight) }
-#sidebar :is(#new, #library-open, #tools-toggle, #providers-toggle):hover { background: var(--pressed) }
 :is(#new, #library-open, #tools-toggle, #providers-toggle) .i { width: 20px; height: 20px }
 #tools-toggle, #providers-toggle { margin-top: 2px }

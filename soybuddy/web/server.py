@@ -291,9 +291,7 @@ class Web:
             image, = await asyncio.to_thread(decode_images, items)
             if "id" in image:
                 raise RequestError("请选择要预览的照片。")
-            headers = {"Cache-Control": "no-store"}
-            if image.get("photo"):
-                headers["X-Photo-Kind"] = image["photo"]
+            headers = {"X-Photo-Kind": image["photo"]} if image.get("photo") else {}
             return Response(image["data"], media_type=image["mime"], headers=headers)
         if action == "files":
             if not local:
@@ -306,7 +304,7 @@ class Web:
             history = await asyncio.to_thread(
                 db.prediction_context, field(data, "chat"), field(data, "message"))
             prediction = await bot.predict_message(history)
-            return JSONResponse(dict(message=prediction), headers={"Cache-Control": "no-store"})
+            return JSONResponse(dict(message=prediction))
         if action == "mcp-select":
             if not local:
                 raise RequestError("仅本机可选择联网服务。", 403)
@@ -481,7 +479,7 @@ class Web:
         else:
             start = db.begin(chat, turn["prompt"], turn["images"], vision=model == bot.VISION_MODEL,
                              approval=turn.get("approval"))
-        job = Reply(db, start, turn["model"], turn["effort"], turn["mode"], turn["local"], turn["web"],
+        job = Reply(db, start, model, turn["effort"], turn["mode"], turn["local"], turn["web"],
                     preset=turn.get("preset"), skills=self.skills[turn["local"]], sdk_model=self.sdk_models[model],
                     mcp_settings=self.mcp_settings)
         if previous:

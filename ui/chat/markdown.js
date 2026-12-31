@@ -7,7 +7,7 @@ export function setupMarkdown(conversation, getImportSkill) {
   const md = window.markdownit({ html: false, linkify: true, breaks: true }).disable('image');
   md.linkify.set({ fuzzyLink: false, fuzzyEmail: false });
   setupCodeBlocks(md, conversation, getImportSkill);
-  md.renderer.rules.link_open = (tokens, i, options, env, self) => {
+  md.renderer.rules.link_open = (tokens, i, options, _env, self) => {
     tokens[i].attrSet('target', '_blank');
     tokens[i].attrSet('rel', 'noopener noreferrer');
     return self.renderToken(tokens, i, options);

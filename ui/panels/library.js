@@ -2,21 +2,16 @@ import { el, icon } from '../shared/ui.js';
 import { generatedMedia } from '../chat/attachments.js';
 
 const $ = id => document.getElementById('library-' + id);
-const kinds = {
-  image: ['图片', 'image'],
-  video: ['视频', 'video'],
-};
+const kinds = {image: '图片', video: '视频'};
 const batch = 24;
 const day = new Intl.DateTimeFormat('zh-CN', {year: 'numeric', month: '2-digit', day: '2-digit'});
 const kindOf = file => file.endsWith('.mp4') ? 'video' : 'image';
 
 function cover(item, kind) {
   const thumb = el('span', 'library-cover');
-  const [label, shape] = kinds[kind];
-  const badge = el('span', 'library-kind', label);
-  badge.prepend(icon(shape));
-  const fallback = () => thumb.replaceChildren(icon(shape), badge);
-  fallback();
+  const badge = el('span', 'library-kind', kinds[kind]);
+  badge.prepend(icon(kind));
+  const fallback = () => thumb.replaceChildren(icon(kind), badge);
   if (kind === 'video') {
     const video = el('video');
     video.muted = true;
@@ -139,7 +134,7 @@ export function setupLibrary(api, onOpen, attach, activeDraft) {
     $('empty').hidden = !!matches.length;
     if (!matches.length) {
       const text = query ? '没有找到匹配的资料' :
-        filter === 'all' ? '还没有生成的资料' : '还没有生成的' + kinds[filter][0];
+        filter === 'all' ? '还没有生成的资料' : '还没有生成的' + kinds[filter];
       $('empty').replaceChildren(icon(query ? 'search' : 'library'), el('strong', '', text),
         el('p', '', query ? '试试其他名称或模型' : '在对话中生成后，作品会自动出现在这里。'));
     }

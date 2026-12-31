@@ -27,6 +27,7 @@ async function check(browser, url) {
   assert.ok((await find('.release').getAttribute('href')).endsWith('/releases/tag/' + version));
   assert.ok((await find('.versions summary').textContent()).includes(version));
   assert.ok((await find('.actions .plain').getAttribute('href')).endsWith('/' + version + '.zip'));
+  assert.equal((await find('#install').textContent()).split('\n')[0], readme.match(/^git clone .+$/m)[0]);
   assert.doesNotMatch(await page.content(), /移动端|手机端|手机演示|id="phone"|field-guide|emergence|v0\.4\.2|<video/);
   assert.ok(await page.evaluate(() => Array.from(document.querySelectorAll('a[href^="#"]')).every(
     a => document.getElementById(a.hash.slice(1)))));
@@ -88,7 +89,6 @@ async function check(browser, url) {
   for (const [key, pattern] of [['table', /2026\t乙组\t200\t21\.5%\t43\.00/],
     ['install', /python bot02-web.py --local-only/], ['question', /@豆田试验\.csv/]]) {
     await find('[data-copy="' + key + '"]').click();
-    await page.waitForFunction(() => document.body.innerText.includes('已复制'));
     await page.waitForFunction(key =>
       document.querySelector('[data-copy="' + key + '"]').innerText.includes('已复制'), key);
     assert.match(await page.evaluate(() => navigator.clipboard.readText()), pattern);
@@ -97,9 +97,9 @@ async function check(browser, url) {
   assert.ok(await find('.questions details').last().evaluate(node => node.open));
   await find('.versions summary').click();
   assert.ok(await find('.popover').isVisible());
-  for (const path of ['v0.2.2/', 'v0.1.0/']) {
+  const archives = ['v0.2.2/', 'v0.1.0/'];
+  for (const path of archives) {
     assert.ok(await find('.popover [href="' + path + '"]').isVisible());
-    assert.ok((await page.request.get(url + path)).ok());
   }
   await page.keyboard.press('Escape');
   assert.ok(await find('.popover').isHidden());
@@ -108,6 +108,14 @@ async function check(browser, url) {
   assert.equal(await find('.motion').getAttribute('aria-label'), '暂停小豆芽动画');
   await find('.motion').click();
   assert.equal(await find('.motion').getAttribute('aria-label'), '播放小豆芽动画');
+  for (const path of archives) {
+    for (const width of [1440, 375]) {
+      await page.setViewportSize({width, height: 900});
+      await page.goto(url + path);
+      await find('#sprout canvas').waitFor({state: 'attached'});
+      await find('.meadow img').evaluate(img => img.decode());
+    }
+  }
   assert.deepEqual(errors, []);
   await page.close();
 }

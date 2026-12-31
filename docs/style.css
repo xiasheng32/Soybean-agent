@@ -161,11 +161,10 @@ footer .brand { font-size: 19px }
   .board .inline { font-size: 13px }
   .between { gap: 5px }
   .questions summary { font-size: 16px }
-  footer .wrap { flex-wrap: wrap; gap: 12px 16px }
+  footer .wrap { flex-wrap: wrap; gap: 12px 8px; font-size: 12px }
   footer .brand { display: none }
   .popover { left: 0 }
   .round, .up { min-height: 32px; width: 32px }
-  footer .wrap { font-size: 12px; column-gap: 8px }
 }
 @media (prefers-reduced-motion: no-preference) {
   html { scroll-behavior: smooth }

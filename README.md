@@ -64,7 +64,7 @@ python -m pip install -r requirements.txt
 cp -n .env.example .env
 ```
 
-如果系统的 `python3` 版本过低，请在创建虚拟环境时改用已安装的 `python3.13` 或 `python3.14`。从旧版升级时，在原环境中重新运行 `python -m pip install -r requirements.txt`，然后重启服务。升级沿用原有的数据目录，建议先备份。v0.5.0 使用 DeepSeek，请重新配置对话密钥。
+如果系统的 `python3` 版本过低，请在创建虚拟环境时改用已安装的 `python3.13` 或 `python3.14`。升级沿用原有的数据目录，建议先备份。在原环境中重新运行 `python -m pip install -r requirements.txt`，然后重启服务。从 v0.5.0 之前的版本升级时，请配置 DeepSeek API Key。
 
 ### 2. 配置
 

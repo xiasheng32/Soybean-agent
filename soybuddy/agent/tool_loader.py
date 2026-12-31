@@ -22,7 +22,8 @@ INPUT_TOOLS = {"实况照片转换": convert_live_photo}
 MODEL_TOOLS = generation_tools()
 CUSTOM_TOOLS = (*MODEL_TOOLS, "show_images", "show_table", *(tool.__name__ for tool in INPUT_TOOLS.values()),
                 "todo")
-LOCAL_TOOLS = MODEL_TOOLS | {t.name: t for t in CORE_TOOLS}
+_CORE_BY_NAME = {t.name: t for t in CORE_TOOLS}
+LOCAL_TOOLS = MODEL_TOOLS | _CORE_BY_NAME
 
 # 本地操作按权限直接注册，其余分类按需加载。
 GROUPS = {
@@ -101,7 +102,7 @@ def for_question(base: Agent, pool: MCPPool, mode: str = "qa", *, allowed_groups
         groups = {k: (service, permitted) for k, (service, names) in groups.items()
                   if k in allowed_groups and (permitted := tuple(n for n in names if n in allowed_groups[k]))}
     # 工具闭包包含本轮媒体状态。真正需要时才创建，同轮重新加载仍沿用原来的限额和结果。
-    local_tools = {t.name: t for t in CORE_TOOLS}
+    local_tools = _CORE_BY_NAME.copy()
 
     def local_tool(name):
         if name not in local_tools:
@@ -142,10 +143,9 @@ def for_question(base: Agent, pool: MCPPool, mode: str = "qa", *, allowed_groups
             "列名简短，同一组的单位和长说明放在表格前后的正文中，引用紧跟数据。"
             "优先保留关键比较列。表格已单独展示，正文只需说明结论。"
         )
-    core = {t.name for t in CORE_TOOLS}
     for group, (service, names) in groups.items():
-        if not service and set(names) <= core:
-            direct.update({name: local_tools[name] for name in names})
+        if not service and all(name in _CORE_BY_NAME for name in names):
+            direct.update({name: _CORE_BY_NAME[name] for name in names})
     if "read" in direct:
         assistant.instructions += "保留用户指定的路径。多份独立文档用一次 read 传入路径数组，识别本机图片用 read 逐张读取。"
     if skills:

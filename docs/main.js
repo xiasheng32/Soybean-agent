@@ -1,4 +1,4 @@
-import { setupFooterSkater } from './assets/pet.js?v=0.5.0';
+import { setupFooterSkater } from './assets/pet.js?v=0.5.1';
 
 const $ = selector => document.querySelector(selector);
 const all = selector => [...document.querySelectorAll(selector)];
